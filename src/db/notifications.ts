@@ -1,0 +1,165 @@
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+} from "drizzle-orm";
+
+import { orm } from "./client.ts";
+import { notifications } from "./schema.ts";
+
+export type NotificationRecord = typeof notifications.$inferSelect;
+export type NotificationType =
+  | "follow"
+  | "favourite"
+  | "reblog"
+  | "mention"
+  | "reaction";
+
+export interface NewNotification {
+  id: string;
+  userId: string;
+  actorId: string;
+  type: NotificationType;
+  postId: string | null;
+  reaction?: string | null;
+  createdAt: string;
+}
+
+export async function insertNotification(
+  db: D1Database,
+  input: NewNotification,
+): Promise<void> {
+  await orm(db)
+    .insert(notifications)
+    .values({
+      id: input.id,
+      user_id: input.userId,
+      actor_id: input.actorId,
+      type: input.type,
+      post_id: input.postId,
+      reaction: input.reaction ?? null,
+      read_at: null,
+      created_at: input.createdAt,
+    });
+}
+
+export async function listNotifications(
+  db: D1Database,
+  userId: string,
+  options: {
+    limit: number;
+    maxId?: string;
+    sinceId?: string;
+    types?: NotificationType[];
+    excludeTypes?: NotificationType[];
+  },
+): Promise<NotificationRecord[]> {
+  return await orm(db)
+    .select()
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.user_id, userId),
+        ...(options.maxId == null ? [] : [lt(notifications.id, options.maxId)]),
+        ...(options.sinceId == null
+          ? []
+          : [gt(notifications.id, options.sinceId)]),
+        ...(options.types == null || options.types.length === 0
+          ? []
+          : [inArray(notifications.type, options.types)]),
+        ...(options.excludeTypes == null || options.excludeTypes.length === 0
+          ? []
+          : [notInArray(notifications.type, options.excludeTypes)]),
+      ),
+    )
+    .orderBy(desc(notifications.id))
+    .limit(options.limit);
+}
+
+export async function countUnreadNotifications(
+  db: D1Database,
+  userId: string,
+): Promise<number> {
+  const row = await orm(db)
+    .select({ total: count() })
+    .from(notifications)
+    .where(
+      and(eq(notifications.user_id, userId), isNull(notifications.read_at)),
+    )
+    .get();
+  return row?.total ?? 0;
+}
+
+export async function clearNotifications(
+  db: D1Database,
+  userId: string,
+): Promise<void> {
+  await orm(db).delete(notifications).where(eq(notifications.user_id, userId));
+}
+
+export async function dismissNotification(
+  db: D1Database,
+  userId: string,
+  id: string,
+): Promise<boolean> {
+  const deleted = await orm(db)
+    .delete(notifications)
+    .where(and(eq(notifications.user_id, userId), eq(notifications.id, id)))
+    .returning({ id: notifications.id });
+  return deleted.length > 0;
+}
+
+/** Notifications for a local user's post go to that post's author. */
+export async function insertNotificationForPostAuthor(
+  db: D1Database,
+  input: {
+    id: string;
+    authorUserId: string;
+    actorId: string;
+    type: NotificationType;
+    postId: string;
+    createdAt: string;
+  },
+): Promise<void> {
+  await insertNotification(db, {
+    id: input.id,
+    userId: input.authorUserId,
+    actorId: input.actorId,
+    type: input.type,
+    postId: input.postId,
+    createdAt: input.createdAt,
+  });
+}
+
+export async function markAllNotificationsRead(
+  db: D1Database,
+  userId: string,
+  now: string,
+): Promise<void> {
+  await orm(db)
+    .update(notifications)
+    .set({ read_at: now })
+    .where(
+      and(eq(notifications.user_id, userId), isNull(notifications.read_at)),
+    );
+}
+
+export async function markNotificationRead(
+  db: D1Database,
+  userId: string,
+  id: string,
+  now: string,
+): Promise<boolean> {
+  const updated = await orm(db)
+    .update(notifications)
+    .set({ read_at: now })
+    .where(and(eq(notifications.user_id, userId), eq(notifications.id, id)))
+    .returning({ id: notifications.id });
+  return updated.length > 0;
+}

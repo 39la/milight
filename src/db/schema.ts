@@ -1,0 +1,615 @@
+import { desc, sql } from "drizzle-orm";
+import {
+  type AnySQLiteColumn,
+  check,
+  customType,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  unique,
+} from "drizzle-orm/sqlite-core";
+
+/**
+ * The authoritative D1 schema. `src/db/schema.ts` is the only definition;
+ * this repository does not track migration files. Each instance generates and
+ * applies its own migrations with `drizzle-kit generate` and
+ * `cf d1 migrations apply`, and tests build their database from this file.
+ *
+ * IDs are ULIDs stored as `TEXT`, timestamps are ISO 8601 UTC `TEXT`, booleans
+ * are `INTEGER` 0/1, and JSON is `TEXT` unless a column needs to be queried.
+ *
+ * Property names intentionally match the column names. Rows therefore keep the
+ * snake_case shape the rest of the server already uses, with no mapping layer
+ * between D1 and the API serializers.
+ */
+
+/**
+ * `BLOB` must round-trip as `ArrayBuffer` in SQLite but D1 accepts and returns
+ * `ArrayBuffer`/`Uint8Array` values. The custom type keeps the application
+ * layer on `Uint8Array` and avoids leaking Node's `Buffer` into the API.
+ */
+const bytes = customType<{
+  data: Uint8Array;
+  driverData: ArrayBuffer | Uint8Array;
+}>({
+  dataType() {
+    return "blob";
+  },
+  fromDriver(value) {
+    return value instanceof Uint8Array ? value : new Uint8Array(value);
+  },
+  toDriver(value) {
+    return value;
+  },
+});
+
+export interface ProfileField {
+  name: string;
+  value: string;
+}
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  username: text("username").notNull().unique(),
+  display_name: text("display_name").notNull().default(""),
+  bio: text("bio").notNull().default(""),
+  location: text("location").notNull().default(""),
+  birthday: text("birthday"),
+  lang: text("lang"),
+  /** Profile fields (`[{ name, value }]`), as exposed by `users/show`. */
+  fields: text("fields", { mode: "json" })
+    .$type<ProfileField[]>()
+    .notNull()
+    .default([]),
+  is_bot: integer("is_bot").notNull().default(0),
+  is_cat: integer("is_cat").notNull().default(0),
+  is_locked: integer("is_locked").notNull().default(0),
+  no_crawle: integer("no_crawle").notNull().default(0),
+  prevent_ai_learning: integer("prevent_ai_learning").notNull().default(0),
+  is_explorable: integer("is_explorable").notNull().default(1),
+  hide_online_status: integer("hide_online_status").notNull().default(0),
+  memo: text("memo"),
+  is_admin: integer("is_admin").notNull().default(0),
+  is_suspended: integer("is_suspended").notNull().default(0),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+});
+
+export const actor_keys = sqliteTable(
+  "actor_keys",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    key_type: text("key_type").notNull(),
+    public_jwk: text("public_jwk").notNull(),
+    private_jwk: text("private_jwk").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.key_type] }),
+    index("idx_actor_keys_user_id").on(table.user_id),
+  ],
+);
+
+/**
+ * Fedify's `WorkersD1KvStore` schema. Fedify reads and writes these tables
+ * directly, so they stay part of the same migration stream.
+ */
+export const fedify_kv = sqliteTable(
+  "fedify_kv",
+  {
+    key: text("key").primaryKey(),
+    value: text("value").notNull(),
+    expires: integer("expires"),
+  },
+  (table) => [index("idx_fedify_kv_expires").on(table.expires)],
+);
+
+export const fedify_kv_atomic = sqliteTable("fedify_kv_atomic", {
+  singleton: integer("singleton").primaryKey(),
+  cutoff: integer("cutoff").notNull(),
+  matched: integer("matched").notNull(),
+});
+
+export const actors = sqliteTable(
+  "actors",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id")
+      .unique()
+      .references(() => users.id, {
+        onDelete: "cascade",
+      }),
+    type: text("type").notNull().default("Person"),
+    preferred_username: text("preferred_username").notNull(),
+    domain: text("domain"),
+    uri: text("uri").unique(),
+    url: text("url"),
+    name: text("name").notNull().default(""),
+    summary: text("summary").notNull().default(""),
+    inbox_url: text("inbox_url"),
+    outbox_url: text("outbox_url"),
+    followers_url: text("followers_url"),
+    following_url: text("following_url"),
+    liked_url: text("liked_url"),
+    featured_url: text("featured_url"),
+    shared_inbox_url: text("shared_inbox_url"),
+    public_key_id: text("public_key_id"),
+    public_key_pem: text("public_key_pem"),
+    icon_url: text("icon_url"),
+    image_url: text("image_url"),
+    raw_json: text("raw_json"),
+    fetched_at: text("fetched_at"),
+    created_at: text("created_at").notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "actors_type_check",
+      sql`${table.type} in ('Person', 'Service', 'Application', 'Group', 'Organization')`,
+    ),
+    unique("actors_domain_username_unique").on(
+      table.domain,
+      table.preferred_username,
+    ),
+    index("idx_actors_domain").on(table.domain),
+    index("idx_actors_username").on(table.preferred_username),
+  ],
+);
+
+export const posts = sqliteTable(
+  "posts",
+  {
+    id: text("id").primaryKey(),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    uri: text("uri").notNull().unique(),
+    url: text("url"),
+    type: text("type").notNull().default("Note"),
+    content_html: text("content_html").notNull().default(""),
+    content_source: text("content_source"),
+    summary: text("summary"),
+    sensitive: integer("sensitive").notNull().default(0),
+    visibility: text("visibility").notNull().default("public"),
+    language: text("language"),
+    published_at: text("published_at").notNull(),
+    edited_at: text("edited_at"),
+    deleted_at: text("deleted_at"),
+    in_reply_to_id: text("in_reply_to_id").references(
+      (): AnySQLiteColumn => posts.id,
+      { onDelete: "set null" },
+    ),
+    in_reply_to_uri: text("in_reply_to_uri"),
+    /** Quote target. Pure renotes are rows in `announces`, not posts. */
+    renote_id: text("renote_id").references((): AnySQLiteColumn => posts.id, {
+      onDelete: "set null",
+    }),
+    raw_json: text("raw_json"),
+    is_local: integer("is_local").notNull().default(0),
+    created_at: text("created_at").notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "posts_type_check",
+      sql`${table.type} in ('Note', 'Question', 'Page', 'Article')`,
+    ),
+    check(
+      "posts_visibility_check",
+      sql`${table.visibility} in ('public', 'unlisted', 'followers', 'direct')`,
+    ),
+    index("idx_posts_actor_published").on(
+      table.actor_id,
+      desc(table.published_at),
+    ),
+    index("idx_posts_public_published")
+      .on(table.visibility, desc(table.published_at))
+      .where(sql`${table.deleted_at} is null`),
+    index("idx_posts_local_public")
+      .on(desc(table.published_at))
+      .where(
+        sql`${table.deleted_at} is null and ${table.is_local} = 1 and ${table.visibility} in ('public', 'unlisted')`,
+      ),
+    index("idx_posts_reply").on(table.in_reply_to_id),
+    index("idx_posts_renote").on(table.renote_id),
+  ],
+);
+
+export const follows = sqliteTable(
+  "follows",
+  {
+    id: text("id").primaryKey(),
+    follower_id: text("follower_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    followee_id: text("followee_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    state: text("state").notNull().default("pending"),
+    uri: text("uri").unique(),
+    created_at: text("created_at").notNull(),
+    accepted_at: text("accepted_at"),
+  },
+  (table) => [
+    check(
+      "follows_state_check",
+      sql`${table.state} in ('pending', 'accepted', 'rejected')`,
+    ),
+    unique("follows_follower_followee_unique").on(
+      table.follower_id,
+      table.followee_id,
+    ),
+    index("idx_follows_follower").on(table.follower_id, table.state),
+    index("idx_follows_followee").on(table.followee_id, table.state),
+  ],
+);
+
+/**
+ * Local equivalents of Mastodon's favourite and boost, plus bookmarks. Remote
+ * actors own favourites and announces too: `actor_id` is whoever acted, and
+ * `uri` is the ActivityPub activity id for outbound undo.
+ */
+export const favourites = sqliteTable(
+  "favourites",
+  {
+    id: text("id").primaryKey(),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    uri: text("uri").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    unique("favourites_actor_post_unique").on(table.actor_id, table.post_id),
+    index("idx_favourites_post").on(table.post_id),
+  ],
+);
+
+export const announces = sqliteTable(
+  "announces",
+  {
+    id: text("id").primaryKey(),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    uri: text("uri").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    unique("announces_actor_post_unique").on(table.actor_id, table.post_id),
+    index("idx_announces_post").on(table.post_id),
+  ],
+);
+
+/**
+ * Misskey emoji reactions. One reaction per actor per note, stored as the raw
+ * string the client sent (a unicode emoji or `:shortcode:`).
+ */
+export const reactions = sqliteTable(
+  "reactions",
+  {
+    id: text("id").primaryKey(),
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    reaction: text("reaction").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    unique("reactions_post_actor_unique").on(table.post_id, table.actor_id),
+    index("idx_reactions_post").on(table.post_id),
+    index("idx_reactions_actor").on(table.actor_id, desc(table.created_at)),
+  ],
+);
+
+export const bookmarks = sqliteTable(
+  "bookmarks",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.post_id] }),
+    index("idx_bookmarks_user").on(table.user_id, desc(table.created_at)),
+  ],
+);
+
+/**
+ * `post_tags` keeps hashtags queryable for tag timelines. Tags are stored
+ * lowercased without the leading `#`, one row per hashtag.
+ */
+export const post_tags = sqliteTable(
+  "post_tags",
+  {
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    tag: text("tag").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.post_id, table.tag] }),
+    index("idx_post_tags_tag").on(table.tag),
+  ],
+);
+
+/** Mastodon notifications for local users. */
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    post_id: text("post_id").references(() => posts.id, {
+      onDelete: "cascade",
+    }),
+    /** Misskey reaction string for `type = 'reaction'`. */
+    reaction: text("reaction"),
+    read_at: text("read_at"),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    check(
+      "notifications_type_check",
+      sql`${table.type} in ('follow', 'favourite', 'reblog', 'mention', 'reaction')`,
+    ),
+    index("idx_notifications_user").on(table.user_id, desc(table.created_at)),
+  ],
+);
+
+/** Last-read position per timeline, as exposed by `/api/v1/markers`. */
+export const markers = sqliteTable(
+  "markers",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    timeline: text("timeline").notNull(),
+    last_read_id: text("last_read_id").notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.user_id, table.timeline] })],
+);
+
+/**
+ * Misskey's per-account key-value store (`i/registry/*`). The official client
+ * keeps account-scoped settings and plugin data here.
+ *
+ * `scope` is a JSON array serialized as text so composite keys stay a primary
+ * key without a separate id. `domain` from the API is not stored: tokens are
+ * always local, so the account and scope are enough to separate entries.
+ */
+export const registry_items = sqliteTable(
+  "registry_items",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    key: text("key").notNull(),
+    value: text("value", { mode: "json" }).notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.scope, table.key] }),
+    index("idx_registry_items_user").on(table.user_id),
+  ],
+);
+
+/**
+ * Achievements claimed by an account (`i/claim-achievement`). Icons and
+ * descriptions live in the client; the server only remembers what was
+ * unlocked. This is enough for the official client, which reads the list from
+ * `/api/i` and stops re-claiming entries it already has.
+ */
+export const achievements = sqliteTable(
+  "achievements",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    unlocked_at: text("unlocked_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.user_id, table.name] })],
+);
+
+export const blocks = sqliteTable(
+  "blocks",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.actor_id] }),
+    index("idx_blocks_user").on(table.user_id),
+  ],
+);
+
+export const mutes = sqliteTable(
+  "mutes",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.actor_id] }),
+    index("idx_mutes_user").on(table.user_id),
+  ],
+);
+
+export const activities = sqliteTable(
+  "activities",
+  {
+    id: text("id").primaryKey(),
+    uri: text("uri").notNull().unique(),
+    actor_id: text("actor_id").references(() => actors.id, {
+      onDelete: "set null",
+    }),
+    type: text("type").notNull(),
+    object_uri: text("object_uri"),
+    target_uri: text("target_uri"),
+    direction: text("direction").notNull(),
+    raw_json: text("raw_json"),
+    received_at: text("received_at").notNull(),
+    status: text("status").notNull().default("processed"),
+    error: text("error"),
+  },
+  (table) => [
+    check(
+      "activities_direction_check",
+      sql`${table.direction} in ('in', 'out')`,
+    ),
+    check(
+      "activities_status_check",
+      sql`${table.status} in ('received', 'processed', 'failed', 'ignored')`,
+    ),
+    index("idx_activities_actor").on(table.actor_id, desc(table.received_at)),
+    index("idx_activities_type").on(table.type, desc(table.received_at)),
+  ],
+);
+
+/**
+ * Display data and per-application scope limits for OAuth clients. Grants,
+ * codes, and access tokens live in `OAUTH_KV`; only MiAuth tokens use
+ * `tokens`.
+ */
+export const apps = sqliteTable("apps", {
+  id: text("id").primaryKey(),
+  client_id: text("client_id").notNull().unique(),
+  client_secret_hash: text("client_secret_hash").notNull(),
+  name: text("name").notNull(),
+  /** JSON array of absolute redirect URIs. */
+  redirect_uris: text("redirect_uris").notNull(),
+  /** Space-separated scopes. */
+  scopes: text("scopes").notNull(),
+  website: text("website"),
+  created_at: text("created_at").notNull(),
+});
+
+export const tokens = sqliteTable(
+  "tokens",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    app_id: text("app_id").references(() => apps.id, {
+      onDelete: "set null",
+    }),
+    kind: text("kind").notNull(),
+    token_hash: text("token_hash").notNull().unique(),
+    token_prefix: text("token_prefix").notNull(),
+    scopes: text("scopes").notNull(),
+    expires_at: integer("expires_at"),
+    last_used_at: text("last_used_at"),
+    revoked_at: text("revoked_at"),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [index("idx_tokens_user").on(table.user_id)],
+);
+
+export const miauth_sessions = sqliteTable(
+  "miauth_sessions",
+  {
+    id: text("id").primaryKey(),
+    app_name: text("app_name"),
+    callback: text("callback"),
+    scopes: text("scopes").notNull(),
+    user_id: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    approved_at: text("approved_at"),
+    expires_at: integer("expires_at").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [index("idx_miauth_expires").on(table.expires_at)],
+);
+
+export const login_sessions = sqliteTable(
+  "login_sessions",
+  {
+    token_hash: text("token_hash").primaryKey(),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expires_at: integer("expires_at").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [index("idx_login_sessions_expires").on(table.expires_at)],
+);
+
+export const webauthn_credentials = sqliteTable(
+  "webauthn_credentials",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** base64url */
+    credential_id: text("credential_id").notNull().unique(),
+    /** COSE key returned by the authenticator. */
+    public_key: bytes("public_key").notNull(),
+    counter: integer("counter").notNull().default(0),
+    /** Comma-separated hints. */
+    transports: text("transports"),
+    /** `singleDevice` or `multiDevice`. */
+    device_type: text("device_type").notNull(),
+    backed_up: integer("backed_up").notNull().default(0),
+    name: text("name"),
+    created_at: text("created_at").notNull(),
+    last_used_at: text("last_used_at"),
+  },
+  (table) => [index("idx_webauthn_credentials_user").on(table.user_id)],
+);
+
+export const webauthn_challenges = sqliteTable(
+  "webauthn_challenges",
+  {
+    id: text("id").primaryKey(),
+    /** base64url */
+    challenge: text("challenge").notNull(),
+    user_id: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    /** `registration` or `authentication`. */
+    kind: text("kind").notNull(),
+    /** Relative path for the login flow. */
+    return_to: text("return_to"),
+    expires_at: integer("expires_at").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [index("idx_webauthn_challenges_expires").on(table.expires_at)],
+);

@@ -1,0 +1,477 @@
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
+
+import { orm } from "./client.ts";
+import { posts } from "./schema.ts";
+
+export type PostRecord = typeof posts.$inferSelect;
+
+export interface NewPost {
+  id: string;
+  actor_id: string;
+  uri: string;
+  url: string | null;
+  type: string;
+  content_html: string;
+  content_source: string | null;
+  summary: string | null;
+  sensitive: number;
+  visibility: string;
+  language: string | null;
+  published_at: string;
+  in_reply_to_id?: string | null;
+  in_reply_to_uri: string | null;
+  renote_id?: string | null;
+  raw_json: string | null;
+  is_local: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PostPageOptions {
+  limit: number;
+  maxId?: string;
+  sinceId?: string;
+}
+
+export async function findPostById(
+  db: D1Database,
+  id: string,
+): Promise<PostRecord | null> {
+  return (
+    (await orm(db).select().from(posts).where(eq(posts.id, id)).get()) ?? null
+  );
+}
+
+export async function findPostByUri(
+  db: D1Database,
+  uri: string,
+): Promise<PostRecord | null> {
+  return (
+    (await orm(db).select().from(posts).where(eq(posts.uri, uri)).get()) ?? null
+  );
+}
+
+export async function insertPost(
+  db: D1Database,
+  post: NewPost,
+): Promise<PostRecord> {
+  await orm(db)
+    .insert(posts)
+    .values(post)
+    .onConflictDoUpdate({
+      target: posts.uri,
+      set: {
+        content_html: post.content_html,
+        summary: post.summary,
+        sensitive: post.sensitive,
+        updated_at: post.updated_at,
+      },
+    });
+
+  const stored = await findPostByUri(db, post.uri);
+  if (stored == null) {
+    throw new Error(`failed to store post ${post.uri}`);
+  }
+  return stored;
+}
+
+function pageConditions(options: PostPageOptions) {
+  return [
+    ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+    ...(options.sinceId == null ? [] : [gt(posts.id, options.sinceId)]),
+  ];
+}
+
+export async function listPostsByActor(
+  db: D1Database,
+  actorId: string,
+  options: PostPageOptions & { visibilities?: string[] },
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        eq(posts.actor_id, actorId),
+        isNull(posts.deleted_at),
+        ...(options.visibilities == null
+          ? []
+          : [inArray(posts.visibility, options.visibilities)]),
+        ...pageConditions(options),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+/** Notes that quote `postId` (Misskey `notes/renotes` includes these). */
+export async function listPostsRenoting(
+  db: D1Database,
+  postId: string,
+  options: PostPageOptions,
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        eq(posts.renote_id, postId),
+        isNull(posts.deleted_at),
+        ...pageConditions(options),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+export async function listPublicPosts(
+  db: D1Database,
+  options: PostPageOptions & { localOnly?: boolean },
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        isNull(posts.deleted_at),
+        // `unlisted` (`home` in Misskey) is excluded from public timelines.
+        eq(posts.visibility, "public"),
+        ...(options.localOnly ? [eq(posts.is_local, 1)] : []),
+        ...pageConditions(options),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+export async function countPostsByActor(
+  db: D1Database,
+  actorId: string,
+  publicOnly = false,
+): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.actor_id, actorId),
+        isNull(posts.deleted_at),
+        ...(publicOnly
+          ? [inArray(posts.visibility, ["public", "unlisted"])]
+          : []),
+      ),
+    )
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function countLocalPosts(db: D1Database): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(posts)
+    .where(and(eq(posts.is_local, 1), isNull(posts.deleted_at)))
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function countPublicPosts(db: D1Database): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(posts)
+    .where(
+      and(
+        isNull(posts.deleted_at),
+        inArray(posts.visibility, ["public", "unlisted"]),
+      ),
+    )
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function findLatestPostByActor(
+  db: D1Database,
+  actorId: string,
+): Promise<PostRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(posts)
+      .where(and(eq(posts.actor_id, actorId), isNull(posts.deleted_at)))
+      .orderBy(desc(posts.published_at), desc(posts.id))
+      .limit(1)
+      .get()) ?? null
+  );
+}
+
+export async function softDeletePostById(
+  db: D1Database,
+  id: string,
+  now: string,
+): Promise<PostRecord | null> {
+  await orm(db)
+    .update(posts)
+    .set({ deleted_at: now, updated_at: now })
+    .where(and(eq(posts.id, id), isNull(posts.deleted_at)));
+  return await findPostById(db, id);
+}
+
+export async function softDeletePostByUri(
+  db: D1Database,
+  uri: string,
+  now: string,
+): Promise<PostRecord | null> {
+  await orm(db)
+    .update(posts)
+    .set({ deleted_at: now, updated_at: now })
+    .where(and(eq(posts.uri, uri), isNull(posts.deleted_at)));
+  return await findPostByUri(db, uri);
+}
+
+/**
+ * Posts that belong on a user's home timeline: the user's own posts plus posts
+ * from the actors they follow. Followers-only posts are only reachable from
+ * followed actors or the author.
+ */
+export async function listHomePosts(
+  db: D1Database,
+  viewerActorId: string,
+  followingActorIds: string[],
+  options: PostPageOptions,
+): Promise<PostRecord[]> {
+  // The viewer sees all of their own posts (including `direct`) plus the
+  // non-direct posts of the accounts they follow.
+  const scope =
+    followingActorIds.length === 0
+      ? eq(posts.actor_id, viewerActorId)
+      : or(
+          eq(posts.actor_id, viewerActorId),
+          inArray(posts.actor_id, followingActorIds),
+        );
+
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        scope,
+        isNull(posts.deleted_at),
+        or(
+          eq(posts.actor_id, viewerActorId),
+          inArray(posts.visibility, ["public", "unlisted", "followers"]),
+        ),
+        ...pageConditions(options),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+/** Number of direct replies for each post in a page. */
+export async function countRepliesByPost(
+  db: D1Database,
+  postIds: string[],
+): Promise<Map<string, number>> {
+  if (postIds.length === 0) return new Map();
+  const rows = await orm(db)
+    .select({ parentId: posts.in_reply_to_id, total: count() })
+    .from(posts)
+    .where(
+      and(inArray(posts.in_reply_to_id, postIds), isNull(posts.deleted_at)),
+    )
+    .groupBy(posts.in_reply_to_id);
+  return new Map(
+    rows
+      .filter(
+        (row): row is { parentId: string; total: number } =>
+          row.parentId != null,
+      )
+      .map((row) => [row.parentId, row.total]),
+  );
+}
+
+/** Parent chain for a status, oldest first. Stops at a cycle or 40 hops. */
+export async function listAncestors(
+  db: D1Database,
+  post: PostRecord,
+): Promise<PostRecord[]> {
+  const ancestors: PostRecord[] = [];
+  let current = post;
+  for (let depth = 0; depth < 40; depth++) {
+    if (current.in_reply_to_id == null) break;
+    const parent = await findPostById(db, current.in_reply_to_id);
+    if (parent == null || parent.deleted_at != null) break;
+    ancestors.unshift(parent);
+    current = parent;
+  }
+  return ancestors;
+}
+
+/** Direct children of a post, newest first (Misskey `notes/children`). */
+export async function listDescendants(
+  db: D1Database,
+  postId: string,
+  options: { limit: number; maxId?: string },
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        eq(posts.in_reply_to_id, postId),
+        isNull(posts.deleted_at),
+        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+export async function countReplies(db: D1Database): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(posts)
+    .where(and(isNotNull(posts.in_reply_to_id), isNull(posts.deleted_at)))
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function updatePostContent(
+  db: D1Database,
+  id: string,
+  values: {
+    content_html: string;
+    content_source: string;
+    summary: string | null;
+    sensitive: number;
+    updated_at: string;
+  },
+): Promise<PostRecord | null> {
+  await orm(db)
+    .update(posts)
+    .set({ ...values, edited_at: values.updated_at })
+    .where(and(eq(posts.id, id), isNull(posts.deleted_at)));
+  return await findPostById(db, id);
+}
+
+/** Posts that reply to any of the given author's posts (Misskey "replies"). */
+export async function listRepliesToActor(
+  db: D1Database,
+  actorId: string,
+  options: { limit: number; maxId?: string },
+): Promise<PostRecord[]> {
+  const own = await orm(db)
+    .select({ id: posts.id })
+    .from(posts)
+    .where(and(eq(posts.actor_id, actorId), isNull(posts.deleted_at)));
+  if (own.length === 0) return [];
+
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        inArray(
+          posts.in_reply_to_id,
+          own.map((row) => row.id),
+        ),
+        isNull(posts.deleted_at),
+        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+/** Local posts whose source mentions `@username`. */
+export async function listPostsMentioning(
+  db: D1Database,
+  username: string,
+  options: { limit: number; maxId?: string },
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select()
+    .from(posts)
+    .where(
+      and(
+        eq(posts.is_local, 1),
+        isNull(posts.deleted_at),
+        sql`${posts.content_source} like ${`%@${username}%`}`,
+        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+      ),
+    )
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+}
+
+/** Applies a remote Update to an existing post. */
+export async function updateRemotePost(
+  db: D1Database,
+  uri: string,
+  values: {
+    content_html: string;
+    summary: string | null;
+    sensitive: number;
+    updated_at: string;
+  },
+): Promise<PostRecord | null> {
+  await orm(db)
+    .update(posts)
+    .set({
+      content_html: values.content_html,
+      summary: values.summary,
+      sensitive: values.sensitive,
+      edited_at: values.updated_at,
+      updated_at: values.updated_at,
+    })
+    .where(eq(posts.uri, uri));
+  return await findPostByUri(db, uri);
+}
+
+/** A post that exists and has not been deleted. */
+export async function findLivePost(
+  db: D1Database,
+  id: string,
+): Promise<PostRecord | null> {
+  const post = await findPostById(db, id);
+  if (post == null || post.deleted_at != null) return null;
+  return post;
+}
+
+/**
+ * All descendants of a post, breadth first, bounded by `limit`. Used for the
+ * Mastodon context endpoint (direct replies alone are not a thread).
+ */
+export async function listDescendantTree(
+  db: D1Database,
+  postId: string,
+  limit = 100,
+): Promise<PostRecord[]> {
+  const out: PostRecord[] = [];
+  let frontier = [postId];
+  while (frontier.length > 0 && out.length < limit) {
+    const rows = await orm(db)
+      .select()
+      .from(posts)
+      .where(
+        and(inArray(posts.in_reply_to_id, frontier), isNull(posts.deleted_at)),
+      )
+      .orderBy(posts.id)
+      .limit(limit - out.length);
+    if (rows.length === 0) break;
+    out.push(...rows);
+    frontier = rows.map((row) => row.id);
+  }
+  return out;
+}

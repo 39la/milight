@@ -1,0 +1,458 @@
+import { ulid } from "ulid";
+import type { InboxContext } from "@fedify/fedify";
+import {
+  Accept,
+  Announce,
+  Create,
+  Delete,
+  EmojiReact,
+  Follow,
+  isActor,
+  Like,
+  Note,
+  Reject,
+  Undo,
+  Update,
+  type Activity,
+  type Actor,
+} from "@fedify/vocab";
+
+import { insertActivity } from "../db/activities.ts";
+import {
+  findActorById,
+  findActorByUri,
+  type ActorRecord,
+} from "../db/actors.ts";
+import {
+  deleteReaction,
+  findReaction,
+  setReaction,
+} from "../db/emoji-reactions.ts";
+import { insertNotification } from "../db/notifications.ts";
+import {
+  addAnnounce,
+  addFavourite,
+  findAnnounceByUri,
+  findFavouriteByUri,
+  removeAnnounce,
+  removeFavourite,
+} from "../db/reactions.ts";
+import {
+  acceptFollowByUri,
+  deleteFollowByUri,
+  findFollowByUri,
+  upsertFollow,
+} from "../db/follows.ts";
+import {
+  findPostByUri,
+  insertPost,
+  softDeletePostByUri,
+  updateRemotePost,
+  type PostRecord,
+} from "../db/posts.ts";
+import {
+  findUserById,
+  findUserByUsername,
+  type UserRecord,
+} from "../db/users.ts";
+import type { Env } from "../env.ts";
+import { ensureLocalActor, ensureRemoteActor } from "../domain/actors.ts";
+import { activityType, parseRemoteActor, parseRemoteNote } from "./parse.ts";
+
+type Inbox = InboxContext<Env>;
+
+async function lookupActor(ctx: Inbox, uri: string): Promise<Actor | null> {
+  try {
+    const object = await ctx.lookupObject(uri);
+    return isActor(object) ? object : null;
+  } catch (error) {
+    console.warn("failed to fetch remote actor", { uri, error });
+    return null;
+  }
+}
+
+function activityUri(activity: Activity, origin: string): string {
+  return activity.id?.href ?? `${origin}/activities/received/${ulid()}`;
+}
+
+async function record(
+  ctx: Inbox,
+  activity: Activity,
+  status: "processed" | "ignored" = "processed",
+): Promise<void> {
+  await insertActivity(ctx.data.DB, {
+    id: ulid(),
+    uri: activityUri(activity, ctx.origin),
+    actor_id: null,
+    type: activityType(activity),
+    object_uri: activity.objectId?.href ?? null,
+    target_uri: activity.targetId?.href ?? null,
+    direction: "in",
+    raw_json: JSON.stringify(await activity.toJsonLd()),
+    received_at: new Date().toISOString(),
+    status,
+    error: null,
+  });
+}
+
+async function resolveLocalUser(
+  ctx: Inbox,
+  objectUri: string | null,
+): Promise<UserRecord | null> {
+  if (ctx.recipient != null) {
+    const user = await findUserByUsername(ctx.data.DB, ctx.recipient);
+    if (user != null) return user;
+  }
+  if (objectUri != null) {
+    const actor = await findActorByUri(ctx.data.DB, objectUri);
+    if (actor?.user_id != null) {
+      return await findUserById(ctx.data.DB, actor.user_id);
+    }
+  }
+  return null;
+}
+
+export async function handleFollow(ctx: Inbox, follow: Follow): Promise<void> {
+  await record(ctx, follow);
+
+  const remoteUri = follow.actorId?.href;
+  if (remoteUri == null) return;
+
+  const user = await resolveLocalUser(ctx, follow.objectId?.href ?? null);
+  if (user == null) return;
+
+  const now = new Date().toISOString();
+  const local = await ensureLocalActor(ctx.data.DB, user, ctx.origin);
+  const remoteActor = await lookupActor(ctx, remoteUri);
+  const remote = await ensureRemoteActor(
+    ctx.data.DB,
+    remoteUri,
+    now,
+    remoteActor != null ? parseRemoteActor(remoteActor) : undefined,
+  );
+  if (remote == null) return;
+
+  await upsertFollow(ctx.data.DB, {
+    id: ulid(),
+    follower_id: remote.id,
+    followee_id: local.id,
+    state: "accepted",
+    uri: follow.id?.href ?? null,
+    created_at: now,
+    accepted_at: now,
+  });
+
+  // Auto-accept for this single-operator instance. Delivery is queued by
+  // Fedify; its retries are handled by the queue consumer.
+  const accept = new Accept({
+    id: new URL(`${ctx.origin}/users/${user.username}/activities/${ulid()}`),
+    actor: new URL(local.uri!),
+    object: follow,
+    to: new URL(remote.uri!),
+  });
+  const inbox = remoteActor?.inboxId ?? null;
+  if (inbox == null) {
+    console.warn("remote actor has no inbox", { remote: remote.uri });
+    return;
+  }
+  try {
+    await ctx.sendActivity(
+      { identifier: user.username },
+      { id: new URL(remote.uri!), inboxId: inbox },
+      accept,
+    );
+  } catch (error) {
+    console.error("failed to send Accept", { remote: remote.uri, error });
+  }
+}
+
+export async function handleUndo(ctx: Inbox, undo: Undo): Promise<void> {
+  await record(ctx, undo);
+  const senderUri = undo.actorId?.href;
+  const objectUri = undo.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  const sender = await findActorByUri(ctx.data.DB, senderUri);
+  if (sender == null) return;
+
+  const follow = await findFollowByUri(ctx.data.DB, objectUri);
+  if (follow != null) {
+    // Only the follower who created the Follow may undo it.
+    if (follow.follower_id !== sender.id) return;
+    await deleteFollowByUri(ctx.data.DB, objectUri);
+    return;
+  }
+
+  // Undo Like / Announce identified by the activity URI.
+  const favourite = await findFavouriteByUri(ctx.data.DB, objectUri);
+  if (favourite != null && favourite.actor_id === sender.id) {
+    await removeFavourite(ctx.data.DB, sender.id, favourite.post_id);
+    return;
+  }
+  const announce = await findAnnounceByUri(ctx.data.DB, objectUri);
+  if (announce != null && announce.actor_id === sender.id) {
+    await removeAnnounce(ctx.data.DB, sender.id, announce.post_id);
+    return;
+  }
+
+  // Undo EmojiReact is only trusted when the activity is embedded: reaction
+  // rows do not store their activity URI.
+  const embedded = await undo.getObject().catch(() => null);
+  if (embedded instanceof EmojiReact) {
+    const postUri = embedded.objectId?.href;
+    if (postUri == null) return;
+    const post = await findPostByUri(ctx.data.DB, postUri);
+    if (post != null) await deleteReaction(ctx.data.DB, post.id, sender.id);
+  }
+}
+
+export async function handleAccept(ctx: Inbox, accept: Accept): Promise<void> {
+  await record(ctx, accept);
+  const senderUri = accept.actorId?.href;
+  const objectUri = accept.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  // Only the followee may accept the Follow.
+  const sender = await findActorByUri(ctx.data.DB, senderUri);
+  const follow = await findFollowByUri(ctx.data.DB, objectUri);
+  if (sender == null || follow == null || follow.followee_id !== sender.id) {
+    return;
+  }
+  await acceptFollowByUri(ctx.data.DB, objectUri, new Date().toISOString());
+}
+
+export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
+  await record(ctx, create);
+
+  const object = await create.getObject();
+  if (!(object instanceof Note)) return;
+
+  const actorUri = create.actorId?.href;
+  const attributionUri = object.attributionId?.href;
+  // The sender must be the Note's attribution; otherwise the object is
+  // somebody else's and must not be stored under this actor.
+  if (
+    actorUri != null &&
+    attributionUri != null &&
+    actorUri !== attributionUri
+  ) {
+    return;
+  }
+  const remoteUri = actorUri ?? attributionUri;
+  if (remoteUri == null) return;
+
+  const now = new Date().toISOString();
+  // Fetch the profile only when this actor is new or was stored without one.
+  const existing = await findActorByUri(ctx.data.DB, remoteUri);
+  const remoteActor =
+    existing == null || existing.inbox_url == null
+      ? await lookupActor(ctx, remoteUri)
+      : null;
+  const remote = await ensureRemoteActor(
+    ctx.data.DB,
+    remoteUri,
+    now,
+    remoteActor != null ? parseRemoteActor(remoteActor) : undefined,
+  );
+  if (remote == null) return;
+
+  const note = await parseRemoteNote(object, {
+    actorUri: remoteUri,
+    followersUri: remote.followers_url,
+    now,
+  });
+  if (note == null) return;
+
+  await insertPost(ctx.data.DB, {
+    id: ulid(),
+    actor_id: remote.id,
+    uri: note.uri,
+    url: note.url,
+    type: "Note",
+    content_html: note.contentHtml,
+    content_source: null,
+    summary: note.summary,
+    sensitive: note.sensitive ? 1 : 0,
+    visibility: note.visibility,
+    language: null,
+    published_at: note.publishedAt,
+    in_reply_to_uri: note.inReplyToUri,
+    renote_id: null,
+    raw_json: note.rawJson,
+    is_local: 0,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+export async function handleDelete(ctx: Inbox, del: Delete): Promise<void> {
+  await record(ctx, del);
+  const senderUri = del.actorId?.href;
+  const objectUri = del.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  // Only the actor that owns the post may delete it.
+  const sender = await findActorByUri(ctx.data.DB, senderUri);
+  const post = await findPostByUri(ctx.data.DB, objectUri);
+  if (sender == null || post == null || post.actor_id !== sender.id) return;
+
+  await softDeletePostByUri(ctx.data.DB, objectUri, new Date().toISOString());
+}
+
+/** Fallback for activity types that do not have a dedicated listener yet. */
+export async function handleOtherActivity(
+  ctx: Inbox,
+  activity: Activity,
+): Promise<void> {
+  await record(ctx, activity, "ignored");
+}
+
+/** Ensures a remote actor row, fetching the profile on first sight. */
+async function remoteActorFor(
+  ctx: Inbox,
+  uri: string,
+): Promise<ActorRecord | null> {
+  const existing = await findActorByUri(ctx.data.DB, uri);
+  if (existing != null) return existing;
+  const actor = await lookupActor(ctx, uri);
+  return await ensureRemoteActor(
+    ctx.data.DB,
+    uri,
+    new Date().toISOString(),
+    actor != null ? parseRemoteActor(actor) : undefined,
+  );
+}
+
+/** Notifies the local author of a post about a remote interaction. */
+async function notifyPostAuthor(
+  ctx: Inbox,
+  post: PostRecord,
+  actor: ActorRecord,
+  type: "favourite" | "reblog" | "reaction",
+  reaction?: string,
+): Promise<void> {
+  const author = await findActorById(ctx.data.DB, post.actor_id);
+  if (author?.user_id == null) return;
+  await insertNotification(ctx.data.DB, {
+    id: ulid(),
+    userId: author.user_id,
+    actorId: actor.id,
+    type,
+    postId: post.id,
+    reaction: reaction ?? null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export async function handleLike(ctx: Inbox, like: Like): Promise<void> {
+  await record(ctx, like);
+
+  const senderUri = like.actorId?.href;
+  const objectUri = like.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  const actor = await remoteActorFor(ctx, senderUri);
+  if (actor == null) return;
+  const post = await findPostByUri(ctx.data.DB, objectUri);
+  if (post == null || post.deleted_at != null) return;
+
+  const created = await addFavourite(ctx.data.DB, {
+    id: ulid(),
+    actorId: actor.id,
+    postId: post.id,
+    uri: activityUri(like, ctx.origin),
+    createdAt: new Date().toISOString(),
+  });
+  if (created) await notifyPostAuthor(ctx, post, actor, "favourite");
+}
+
+export async function handleAnnounce(
+  ctx: Inbox,
+  announce: Announce,
+): Promise<void> {
+  await record(ctx, announce);
+
+  const senderUri = announce.actorId?.href;
+  const objectUri = announce.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  const actor = await remoteActorFor(ctx, senderUri);
+  if (actor == null) return;
+  const post = await findPostByUri(ctx.data.DB, objectUri);
+  if (post == null || post.deleted_at != null) return;
+
+  const created = await addAnnounce(ctx.data.DB, {
+    id: ulid(),
+    actorId: actor.id,
+    postId: post.id,
+    uri: activityUri(announce, ctx.origin),
+    createdAt: new Date().toISOString(),
+  });
+  if (created) await notifyPostAuthor(ctx, post, actor, "reblog");
+}
+
+export async function handleEmojiReact(
+  ctx: Inbox,
+  react: EmojiReact,
+): Promise<void> {
+  await record(ctx, react);
+
+  const senderUri = react.actorId?.href;
+  const objectUri = react.objectId?.href;
+  const reaction = react.content?.toString() ?? null;
+  if (senderUri == null || objectUri == null || reaction == null) return;
+
+  const actor = await remoteActorFor(ctx, senderUri);
+  if (actor == null) return;
+  const post = await findPostByUri(ctx.data.DB, objectUri);
+  if (post == null || post.deleted_at != null) return;
+
+  const existing = await findReaction(ctx.data.DB, post.id, actor.id);
+  await setReaction(ctx.data.DB, {
+    id: ulid(),
+    postId: post.id,
+    actorId: actor.id,
+    reaction,
+    createdAt: new Date().toISOString(),
+  });
+  if (existing?.reaction !== reaction) {
+    await notifyPostAuthor(ctx, post, actor, "reaction", reaction);
+  }
+}
+
+export async function handleUpdate(ctx: Inbox, update: Update): Promise<void> {
+  await record(ctx, update);
+
+  const object = await update.getObject();
+  if (!(object instanceof Note)) return;
+
+  const senderUri = update.actorId?.href ?? object.attributionId?.href;
+  const objectUri = object.id?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  const sender = await findActorByUri(ctx.data.DB, senderUri);
+  const post = await findPostByUri(ctx.data.DB, objectUri);
+  if (sender == null || post == null || post.actor_id !== sender.id) return;
+
+  await updateRemotePost(ctx.data.DB, objectUri, {
+    content_html: object.content?.toString() ?? post.content_html,
+    summary: object.summary?.toString() ?? null,
+    sensitive: object.sensitive ? 1 : 0,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+export async function handleReject(ctx: Inbox, reject: Reject): Promise<void> {
+  await record(ctx, reject);
+
+  const senderUri = reject.actorId?.href;
+  const objectUri = reject.objectId?.href;
+  if (senderUri == null || objectUri == null) return;
+
+  const sender = await findActorByUri(ctx.data.DB, senderUri);
+  const follow = await findFollowByUri(ctx.data.DB, objectUri);
+  if (sender == null || follow == null || follow.followee_id !== sender.id) {
+    return;
+  }
+  await deleteFollowByUri(ctx.data.DB, objectUri);
+}

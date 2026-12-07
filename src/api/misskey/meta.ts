@@ -1,0 +1,77 @@
+import type { Env } from "../../env.ts";
+import { MISSKEY_POLICIES } from "./policies.ts";
+
+export interface MisskeyStats {
+  notes: number;
+  localNotes: number;
+  users: number;
+  domains: number;
+  reactions: number;
+  replies: number;
+  renotes: number;
+}
+
+export function serializeMisskeyStats(
+  stats: MisskeyStats,
+): Record<string, unknown> {
+  return {
+    notesCount: stats.notes,
+    originalNotesCount: stats.localNotes,
+    usersCount: stats.users,
+    originalUsersCount: stats.users,
+    instancesCount: stats.domains,
+    reactionsCount: stats.reactions,
+    pinnedNotesCount: 0,
+    repliesCount: stats.replies,
+    renotesCount: stats.renotes,
+  };
+}
+
+/**
+ * The official Misskey client reads `clientOptions` and `policies` without
+ * optional chaining (for example `instance.clientOptions.entrancePageStyle`),
+ * so the meta response must include them. Values mirror Misskey's defaults,
+ * except for Drive and search, which this server does not implement.
+ */
+const CLIENT_OPTIONS = {
+  entrancePageStyle: "classic",
+  showTimelineForVisitor: true,
+  // `/api/charts/active-users` is not implemented, and the official client
+  // throws when it is missing, so the activity panel stays hidden.
+  showActivitiesForVisitor: false,
+} as const;
+
+export function serializeMeta(
+  env: Env,
+  origin: string,
+  stats: MisskeyStats,
+): Record<string, unknown> {
+  const open = env.OPEN_REGISTRATIONS === "true";
+  return {
+    name: env.INSTANCE_NAME ?? "FediFaaS",
+    version: env.SOFTWARE_VERSION ?? "0.1.0",
+    uri: origin,
+    description: "",
+    // TODO: languages are not configurable yet.
+    langs: ["ja", "en"],
+    repositoryUrl: "https://github.com/aluqas/fedifaas-ts",
+    disableRegistration: !open,
+    maxNoteTextLength: 5000,
+    notesCount: stats.notes,
+    usersCount: stats.users,
+    // TODO: Drive, chat, search, and pinning are not implemented yet; the
+    // corresponding policies stay disabled until those features exist.
+    clientOptions: CLIENT_OPTIONS,
+    policies: MISSKEY_POLICIES,
+    // The official client maps over `instance.ads` unconditionally.
+    ads: [],
+    features: {
+      registration: open,
+      emailRequiredForSignup: false,
+      localTimeline: true,
+      globalTimeline: true,
+      objectStorage: false,
+      serviceWorker: false,
+    },
+  };
+}

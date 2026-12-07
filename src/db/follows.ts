@@ -1,0 +1,219 @@
+import { and, count, desc, eq, isNotNull } from "drizzle-orm";
+
+import { orm } from "./client.ts";
+import { actors, follows } from "./schema.ts";
+
+export type FollowRecord = typeof follows.$inferSelect;
+
+export interface NewFollow {
+  id: string;
+  follower_id: string;
+  followee_id: string;
+  state: "pending" | "accepted" | "rejected";
+  uri: string | null;
+  created_at: string;
+  accepted_at: string | null;
+}
+
+export async function findFollowByUri(
+  db: D1Database,
+  uri: string,
+): Promise<FollowRecord | null> {
+  return (
+    (await orm(db).select().from(follows).where(eq(follows.uri, uri)).get()) ??
+    null
+  );
+}
+
+export async function upsertFollow(
+  db: D1Database,
+  follow: NewFollow,
+): Promise<void> {
+  await orm(db)
+    .insert(follows)
+    .values(follow)
+    .onConflictDoUpdate({
+      target: [follows.follower_id, follows.followee_id],
+      set: {
+        state: follow.state,
+        uri: follow.uri,
+        accepted_at: follow.accepted_at,
+      },
+    });
+}
+
+export async function deleteFollowByUri(
+  db: D1Database,
+  uri: string,
+): Promise<boolean> {
+  const deleted = await orm(db)
+    .delete(follows)
+    .where(eq(follows.uri, uri))
+    .returning({ id: follows.id });
+  return deleted.length > 0;
+}
+
+export async function acceptFollowByUri(
+  db: D1Database,
+  uri: string,
+  acceptedAt: string,
+): Promise<boolean> {
+  const updated = await orm(db)
+    .update(follows)
+    .set({ state: "accepted", accepted_at: acceptedAt })
+    .where(and(eq(follows.uri, uri), eq(follows.state, "pending")))
+    .returning({ id: follows.id });
+  return updated.length > 0;
+}
+
+export async function deleteFollowBetween(
+  db: D1Database,
+  followerId: string,
+  followeeId: string,
+): Promise<boolean> {
+  const deleted = await orm(db)
+    .delete(follows)
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.followee_id, followeeId),
+      ),
+    )
+    .returning({ id: follows.id });
+  return deleted.length > 0;
+}
+
+export async function listFollowerUris(
+  db: D1Database,
+  followeeId: string,
+  limit = 100,
+): Promise<string[]> {
+  const rows = await orm(db)
+    .select({ uri: actors.uri })
+    .from(follows)
+    .innerJoin(actors, eq(actors.id, follows.follower_id))
+    .where(
+      and(
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "accepted"),
+        isNotNull(actors.uri),
+      ),
+    )
+    .orderBy(desc(follows.created_at))
+    .limit(limit);
+  return rows.flatMap((row) => (row.uri == null ? [] : [row.uri]));
+}
+
+export async function listFollowingUris(
+  db: D1Database,
+  followerId: string,
+  limit = 100,
+): Promise<string[]> {
+  const rows = await orm(db)
+    .select({ uri: actors.uri })
+    .from(follows)
+    .innerJoin(actors, eq(actors.id, follows.followee_id))
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.state, "accepted"),
+        isNotNull(actors.uri),
+      ),
+    )
+    .orderBy(desc(follows.created_at))
+    .limit(limit);
+  return rows.flatMap((row) => (row.uri == null ? [] : [row.uri]));
+}
+
+export async function countFollowers(
+  db: D1Database,
+  followeeId: string,
+): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(follows)
+    .where(
+      and(eq(follows.followee_id, followeeId), eq(follows.state, "accepted")),
+    )
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function countFollowing(
+  db: D1Database,
+  followerId: string,
+): Promise<number> {
+  const row = await orm(db)
+    .select({ count: count() })
+    .from(follows)
+    .where(
+      and(eq(follows.follower_id, followerId), eq(follows.state, "accepted")),
+    )
+    .get();
+  return row?.count ?? 0;
+}
+
+export async function findFollowBetween(
+  db: D1Database,
+  followerId: string,
+  followeeId: string,
+): Promise<FollowRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(follows)
+      .where(
+        and(
+          eq(follows.follower_id, followerId),
+          eq(follows.followee_id, followeeId),
+        ),
+      )
+      .get()) ?? null
+  );
+}
+
+export async function listFollowingActors(
+  db: D1Database,
+  followerId: string,
+  limit = 500,
+): Promise<string[]> {
+  const rows = await orm(db)
+    .select({ actorId: follows.followee_id })
+    .from(follows)
+    .where(
+      and(eq(follows.follower_id, followerId), eq(follows.state, "accepted")),
+    )
+    .limit(limit);
+  return rows.map((row) => row.actorId);
+}
+
+export async function listFollowerActors(
+  db: D1Database,
+  followeeId: string,
+  limit = 500,
+): Promise<string[]> {
+  const rows = await orm(db)
+    .select({ actorId: follows.follower_id })
+    .from(follows)
+    .where(
+      and(eq(follows.followee_id, followeeId), eq(follows.state, "accepted")),
+    )
+    .limit(limit);
+  return rows.map((row) => row.actorId);
+}
+
+/** Accepted follower actor ids for a followee, as a set for streaming fan-out. */
+export async function listFollowBetweenIds(
+  db: D1Database,
+  followeeId: string,
+  limit = 5000,
+): Promise<Set<string>> {
+  const rows = await orm(db)
+    .select({ followerId: follows.follower_id })
+    .from(follows)
+    .where(
+      and(eq(follows.followee_id, followeeId), eq(follows.state, "accepted")),
+    )
+    .limit(limit);
+  return new Set(rows.map((row) => row.followerId));
+}

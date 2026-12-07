@@ -1,0 +1,474 @@
+import { Hono } from "hono";
+import type { Context } from "hono";
+
+import { loadMisskeyCounts } from "../../domain/accounts.ts";
+import { misskeyError } from "../../api/misskey/errors.ts";
+import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
+import { booleanValue, numberValue, stringArrayParam } from "../../lib/http.ts";
+import {
+  parseBirthday,
+  parsePagination,
+  parseProfileFields,
+  parseUserRef,
+  readParams,
+} from "../../api/misskey/params.ts";
+import { serializeUser } from "../../api/misskey/serializers.ts";
+import { findActorById, updateActorProfile } from "../../db/actors.ts";
+import { listAchievements } from "../../db/achievements.ts";
+import {
+  findFollowBetween,
+  listFollowerActors,
+  listFollowingActors,
+} from "../../db/follows.ts";
+import {
+  listNotifications,
+  markAllNotificationsRead,
+} from "../../db/notifications.ts";
+import { listPostsByActor } from "../../db/posts.ts";
+import { findVisiblePost } from "../../domain/visibility.ts";
+import {
+  findPostsByIds,
+  listAnnouncesByActors,
+  listFavouritePosts,
+} from "../../db/reactions.ts";
+import { listReactedPostIds } from "../../db/emoji-reactions.ts";
+import { findUserById, listUsers, updateUserProfile } from "../../db/users.ts";
+import { ensureLocalActor } from "../../domain/actors.ts";
+import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
+import { stringValue } from "../../lib/http.ts";
+import { resolveOrigin } from "../../lib/origin.ts";
+import type { AppEnv } from "../../types.ts";
+import {
+  presentMe,
+  presentRelation,
+  presentRenoteNote,
+} from "../../api/misskey/present.ts";
+import { loadRelationship } from "../../domain/views.ts";
+import {
+  optionalActor,
+  optionalActorId,
+  renderGroupedNotifications,
+  renderNote,
+  renderNotes,
+  renderNotifications,
+  renderUsers,
+  requireAuth,
+  requireWriteScope,
+  resolveUser,
+} from "./shared.ts";
+
+/** `i` and user lookups. */
+export const userRoutes = new Hono<AppEnv>();
+
+userRoutes.post("/i", async (c) => {
+  const params = await readParams(c);
+  const session = await authenticateMisskey(c, params);
+  if (session == null) {
+    return misskeyError(
+      c,
+      "AUTHENTICATION_REQUIRED",
+      "Authentication required.",
+      401,
+    );
+  }
+  return c.json(await iPayload(c, session));
+});
+
+userRoutes.post("/users/show", async (c) => {
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const params = await readParams(c);
+  if (parseUserRef(params) == null) {
+    return misskeyError(c, "INVALID_PARAM", "userId or username is required.");
+  }
+
+  const user = await resolveUser(c.env.DB, origin, params);
+  if (user == null)
+    return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+
+  const viewer = await optionalActor(c, params);
+  if (viewer == null) return c.json(user);
+
+  const relation = await loadRelationship(
+    c.env.DB,
+    viewer.actor.user_id ?? "",
+    viewer.actor.id,
+    user.id,
+  );
+  return c.json({
+    ...user,
+    ...(relation == null
+      ? presentRelation({
+          following: false,
+          followedBy: false,
+          blocking: false,
+          muting: false,
+        })
+      : presentRelation(relation)),
+  });
+});
+
+userRoutes.post("/users/achievements", async (c) => {
+  const params = await readParams(c);
+  const userId = stringValue(params, "userId");
+  if (userId == null) {
+    return misskeyError(c, "INVALID_PARAM", "userId is required.");
+  }
+  const actor = await findActorById(c.env.DB, userId);
+  if (actor == null) {
+    return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+  }
+  if (actor.user_id == null) return c.json([]);
+  const achievements = await listAchievements(c.env.DB, actor.user_id);
+  return c.json(
+    achievements.map((achievement) => ({
+      name: achievement.name,
+      unlockedAt: Date.parse(achievement.unlocked_at),
+    })),
+  );
+});
+
+userRoutes.post("/users/notes", async (c) => {
+  const params = await readParams(c);
+  const userId = stringValue(params, "userId");
+  if (userId == null) {
+    return misskeyError(c, "INVALID_PARAM", "userId is required.");
+  }
+
+  let actor = await findActorById(c.env.DB, userId);
+  if (actor == null) {
+    const user = await findUserById(c.env.DB, userId);
+    if (user == null) {
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    }
+    actor = await ensureLocalActor(
+      c.env.DB,
+      user,
+      resolveOrigin(c.env, c.req.raw),
+    );
+  }
+
+  const viewer = await optionalActorId(c, params);
+  const isOwner = viewer === actor.id;
+  const isFollower =
+    viewer != null &&
+    (await findFollowBetween(c.env.DB, viewer, actor.id))?.state === "accepted";
+  const visibilities = isOwner
+    ? ["public", "unlisted", "followers", "direct"]
+    : isFollower
+      ? ["public", "unlisted", "followers"]
+      : ["public", "unlisted"];
+  const pagination = parsePagination(params);
+  const [posts, announces] = await Promise.all([
+    listPostsByActor(c.env.DB, actor.id, {
+      ...pagination,
+      visibilities,
+    }),
+    listAnnouncesByActors(c.env.DB, [actor.id], pagination),
+  ]);
+  const notes = await renderNotes(c, posts, viewer);
+  const renotes = await Promise.all(
+    announces.map(async (announce) => {
+      const target = await findVisiblePost(c.env.DB, announce.post_id, viewer);
+      if (target == null) return null;
+      const original = await renderNote(c, target, viewer);
+      if (original == null) return null;
+      return presentRenoteNote(announce, original, actor);
+    }),
+  );
+  return c.json(
+    [...notes, ...renotes.filter((note) => note != null)]
+      .sort((a, b) =>
+        String((a as { id: string }).id) < String((b as { id: string }).id)
+          ? 1
+          : -1,
+      )
+      .slice(0, pagination.limit),
+  );
+});
+
+async function iPayload(
+  c: Context<AppEnv>,
+  session: AuthSession,
+  profile = session.user,
+) {
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const user = serializeUser(
+    actor,
+    await loadMisskeyCounts(c.env.DB, actor.id),
+    profile,
+  );
+  return presentMe(
+    user,
+    session.user.is_admin === 1,
+    await listAchievements(c.env.DB, session.user.id),
+    profile.memo,
+  );
+}
+
+userRoutes.post("/i/update", async (c) => {
+  const params = await readParams(c);
+  const session = await requireAuth(c, params);
+  if (session instanceof Response) return session;
+  const denied = requireWriteScope(c, session);
+  if (denied != null) return denied;
+
+  const name = stringValue(params, "name");
+  const description = stringValue(params, "description");
+  const now = new Date().toISOString();
+
+  const update: import("../../db/users.ts").UserProfileUpdate = { now };
+  if (name != null) update.displayName = name;
+  if (description != null) update.bio = description;
+  if ("location" in params) {
+    update.location = stringValue(params, "location") ?? "";
+  }
+  if ("birthday" in params) {
+    const birthday = parseBirthday(params.birthday);
+    if (birthday === undefined) {
+      return misskeyError(c, "INVALID_PARAM", "Invalid birthday.");
+    }
+    update.birthday = birthday;
+  }
+  if ("lang" in params) {
+    const lang = stringValue(params, "lang");
+    update.lang = lang;
+  }
+  if ("fields" in params) {
+    const fields = parseProfileFields(params.fields);
+    if (fields == null) {
+      return misskeyError(c, "INVALID_PARAM", "fields must be an array.");
+    }
+    update.fields = fields;
+  }
+  if ("isBot" in params) update.isBot = booleanValue(params.isBot);
+  if ("isCat" in params) update.isCat = booleanValue(params.isCat);
+  if ("isLocked" in params) update.isLocked = booleanValue(params.isLocked);
+  if ("noCrawle" in params) update.noCrawle = booleanValue(params.noCrawle);
+  if ("preventAiLearning" in params) {
+    update.preventAiLearning = booleanValue(params.preventAiLearning);
+  }
+  if ("isExplorable" in params) {
+    update.isExplorable = booleanValue(params.isExplorable);
+  }
+  if ("hideOnlineStatus" in params) {
+    update.hideOnlineStatus = booleanValue(params.hideOnlineStatus);
+  }
+  if ("memo" in params) update.memo = stringValue(params, "memo");
+
+  await updateUserProfile(c.env.DB, session.user.id, update);
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  await updateActorProfile(c.env.DB, actor.id, {
+    name: name ?? undefined,
+    summary: description ?? undefined,
+    now,
+  });
+  const updated = await findUserById(c.env.DB, session.user.id);
+  return c.json(await iPayload(c, session, updated ?? session.user));
+});
+
+async function notificationRows(
+  c: Context<AppEnv>,
+): Promise<
+  | { ok: false; response: Response }
+  | { ok: true; rows: import("../../db/notifications.ts").NotificationRecord[] }
+> {
+  const params = await readParams(c);
+  const session = await requireAuth(c, params);
+  if (session instanceof Response) return { ok: false, response: session };
+
+  const pagination = parsePagination(params);
+  const rows = await listNotifications(c.env.DB, session.user.id, {
+    limit: pagination.limit,
+    maxId: pagination.maxId,
+    sinceId: pagination.sinceId,
+    types: notificationTypesForClient(stringArrayParam(params, "includeTypes")),
+    excludeTypes: notificationTypesForClient(
+      stringArrayParam(params, "excludeTypes"),
+    ),
+  });
+
+  if (params.markAsRead !== false) {
+    await markAllNotificationsRead(
+      c.env.DB,
+      session.user.id,
+      new Date().toISOString(),
+    );
+  }
+  return { ok: true, rows };
+}
+
+userRoutes.post("/i/notifications", async (c) => {
+  const result = await notificationRows(c);
+  if (!result.ok) return result.response;
+  return c.json(await renderNotifications(c, result.rows, null));
+});
+
+userRoutes.post("/i/notifications-grouped", async (c) => {
+  const result = await notificationRows(c);
+  if (!result.ok) return result.response;
+  return c.json(await renderGroupedNotifications(c, result.rows, null));
+});
+
+/**
+ * `/pinned-users`. Instance-level pinned users are not configurable yet, so
+ * the oldest local accounts (the operator first) stand in. TODO: replace with
+ * an instance setting once admin configuration exists.
+ */
+async function pinnedUsers(c: Context<AppEnv>) {
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const users = await listUsers(c.env.DB);
+  const actors = [];
+  for (const user of users.slice(0, 10)) {
+    actors.push(await ensureLocalActor(c.env.DB, user, origin));
+  }
+  return c.json(
+    await renderUsers(
+      c,
+      actors.map((actor) => actor.id),
+    ),
+  );
+}
+
+userRoutes.post("/pinned-users", pinnedUsers);
+userRoutes.get("/pinned-users", pinnedUsers);
+
+userRoutes.post("/i/favorites", async (c) => {
+  const params = await readParams(c);
+  const session = await requireAuth(c, params);
+  if (session instanceof Response) return session;
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const ids = await listFavouritePosts(
+    c.env.DB,
+    actor.id,
+    parsePagination(params),
+  );
+  const byId = await findPostsByIds(c.env.DB, ids);
+  const posts = ids.flatMap((id) => {
+    const post = byId.get(id);
+    return post == null || post.deleted_at != null ? [] : [post];
+  });
+  return c.json(await renderNotes(c, posts, actor.id));
+});
+
+userRoutes.post("/users", async (c) => {
+  const params = await readParams(c);
+  const offset = numberValue(params, "offset") ?? 0;
+  const { limit } = parsePagination(params);
+  const users = await listUsers(c.env.DB);
+  const page = users.slice(offset, offset + limit).map((user) => user.id);
+  return c.json(await renderUsers(c, page));
+});
+
+userRoutes.post("/users/followers", async (c) => {
+  const params = await readParams(c);
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const userId = await targetUserId(c, params, origin);
+  if (userId instanceof Response) return userId;
+  const ids = await listFollowerActors(c.env.DB, userId, 500);
+  return c.json(
+    await renderUsers(c, ids.slice(0, parsePagination(params).limit)),
+  );
+});
+
+userRoutes.post("/users/following", async (c) => {
+  const params = await readParams(c);
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const userId = await targetUserId(c, params, origin);
+  if (userId instanceof Response) return userId;
+  const ids = await listFollowingActors(c.env.DB, userId, 500);
+  return c.json(
+    await renderUsers(c, ids.slice(0, parsePagination(params).limit)),
+  );
+});
+
+userRoutes.post("/users/relation", async (c) => {
+  const params = await readParams(c);
+  const targetId = stringValue(params, "userId");
+  if (targetId == null) {
+    return misskeyError(c, "INVALID_PARAM", "userId is required.");
+  }
+
+  const session = await authenticateMisskey(c, params);
+  if (session == null) {
+    return c.json(
+      presentRelation({
+        following: false,
+        followedBy: false,
+        blocking: false,
+        muting: false,
+      }),
+    );
+  }
+
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const view = await loadRelationship(
+    c.env.DB,
+    session.user.id,
+    actor.id,
+    targetId,
+  );
+  if (view == null) {
+    return c.json(
+      presentRelation({
+        following: false,
+        followedBy: false,
+        blocking: false,
+        muting: false,
+      }),
+    );
+  }
+  return c.json(presentRelation(view));
+});
+
+userRoutes.post("/users/reactions", async (c) => {
+  const params = await readParams(c);
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const user = await resolveUser(c.env.DB, origin, params);
+  if (user == null)
+    return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+
+  const pagination = parsePagination(params);
+  const ids = await listReactedPostIds(c.env.DB, user.id, pagination);
+  const byId = await findPostsByIds(c.env.DB, ids);
+  const posts = ids.flatMap((id) => {
+    const post = byId.get(id);
+    return post == null || post.deleted_at != null ? [] : [post];
+  });
+  return c.json(await renderNotes(c, posts, user.id));
+});
+
+/** `userId`/`username` from the body, or the authenticated user. */
+async function targetUserId(
+  c: Context<AppEnv>,
+  params: ReturnType<typeof Object>,
+  origin: string,
+): Promise<string | Response> {
+  if (parseUserRef(params as Record<string, unknown>) != null) {
+    const user = await resolveUser(
+      c.env.DB,
+      origin,
+      params as Record<string, unknown>,
+    );
+    if (user == null)
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    return user.id;
+  }
+  const session = await authenticateMisskey(
+    c,
+    params as Record<string, unknown>,
+  );
+  if (session == null) {
+    return misskeyError(
+      c,
+      "AUTHENTICATION_REQUIRED",
+      "Authentication required.",
+      401,
+    );
+  }
+  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  return actor.id;
+}

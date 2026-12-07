@@ -1,0 +1,324 @@
+import {
+  EMPTY_MISSKEY_COUNTS,
+  type MisskeyCounts,
+} from "../../domain/accounts.ts";
+import type { NotificationView, PostView } from "../../domain/views.ts";
+import { MISSKEY_POLICIES } from "./policies.ts";
+import {
+  serializeNote,
+  serializeUser,
+  type MisskeyUser,
+} from "./serializers.ts";
+
+/**
+ * Misskey response shapes. Pure mapping over `domain/views.ts` read models.
+ */
+
+export function presentUser(view: {
+  actor: import("../../db/actors.ts").ActorRecord;
+  counts: MisskeyCounts;
+  profile?: import("../../db/users.ts").UserRecord | null;
+}): MisskeyUser {
+  return serializeUser(view.actor, view.counts, view.profile);
+}
+
+export function presentUserWithoutCounts(view: {
+  actor: import("../../db/actors.ts").ActorRecord;
+  profile?: import("../../db/users.ts").UserRecord | null;
+}): MisskeyUser {
+  return serializeUser(view.actor, EMPTY_MISSKEY_COUNTS, view.profile);
+}
+
+export function presentNote(view: PostView): Record<string, unknown> {
+  return serializeNote(
+    view.post,
+    presentUserWithoutCounts({ actor: view.actor }),
+    {
+      reactionCount: view.reactions.count,
+      reactions: view.reactions.byEmoji,
+      myReaction: view.reactions.myReaction,
+      renoteCount: view.counts.reblogs,
+      repliesCount: view.counts.replies,
+      renote:
+        view.renote == null
+          ? null
+          : serializeNote(
+              view.renote.post,
+              presentUserWithoutCounts({ actor: view.renote.actor }),
+            ),
+    },
+  );
+}
+
+export function presentNotes(views: PostView[]): Record<string, unknown>[] {
+  return views.map((view) => presentNote(view));
+}
+
+export function presentNotification(
+  view: NotificationView,
+): Record<string, unknown> {
+  const type = misskeyNotificationType(view.notification.type);
+  return {
+    id: view.notification.id,
+    createdAt: view.notification.created_at,
+    type,
+    userId: view.actor.id,
+    user: presentUserWithoutCounts({ actor: view.actor }),
+    note: view.post == null ? null : presentNote(view.post),
+    reaction:
+      view.notification.type === "reaction" ||
+      view.notification.type === "favourite"
+        ? (view.notification.reaction ?? "⭐")
+        : null,
+    isRead: view.notification.read_at != null,
+  };
+}
+
+export function presentNotifications(
+  views: NotificationView[],
+): Record<string, unknown>[] {
+  return views.map((view) => presentNotification(view));
+}
+
+/**
+ * Collapses consecutive reactions/favourites on the same note and consecutive
+ * renotes of the same note, matching Misskey's `i/notifications-grouped`.
+ *
+ * Follows and favourites without a note stay individual, as they do upstream.
+ * The internal `noteId` used for matching is stripped before returning.
+ */
+export function presentGroupedNotifications(
+  views: NotificationView[],
+): Record<string, unknown>[] {
+  const out: Array<Record<string, unknown> & { noteId?: string | null }> = [];
+  const userLite = (actor: import("../../db/actors.ts").ActorRecord) =>
+    presentUserWithoutCounts({ actor }) as unknown as Record<string, unknown>;
+
+  for (const view of views) {
+    const notification = view.notification;
+    const postId = view.post?.post.id ?? null;
+
+    if (
+      postId != null &&
+      (notification.type === "reaction" || notification.type === "favourite")
+    ) {
+      const last = out.at(-1);
+      if (last?.type === "reaction:grouped" && last.noteId === postId) {
+        (last.reactions as Array<Record<string, unknown>>).push({
+          user: userLite(view.actor),
+          reaction: notification.reaction ?? "⭐",
+        });
+        last.id = notification.id;
+        continue;
+      }
+      out.push({
+        id: notification.id,
+        createdAt: notification.created_at,
+        type: "reaction:grouped",
+        note: presentNote(view.post!),
+        reactions: [
+          {
+            user: userLite(view.actor),
+            reaction: notification.reaction ?? "⭐",
+          },
+        ],
+        noteId: postId,
+      });
+      continue;
+    }
+
+    if (postId != null && notification.type === "reblog") {
+      const last = out.at(-1);
+      if (last?.type === "renote:grouped" && last.noteId === postId) {
+        (last.users as Array<Record<string, unknown>>).push(
+          userLite(view.actor),
+        );
+        last.id = notification.id;
+        continue;
+      }
+      out.push({
+        id: notification.id,
+        createdAt: notification.created_at,
+        type: "renote:grouped",
+        note: presentNote(view.post!),
+        users: [userLite(view.actor)],
+        noteId: postId,
+      });
+      continue;
+    }
+
+    out.push(presentNotification(view));
+  }
+
+  return out.map(({ noteId: _noteId, ...rest }) => rest);
+}
+
+function misskeyNotificationType(type: string): string {
+  switch (type) {
+    case "favourite":
+    case "reaction":
+      return "reaction";
+    case "reblog":
+      return "renote";
+    case "mention":
+      return "mention";
+    default:
+      return "follow";
+  }
+}
+
+/** `/api/i` payload: the user plus account-level flags. */
+export function presentMe(
+  user: MisskeyUser,
+  isAdmin: boolean,
+  achievements: Array<{ name: string; unlocked_at: string }> = [],
+  memo: string | null = null,
+): Record<string, unknown> {
+  return {
+    ...user,
+    email: null,
+    emailVerified: false,
+    isAdmin,
+    isModerator: false,
+    isSuspended: false,
+    isSilenced: false,
+    isLocked: user.isLocked,
+    isBot: user.isBot,
+    isCat: user.isCat,
+    isDeleted: false,
+    memo,
+    twoFactorEnabled: false,
+    securityKeysList: [],
+    policies: MISSKEY_POLICIES,
+    // Defaults for the MeDetailed-only fields the official client reads
+    // without optional chaining. Announcements and mutes are not implemented
+    // yet, so empty values are accurate for now.
+    unreadAnnouncements: [],
+    hasUnreadAnnouncement: false,
+    hasUnreadMentions: false,
+    hasUnreadNotification: false,
+    hasUnreadSpecifiedNotes: false,
+    hasPendingReceivedFollowRequest: false,
+    unreadNotificationsCount: 0,
+    mutedWords: [],
+    hardMutedWords: [],
+    mutedInstances: [],
+    achievements: achievements.map((achievement) => ({
+      name: achievement.name,
+      unlockedAt: Date.parse(achievement.unlocked_at),
+    })),
+  };
+}
+
+/** `/api/users/relation`. */
+export function presentRelation(view: {
+  following: boolean;
+  followedBy: boolean;
+  blocking: boolean;
+  muting: boolean;
+}): Record<string, unknown> {
+  return {
+    isFollowing: view.following,
+    isFollowed: view.followedBy,
+    isBlocking: view.blocking,
+    isMuted: view.muting,
+    isRenoteMuted: false,
+  };
+}
+
+/** `/api/hashtags/trend` entry. The client draws a sparkline over `chart`. */
+export function presentHashtagTrend(
+  entries: Array<{
+    tag: string;
+    count: number;
+    usersCount: number;
+    chart: number[];
+  }>,
+): Record<string, unknown>[] {
+  return entries.map((entry) => ({
+    tag: entry.tag,
+    chart: entry.chart,
+    usersCount: entry.usersCount,
+    noteCount: entry.count,
+  }));
+}
+
+export function presentHashtag(
+  tag: string,
+  count: number,
+  usersCount: number,
+): Record<string, unknown> {
+  return {
+    tag: tag.toLowerCase(),
+    mentionedUsersCount: usersCount,
+    noteCount: count,
+  };
+}
+
+/** A renote as Misskey represents it: a Note with `renoteId` + `renote`. */
+export function presentRenoteNote(
+  announce: {
+    id: string;
+    created_at: string;
+    actor_id: string;
+    uri: string;
+  },
+  original: Record<string, unknown>,
+  actor: import("../../db/actors.ts").ActorRecord,
+): Record<string, unknown> {
+  return {
+    id: announce.id,
+    createdAt: announce.created_at,
+    userId: announce.actor_id,
+    user: presentUserWithoutCounts({ actor }),
+    text: null,
+    cw: null,
+    visibility: original.visibility ?? "public",
+    renoteCount: 0,
+    repliesCount: 0,
+    reactionCount: 0,
+    reactions: {},
+    myReaction: null,
+    reactionEmojis: {},
+    emojis: {},
+    fileIds: [],
+    files: [],
+    replyId: null,
+    renoteId: original.id,
+    renote: original,
+    uri: announce.uri,
+    url: announce.uri,
+    updatedAt: null,
+  };
+}
+
+/** `ap/get` and `ap/show` envelope. */
+export function presentApObject(
+  type: "Note" | "User",
+  object: unknown,
+): Record<string, unknown> {
+  return { type, object };
+}
+
+/** `/api/drive` usage summary. */
+export function presentDriveInfo(
+  usage: number,
+  filesCount: number,
+): Record<string, unknown> {
+  return { capacity: 100 * 1024 * 1024, usage, filesCount };
+}
+
+/** `notes/reactions` entry. */
+export function presentReaction(view: {
+  id: string;
+  reaction: string;
+  createdAt: string;
+  actor: import("../../db/actors.ts").ActorRecord;
+}): Record<string, unknown> {
+  return {
+    id: view.id,
+    createdAt: view.createdAt,
+    user: presentUserWithoutCounts({ actor: view.actor }),
+    type: view.reaction,
+  };
+}

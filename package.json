@@ -1,0 +1,42 @@
+{
+  "name": "fedifaas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "check": "cf workers types && vp check && tsrs --noEmit --fast",
+    "client": "node scripts/misskey-client.mjs",
+    "format": "vp fmt",
+    "format:check": "vp fmt --check",
+    "lint": "vp lint",
+    "test": "vp test",
+    "typecheck": "cf workers types && tsrs --noEmit --fast",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0",
+    "@fedify/cfworkers": "2.5.0-dev.2884",
+    "@fedify/fedify": "2.5.0-dev.2884",
+    "@fedify/hono": "2.5.0-dev.2884",
+    "@fedify/vocab": "2.5.0-dev.2884",
+    "@fedify/vocab-runtime": "2.5.0-dev.2884",
+    "@simplewebauthn/server": "14.1.0",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "ulid": "3.0.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.10",
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/workers-types": "5.20261207.1",
+    "cf": "^1.0.0-rc.9",
+    "drizzle-kit": "0.31.11",
+    "fast-check": "4.11.0",
+    "tsrs": "7.1.0-rc.1",
+    "typescript": "^7.0.2",
+    "vite-plus": "1.9.0"
+  }
+}

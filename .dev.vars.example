@@ -1,0 +1,3 @@
+INSTANCE_ORIGIN=http://localhost:8787
+INSTANCE_NAME=FedifaaS
+USER_KEK=replace-with-32-byte-base64

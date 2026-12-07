@@ -1,0 +1,248 @@
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+
+import { orm } from "./client.ts";
+import { actors } from "./schema.ts";
+
+export type ActorRecord = typeof actors.$inferSelect;
+
+export async function findActorById(
+  db: D1Database,
+  id: string,
+): Promise<ActorRecord | null> {
+  return (
+    (await orm(db).select().from(actors).where(eq(actors.id, id)).get()) ?? null
+  );
+}
+
+export async function findActorByUri(
+  db: D1Database,
+  uri: string,
+): Promise<ActorRecord | null> {
+  return (
+    (await orm(db).select().from(actors).where(eq(actors.uri, uri)).get()) ??
+    null
+  );
+}
+
+export async function findActorsByIds(
+  db: D1Database,
+  ids: string[],
+): Promise<ActorRecord[]> {
+  if (ids.length === 0) return [];
+  return await orm(db).select().from(actors).where(inArray(actors.id, ids));
+}
+
+export async function findLocalActorByUsername(
+  db: D1Database,
+  username: string,
+): Promise<ActorRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(actors)
+      .where(
+        and(isNotNull(actors.user_id), eq(actors.preferred_username, username)),
+      )
+      .get()) ?? null
+  );
+}
+
+export async function findActorByHandle(
+  db: D1Database,
+  username: string,
+  domain: string | null,
+): Promise<ActorRecord | null> {
+  if (domain == null) {
+    return await findLocalActorByUsername(db, username);
+  }
+  return (
+    (await orm(db)
+      .select()
+      .from(actors)
+      .where(
+        and(eq(actors.preferred_username, username), eq(actors.domain, domain)),
+      )
+      .get()) ?? null
+  );
+}
+
+export async function findLocalActorByUserId(
+  db: D1Database,
+  userId: string,
+): Promise<ActorRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(actors)
+      .where(eq(actors.user_id, userId))
+      .get()) ?? null
+  );
+}
+
+export async function countKnownDomains(db: D1Database): Promise<number> {
+  const row = await orm(db)
+    .select({ count: sql<number>`count(distinct ${actors.domain})` })
+    .from(actors)
+    .where(isNotNull(actors.domain))
+    .get();
+  return row?.count ?? 0;
+}
+
+export interface LocalActorInput {
+  id: string;
+  user_id: string;
+  preferred_username: string;
+  uri: string;
+  url: string;
+  name: string;
+  summary: string;
+  inbox_url: string;
+  outbox_url: string;
+  followers_url: string;
+  following_url: string;
+  liked_url: string;
+  featured_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Creates or refreshes the actor row for a local user. The row id is the
+ * user id, so posts can keep a stable foreign key even if the origin moves.
+ */
+export async function upsertLocalActor(
+  db: D1Database,
+  actor: LocalActorInput,
+): Promise<ActorRecord> {
+  await orm(db)
+    .insert(actors)
+    .values({
+      ...actor,
+      type: "Person",
+      domain: null,
+    })
+    .onConflictDoUpdate({
+      target: actors.user_id,
+      set: {
+        preferred_username: actor.preferred_username,
+        uri: actor.uri,
+        url: actor.url,
+        name: actor.name,
+        summary: actor.summary,
+        inbox_url: actor.inbox_url,
+        outbox_url: actor.outbox_url,
+        followers_url: actor.followers_url,
+        following_url: actor.following_url,
+        liked_url: actor.liked_url,
+        featured_url: actor.featured_url,
+        updated_at: actor.updated_at,
+      },
+    });
+
+  const stored = await findLocalActorByUserId(db, actor.user_id);
+  if (stored == null) {
+    throw new Error(`failed to store local actor for user ${actor.user_id}`);
+  }
+  return stored;
+}
+
+export interface RemoteActorInput {
+  id: string;
+  preferred_username: string;
+  domain: string;
+  uri: string;
+  created_at: string;
+  updated_at: string;
+  /** Profile fields, filled in when the actor document is fetched. */
+  name?: string | null;
+  summary?: string | null;
+  url?: string | null;
+  inbox_url?: string | null;
+  shared_inbox_url?: string | null;
+  followers_url?: string | null;
+  following_url?: string | null;
+  outbox_url?: string | null;
+  liked_url?: string | null;
+  icon_url?: string | null;
+  image_url?: string | null;
+}
+
+/**
+ * Stores or updates a remote actor. Profile fields are optional; the inbox
+ * handlers supply them when they fetch the actor document.
+ */
+export async function upsertRemoteActor(
+  db: D1Database,
+  actor: RemoteActorInput,
+): Promise<ActorRecord> {
+  const profile = {
+    ...(actor.name !== undefined
+      ? { name: actor.name ?? actor.preferred_username }
+      : {}),
+    ...(actor.summary !== undefined ? { summary: actor.summary ?? "" } : {}),
+    ...(actor.url !== undefined ? { url: actor.url } : {}),
+    ...(actor.inbox_url !== undefined ? { inbox_url: actor.inbox_url } : {}),
+    ...(actor.shared_inbox_url !== undefined
+      ? { shared_inbox_url: actor.shared_inbox_url }
+      : {}),
+    ...(actor.followers_url !== undefined
+      ? { followers_url: actor.followers_url }
+      : {}),
+    ...(actor.following_url !== undefined
+      ? { following_url: actor.following_url }
+      : {}),
+    ...(actor.outbox_url !== undefined ? { outbox_url: actor.outbox_url } : {}),
+    ...(actor.liked_url !== undefined ? { liked_url: actor.liked_url } : {}),
+    ...(actor.icon_url !== undefined ? { icon_url: actor.icon_url } : {}),
+    ...(actor.image_url !== undefined ? { image_url: actor.image_url } : {}),
+  };
+
+  await orm(db)
+    .insert(actors)
+    .values({
+      id: actor.id,
+      type: "Person",
+      preferred_username: actor.preferred_username,
+      domain: actor.domain,
+      uri: actor.uri,
+      url: actor.url ?? actor.uri,
+      name: actor.name ?? actor.preferred_username,
+      summary: actor.summary ?? "",
+      inbox_url: actor.inbox_url ?? null,
+      shared_inbox_url: actor.shared_inbox_url ?? null,
+      followers_url: actor.followers_url ?? null,
+      following_url: actor.following_url ?? null,
+      outbox_url: actor.outbox_url ?? null,
+      liked_url: actor.liked_url ?? null,
+      icon_url: actor.icon_url ?? null,
+      image_url: actor.image_url ?? null,
+      created_at: actor.created_at,
+      updated_at: actor.updated_at,
+    })
+    .onConflictDoUpdate({
+      target: actors.uri,
+      set: {
+        preferred_username: actor.preferred_username,
+        domain: actor.domain,
+        updated_at: actor.updated_at,
+        ...profile,
+      },
+    });
+
+  const stored = await findActorByUri(db, actor.uri);
+  if (stored == null) {
+    throw new Error(`failed to store remote actor ${actor.uri}`);
+  }
+  return stored;
+}
+
+export async function updateActorProfile(
+  db: D1Database,
+  actorId: string,
+  values: { name?: string; summary?: string; now: string },
+): Promise<void> {
+  const set: Record<string, unknown> = { updated_at: values.now };
+  if (values.name != null) set.name = values.name;
+  if (values.summary != null) set.summary = values.summary;
+  await orm(db).update(actors).set(set).where(eq(actors.id, actorId));
+}
