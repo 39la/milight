@@ -26,7 +26,8 @@
     "@simplewebauthn/server": "14.1.0",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
-    "ulid": "3.0.2"
+    "ulid": "3.0.2",
+    "valibot": "1.6.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.10",

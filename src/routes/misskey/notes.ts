@@ -3,6 +3,13 @@ import type { Context } from "hono";
 
 import { misskeyError } from "../../api/misskey/errors.ts";
 import {
+  noteCreateSchema,
+  notePartialBulkSchema,
+  notesByTagSchema,
+  noteStateSchema,
+} from "../../api/misskey/schemas.ts";
+import { validate } from "../../api/validation.ts";
+import {
   isValidReaction,
   parseNoteId,
   parsePagination,
@@ -53,7 +60,7 @@ import {
   findVisiblePost,
 } from "../../domain/visibility.ts";
 import { assertNever } from "../../lib/errors.ts";
-import { booleanValue, stringArrayParam, stringValue } from "../../lib/http.ts";
+import { booleanValue, stringValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   optionalActorId,
@@ -80,17 +87,22 @@ noteRoutes.post("/notes/create", async (c) => {
   const auth = await requireWriteAuth(c, params);
   if (auth instanceof Response) return auth;
 
-  const parsedVisibility = parseVisibility(stringValue(params, "visibility"));
-  if (parsedVisibility === "invalid") {
+  const parsed = validate(noteCreateSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const input = parsed.value;
+  const visibility =
+    input.visibility == null ? undefined : parseVisibility(input.visibility);
+  if (visibility === "invalid") {
     return misskeyError(c, "INVALID_PARAM", "Invalid visibility.");
   }
+
   const result = await createNote(c.env, auth.origin, auth.user, auth.actor, {
-    text: stringValue(params, "text") ?? "",
-    visibility: parsedVisibility,
-    cw: stringValue(params, "cw") ?? undefined,
-    sensitive: booleanValue(params.sensitive),
-    renoteId: stringValue(params, "renoteId"),
-    replyId: stringValue(params, "replyId"),
+    text: input.text ?? "",
+    visibility,
+    cw: input.cw ?? undefined,
+    sensitive: input.sensitive ?? false,
+    renoteId: input.renoteId ?? null,
+    replyId: input.replyId ?? null,
   });
   if (!result.ok) return createNoteError(c, result.reason);
 
@@ -167,8 +179,9 @@ noteRoutes.post("/notes/show", async (c) => {
  */
 noteRoutes.post("/notes/show-partial-bulk", async (c) => {
   const params = await readParams(c);
-  const noteIds = stringArrayParam(params, "noteIds").slice(0, 100);
-  if (noteIds.length === 0) return c.json([]);
+  const parsed = validate(notePartialBulkSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const noteIds = parsed.value.noteIds;
 
   const viewer = await optionalActorId(c, params);
   const byId = await findPostsByIds(c.env.DB, noteIds);
@@ -192,11 +205,13 @@ noteRoutes.post("/notes/state", async (c) => {
   const auth = await requireActorSession(c, params);
   if (auth instanceof Response) return auth;
 
-  const noteId = parseNoteId(params);
-  if (noteId == null) {
-    return misskeyError(c, "INVALID_PARAM", "noteId is required.");
-  }
-  const note = await findVisiblePost(c.env.DB, noteId, auth.actor.id);
+  const parsed = validate(noteStateSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const note = await findVisiblePost(
+    c.env.DB,
+    parsed.value.noteId,
+    auth.actor.id,
+  );
   if (note == null) {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
@@ -339,17 +354,16 @@ noteRoutes.get("/notes/featured", featuredNotes);
 /** `/notes/search-by-tag`: the tag timeline. */
 async function notesByTag(c: Context<AppEnv>) {
   const params = await readParams(c);
-  const tag = stringValue(params, "tag");
-  if (tag == null) {
-    return misskeyError(c, "INVALID_PARAM", "tag is required.");
-  }
+  const parsed = validate(notesByTagSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const input = parsed.value;
 
   const viewer = await optionalActorId(c, params);
-  const ids = await listPostIdsByTag(
-    c.env.DB,
-    tag,
-    parsePagination(params, 20, 100),
-  );
+  const ids = await listPostIdsByTag(c.env.DB, input.tag, {
+    limit: Math.min(Math.max(input.limit ?? 20, 1), 100),
+    maxId: input.untilId,
+    sinceId: input.sinceId,
+  });
   const byId = await findPostsByIds(c.env.DB, ids);
   const posts = ids.flatMap((id) => {
     const post = byId.get(id);

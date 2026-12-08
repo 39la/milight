@@ -1,17 +1,19 @@
 import type { Context } from "hono";
+import * as v from "valibot";
 
 import type { Visibility } from "../../domain/posts.ts";
 
 import type { AppEnv } from "../../types.ts";
-import { isRecord, numberValue, stringValue } from "../../lib/http.ts";
-import type { ProfileField } from "../../db/schema.ts";
+import { isRecord, stringValue } from "../../lib/http.ts";
+import { integerParamSchema, misskeyIdSchema } from "./schemas.ts";
 
 /**
  * Misskey request parameters.
  *
  * Most endpoints accept a JSON body and also query-string parameters with the
- * same names. `readParams` merges them; the parsers below extract the small
- * typed shapes the routes need.
+ * same names. `readParams` merges them; endpoint schemas in `schemas.ts`
+ * validate the shape, and the small helpers here cover the shared cases that
+ * are intentionally lenient.
  */
 
 export type Params = Record<string, unknown>;
@@ -29,35 +31,6 @@ export async function readParams(c: Context<AppEnv>): Promise<Params> {
   return params;
 }
 
-/** Profile fields for `i/update`: at most 16 rows of name/value text. */
-export function parseProfileFields(value: unknown): ProfileField[] | null {
-  if (!Array.isArray(value)) return null;
-  const fields: ProfileField[] = [];
-  for (const item of value.slice(0, 16)) {
-    if (!isRecord(item)) continue;
-    const name = typeof item.name === "string" ? item.name.trim() : "";
-    const fieldValue = typeof item.value === "string" ? item.value.trim() : "";
-    if (name === "" && fieldValue === "") continue;
-    fields.push({
-      name: Array.from(name).slice(0, 255).join(""),
-      value: Array.from(fieldValue).slice(0, 2048).join(""),
-    });
-  }
-  return fields;
-}
-
-/** `YYYY-MM-DD`, or null to clear. */
-export function parseBirthday(value: unknown): string | null | undefined {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match == null) return undefined;
-  const [, year, month, day] = match;
-  const date = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return `${year}-${month}-${day}`;
-}
-
 export interface MisskeyPagination {
   limit: number;
   maxId?: string;
@@ -69,14 +42,15 @@ export function parsePagination(
   fallback = 10,
   max = 100,
 ): MisskeyPagination {
-  const parsed = numberValue(params, "limit");
+  const limit = v.safeParse(integerParamSchema, params.limit);
+  const untilId = v.safeParse(misskeyIdSchema, params.untilId);
+  const sinceId = v.safeParse(misskeyIdSchema, params.sinceId);
   return {
-    limit:
-      parsed == null || parsed < 1
-        ? fallback
-        : Math.min(Math.floor(parsed), max),
-    maxId: stringValue(params, "untilId") ?? undefined,
-    sinceId: stringValue(params, "sinceId") ?? undefined,
+    limit: limit.success
+      ? Math.min(Math.max(Math.floor(limit.output), 1), max)
+      : fallback,
+    maxId: untilId.success ? untilId.output : undefined,
+    sinceId: sinceId.success ? sinceId.output : undefined,
   };
 }
 

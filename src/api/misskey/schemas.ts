@@ -1,0 +1,118 @@
+import * as v from "valibot";
+
+import { MAX_NOTE_CHARS } from "../../domain/posts.ts";
+
+/**
+ * Request schemas for the Misskey facade.
+ *
+ * `readParams` merges query strings and JSON bodies, so a field can arrive as
+ * either a number or a numeric string. The helpers below normalize both.
+ */
+
+export const misskeyIdSchema = v.pipe(
+  v.string(),
+  v.minLength(1),
+  v.maxLength(128),
+);
+
+export const integerParamSchema = v.union([
+  v.pipe(v.number(), v.integer()),
+  v.pipe(v.string(), v.regex(/^\d+$/), v.transform(Number)),
+]);
+
+export const booleanParamSchema = v.pipe(
+  v.union([v.boolean(), v.picklist(["true", "false", "1", "0"])]),
+  v.transform((value) => value === true || value === "true" || value === "1"),
+);
+
+export const paginationSchema = v.object({
+  limit: v.optional(integerParamSchema),
+  untilId: v.optional(misskeyIdSchema),
+  sinceId: v.optional(misskeyIdSchema),
+});
+
+export const noteVisibilitySchema = v.picklist([
+  "public",
+  "home",
+  "followers",
+  "specified",
+]);
+
+export const noteCreateSchema = v.pipe(
+  v.object({
+    text: v.optional(v.pipe(v.string(), v.maxLength(MAX_NOTE_CHARS))),
+    visibility: v.optional(noteVisibilitySchema),
+    cw: v.optional(v.nullable(v.string())),
+    sensitive: v.optional(booleanParamSchema),
+    renoteId: v.optional(v.nullable(misskeyIdSchema)),
+    replyId: v.optional(v.nullable(misskeyIdSchema)),
+  }),
+  v.check(
+    (value) => (value.text?.trim() ?? "") !== "" || value.renoteId != null,
+    "text or renoteId is required",
+  ),
+);
+
+function isRealDay(value: string): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+}
+
+export const birthdaySchema = v.pipe(
+  v.string(),
+  v.regex(/^\d{4}-\d{2}-\d{2}$/),
+  v.check(isRealDay, "invalid date"),
+);
+
+export const profileFieldSchema = v.object({
+  name: v.pipe(v.string(), v.trim(), v.maxLength(255)),
+  value: v.pipe(v.string(), v.trim(), v.maxLength(2048)),
+});
+
+export const iUpdateSchema = v.object({
+  name: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(50))),
+  description: v.optional(v.pipe(v.string(), v.maxLength(2048))),
+  location: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(50))),
+  birthday: v.optional(v.nullable(birthdaySchema)),
+  lang: v.optional(
+    v.nullable(
+      v.pipe(
+        v.string(),
+        v.maxLength(20),
+        v.transform((value) => (value === "" ? null : value)),
+      ),
+    ),
+  ),
+  fields: v.optional(v.pipe(v.array(profileFieldSchema), v.maxLength(16))),
+  isBot: v.optional(booleanParamSchema),
+  isCat: v.optional(booleanParamSchema),
+  isLocked: v.optional(booleanParamSchema),
+  noCrawle: v.optional(booleanParamSchema),
+  preventAiLearning: v.optional(booleanParamSchema),
+  isExplorable: v.optional(booleanParamSchema),
+  hideOnlineStatus: v.optional(booleanParamSchema),
+  memo: v.optional(v.nullable(v.string())),
+});
+
+export const notesByTagSchema = v.object({
+  tag: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+  limit: v.optional(integerParamSchema),
+  untilId: v.optional(misskeyIdSchema),
+  sinceId: v.optional(misskeyIdSchema),
+});
+
+export const noteStateSchema = v.object({
+  noteId: misskeyIdSchema,
+});
+
+export const notePartialBulkSchema = v.object({
+  noteIds: v.pipe(v.array(misskeyIdSchema), v.minLength(1), v.maxLength(100)),
+});
+
+export const userChartSchema = v.object({
+  userId: misskeyIdSchema,
+  limit: v.optional(integerParamSchema),
+  span: v.optional(v.picklist(["day", "hour"])),
+});

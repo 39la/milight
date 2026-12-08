@@ -4,11 +4,11 @@ import type { Context } from "hono";
 import { loadMisskeyCounts } from "../../domain/accounts.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
-import { booleanValue, numberValue, stringArrayParam } from "../../lib/http.ts";
+import { iUpdateSchema } from "../../api/misskey/schemas.ts";
+import { validate } from "../../api/validation.ts";
+import { numberValue, stringArrayParam } from "../../lib/http.ts";
 import {
-  parseBirthday,
   parsePagination,
-  parseProfileFields,
   parseUserRef,
   readParams,
 } from "../../api/misskey/params.ts";
@@ -213,55 +213,39 @@ userRoutes.post("/i/update", async (c) => {
   const denied = requireWriteScope(c, session);
   if (denied != null) return denied;
 
-  const name = stringValue(params, "name");
-  const description = stringValue(params, "description");
+  const parsed = validate(iUpdateSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const input = parsed.value;
   const now = new Date().toISOString();
 
   const update: import("../../db/users.ts").UserProfileUpdate = { now };
-  if (name != null) update.displayName = name;
-  if (description != null) update.bio = description;
-  if ("location" in params) {
-    update.location = stringValue(params, "location") ?? "";
+  if (input.name !== undefined) update.displayName = input.name;
+  if (input.description !== undefined) update.bio = input.description;
+  if (input.location !== undefined) update.location = input.location;
+  if (input.birthday !== undefined) update.birthday = input.birthday;
+  if (input.lang !== undefined) update.lang = input.lang;
+  if (input.fields !== undefined) update.fields = input.fields;
+  if (input.isBot !== undefined) update.isBot = input.isBot;
+  if (input.isCat !== undefined) update.isCat = input.isCat;
+  if (input.isLocked !== undefined) update.isLocked = input.isLocked;
+  if (input.noCrawle !== undefined) update.noCrawle = input.noCrawle;
+  if (input.preventAiLearning !== undefined) {
+    update.preventAiLearning = input.preventAiLearning;
   }
-  if ("birthday" in params) {
-    const birthday = parseBirthday(params.birthday);
-    if (birthday === undefined) {
-      return misskeyError(c, "INVALID_PARAM", "Invalid birthday.");
-    }
-    update.birthday = birthday;
+  if (input.isExplorable !== undefined) {
+    update.isExplorable = input.isExplorable;
   }
-  if ("lang" in params) {
-    const lang = stringValue(params, "lang");
-    update.lang = lang;
+  if (input.hideOnlineStatus !== undefined) {
+    update.hideOnlineStatus = input.hideOnlineStatus;
   }
-  if ("fields" in params) {
-    const fields = parseProfileFields(params.fields);
-    if (fields == null) {
-      return misskeyError(c, "INVALID_PARAM", "fields must be an array.");
-    }
-    update.fields = fields;
-  }
-  if ("isBot" in params) update.isBot = booleanValue(params.isBot);
-  if ("isCat" in params) update.isCat = booleanValue(params.isCat);
-  if ("isLocked" in params) update.isLocked = booleanValue(params.isLocked);
-  if ("noCrawle" in params) update.noCrawle = booleanValue(params.noCrawle);
-  if ("preventAiLearning" in params) {
-    update.preventAiLearning = booleanValue(params.preventAiLearning);
-  }
-  if ("isExplorable" in params) {
-    update.isExplorable = booleanValue(params.isExplorable);
-  }
-  if ("hideOnlineStatus" in params) {
-    update.hideOnlineStatus = booleanValue(params.hideOnlineStatus);
-  }
-  if ("memo" in params) update.memo = stringValue(params, "memo");
+  if (input.memo !== undefined) update.memo = input.memo;
 
   await updateUserProfile(c.env.DB, session.user.id, update);
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = await ensureLocalActor(c.env.DB, session.user, origin);
   await updateActorProfile(c.env.DB, actor.id, {
-    name: name ?? undefined,
-    summary: description ?? undefined,
+    name: input.name,
+    summary: input.description,
     now,
   });
   const updated = await findUserById(c.env.DB, session.user.id);
