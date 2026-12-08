@@ -87,24 +87,6 @@ export async function listFilesByPostIds(
   return byPost;
 }
 
-export async function attachFilesToPost(
-  db: D1Database,
-  postId: string,
-  fileIds: string[],
-): Promise<void> {
-  if (fileIds.length === 0) return;
-  await orm(db)
-    .insert(note_files)
-    .values(
-      fileIds.map((fileId, position) => ({
-        post_id: postId,
-        file_id: fileId,
-        position,
-      })),
-    )
-    .onConflictDoNothing();
-}
-
 export async function deleteFileById(
   db: D1Database,
   id: string,

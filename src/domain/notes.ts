@@ -2,7 +2,7 @@ import type { ActorRecord } from "../db/actors.ts";
 import { findFilesByIds, type FileRecord } from "../db/files.ts";
 import { findLivePost } from "../db/posts.ts";
 import type { PostRecord } from "../db/posts.ts";
-import { findAnnounce, type AnnounceRecord } from "../db/reactions.ts";
+import type { AnnounceRecord } from "../db/reactions.ts";
 import type { UserRecord } from "../db/users.ts";
 import type { Env } from "../env.ts";
 import { sendPostCreate } from "../ap/outbound.ts";
@@ -15,6 +15,7 @@ import {
 import { reblogPost } from "./interactions.ts";
 import { notifyNoteRecipients } from "./note-notifications.ts";
 import { canViewPost } from "./visibility.ts";
+import { runWithBackground, type Background } from "../lib/background.ts";
 
 /**
  * Misskey note creation: renote, reply, and text validation.
@@ -54,12 +55,17 @@ export type CreateNoteResult =
     }
   | { ok: false; reason: CreateNoteError };
 
+export interface CreateNoteOptions {
+  background?: Background;
+}
+
 export async function createNote(
   env: Env,
   origin: string,
   user: UserRecord,
   actor: ActorRecord,
   input: CreateNoteInput,
+  options: CreateNoteOptions = {},
 ): Promise<CreateNoteResult> {
   let renoteTarget: PostRecord | null = null;
   if (input.renoteId != null) {
@@ -68,23 +74,25 @@ export async function createNote(
     if (!(await canViewPost(env.DB, renoteTarget, actor.id))) {
       return { ok: false, reason: "note_not_found" };
     }
+    const target = renoteTarget;
 
     // Text plus a renote target is a quote; it is stored as a local post.
     // No text is a pure renote, stored in `announces`.
     if (input.text.trim() === "") {
-      const reblog = await reblogPost(env, origin, user, actor, renoteTarget);
-      const announce = await findAnnounce(env.DB, actor.id, renoteTarget.id);
-      if (announce == null) return { ok: false, reason: "note_not_found" };
+      const reblog = await reblogPost(env, origin, user, actor, target, {
+        background: options.background,
+      });
+      if (reblog == null) return { ok: false, reason: "note_not_found" };
+      const announce = reblog.announce;
       if (reblog.created) {
-        await publishRenote(
-          env,
-          announce,
-          renoteTarget,
-          actor,
-          actor.domain == null,
+        await runWithBackground(
+          options.background,
+          () =>
+            publishRenote(env, announce, target, actor, actor.domain == null),
+          "publish renote",
         );
       }
-      return { ok: true, kind: "renote", announce, target: renoteTarget };
+      return { ok: true, kind: "renote", announce, target };
     }
   }
 
@@ -97,17 +105,23 @@ export async function createNote(
     }
   }
 
-  const created = await createLocalPost(env.DB, user, origin, {
-    content: input.text,
-    // Replies inherit the parent's audience unless the client overrides it.
-    visibility:
-      input.visibility ?? (parent?.visibility as Visibility | undefined),
-    summary: input.cw,
-    sensitive: input.sensitive,
-    inReplyToUri: parent?.uri,
-    renoteId: renoteTarget?.id,
-    fileIds: input.fileIds,
-  });
+  const created = await createLocalPost(
+    env.DB,
+    user,
+    origin,
+    {
+      content: input.text,
+      // Replies inherit the parent's audience unless the client overrides it.
+      visibility:
+        input.visibility ?? (parent?.visibility as Visibility | undefined),
+      summary: input.cw,
+      sensitive: input.sensitive,
+      inReplyToUri: parent?.uri,
+      renoteId: renoteTarget?.id,
+      fileIds: input.fileIds,
+    },
+    actor,
+  );
   if (!created.ok) return { ok: false, reason: created.reason };
 
   const files =
@@ -115,11 +129,20 @@ export async function createNote(
       ? []
       : await findFilesByIds(env.DB, input.fileIds);
 
-  await notifyNoteRecipients(env, origin, user, actor, created.post, {
-    replyTo: parent,
-    quoteOf: renoteTarget,
-  });
-  await sendPostCreate(env, origin, user, created.post, actor);
+  await runWithBackground(
+    options.background,
+    () =>
+      notifyNoteRecipients(env, origin, user, actor, created.post, {
+        replyTo: parent,
+        quoteOf: renoteTarget,
+      }),
+    "note notifications",
+  );
+  await runWithBackground(
+    options.background,
+    () => sendPostCreate(env, origin, user, created.post, actor),
+    "post create delivery",
+  );
   return {
     ok: true,
     kind: "note",

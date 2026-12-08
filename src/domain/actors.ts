@@ -18,16 +18,11 @@ function localActorBase(origin: string, username: string): string {
  * Creates or refreshes the `actors` row for a local user. The actor id is the
  * user id, so existing posts keep a stable reference.
  */
-export async function ensureLocalActor(
+export async function createLocalActor(
   db: D1Database,
   user: UserRecord,
   origin: string,
 ): Promise<ActorRecord> {
-  const existing = await findLocalActorByUserId(db, user.id);
-  if (existing != null && existing.uri != null) {
-    return existing;
-  }
-
   const base = localActorBase(origin, user.username);
   const now = new Date().toISOString();
   return await upsertLocalActor(db, {
@@ -47,6 +42,18 @@ export async function ensureLocalActor(
     created_at: user.created_at,
     updated_at: now,
   });
+}
+
+export async function ensureLocalActor(
+  db: D1Database,
+  user: UserRecord,
+  origin: string,
+): Promise<ActorRecord> {
+  const existing = await findLocalActorByUserId(db, user.id);
+  if (existing != null && existing.uri != null) {
+    return existing;
+  }
+  return await createLocalActor(db, user, origin);
 }
 
 function deriveUsername(uri: URL): string {

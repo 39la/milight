@@ -1,5 +1,4 @@
-import { countFollowers, countFollowing } from "../db/follows.ts";
-import { countPostsByActor, findLatestPostByActor } from "../db/posts.ts";
+import { loadAccountStats } from "../db/account-stats.ts";
 
 /**
  * Account-level counters shared by both facades. Mastodon and Misskey expose
@@ -25,17 +24,12 @@ export async function loadAccountCounts(
   db: D1Database,
   actorId: string,
 ): Promise<AccountCounts> {
-  const [followers, following, statuses, latest] = await Promise.all([
-    countFollowers(db, actorId),
-    countFollowing(db, actorId),
-    countPostsByActor(db, actorId),
-    findLatestPostByActor(db, actorId),
-  ]);
+  const stats = await loadAccountStats(db, actorId);
   return {
-    followers,
-    following,
-    statuses,
-    lastStatusAt: latest?.published_at ?? null,
+    followers: stats.followers,
+    following: stats.following,
+    statuses: stats.statuses,
+    lastStatusAt: stats.lastStatusAt,
   };
 }
 
@@ -57,10 +51,10 @@ export async function loadMisskeyCounts(
   db: D1Database,
   actorId: string,
 ): Promise<MisskeyCounts> {
-  const [followers, following, notes] = await Promise.all([
-    countFollowers(db, actorId),
-    countFollowing(db, actorId),
-    countPostsByActor(db, actorId, true),
-  ]);
-  return { followers, following, notes };
+  const stats = await loadAccountStats(db, actorId, { publicOnly: true });
+  return {
+    followers: stats.followers,
+    following: stats.following,
+    notes: stats.statuses,
+  };
 }

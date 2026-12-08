@@ -13,7 +13,7 @@ import {
 } from "drizzle-orm";
 
 import { orm } from "./client.ts";
-import { actors, posts } from "./schema.ts";
+import { actors, note_files, post_tags, posts } from "./schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
 
@@ -81,6 +81,72 @@ export async function insertPost(
     })
     .returning();
 
+  if (stored == null) {
+    throw new Error(`failed to store post ${post.uri}`);
+  }
+  return stored;
+}
+
+/**
+ * Inserts a post together with its hashtags and attached files.
+ *
+ * New-note creation used to do three separate D1 writes. The post insert uses
+ * RETURNING, while tags and files are independent, so all three go in one
+ * `batch()`.
+ */
+export async function insertPostWithRelations(
+  db: D1Database,
+  post: NewPost,
+  tags: string[],
+  fileIds: string[],
+): Promise<PostRecord> {
+  const client = orm(db);
+  const statements = [
+    client
+      .insert(posts)
+      .values(post)
+      .onConflictDoUpdate({
+        target: posts.uri,
+        set: {
+          content_html: post.content_html,
+          summary: post.summary,
+          sensitive: post.sensitive,
+          updated_at: post.updated_at,
+        },
+      })
+      .returning(),
+    ...(tags.length === 0
+      ? []
+      : [
+          client
+            .insert(post_tags)
+            .values(tags.map((tag) => ({ post_id: post.id, tag })))
+            .onConflictDoNothing({
+              target: [post_tags.post_id, post_tags.tag],
+            }),
+        ]),
+    ...(fileIds.length === 0
+      ? []
+      : [
+          client
+            .insert(note_files)
+            .values(
+              fileIds.map((fileId, position) => ({
+                post_id: post.id,
+                file_id: fileId,
+                position,
+              })),
+            )
+            .onConflictDoNothing(),
+        ]),
+  ];
+  const results = (await client.batch(
+    statements as [
+      (typeof statements)[number],
+      ...(typeof statements)[number][],
+    ],
+  )) as [PostRecord[], ...unknown[]];
+  const stored = results[0][0];
   if (stored == null) {
     throw new Error(`failed to store post ${post.uri}`);
   }
@@ -203,27 +269,6 @@ export async function listPublicNotes(
   return rows.map((row) => row.post);
 }
 
-export async function countPostsByActor(
-  db: D1Database,
-  actorId: string,
-  publicOnly = false,
-): Promise<number> {
-  const row = await orm(db)
-    .select({ count: count() })
-    .from(posts)
-    .where(
-      and(
-        eq(posts.actor_id, actorId),
-        isNull(posts.deleted_at),
-        ...(publicOnly
-          ? [inArray(posts.visibility, ["public", "unlisted"])]
-          : []),
-      ),
-    )
-    .get();
-  return row?.count ?? 0;
-}
-
 export async function countLocalPosts(db: D1Database): Promise<number> {
   const row = await orm(db)
     .select({ count: count() })
@@ -245,33 +290,6 @@ export async function countPublicPosts(db: D1Database): Promise<number> {
     )
     .get();
   return row?.count ?? 0;
-}
-
-export async function findLatestPostByActor(
-  db: D1Database,
-  actorId: string,
-): Promise<PostRecord | null> {
-  return (
-    (await orm(db)
-      .select()
-      .from(posts)
-      .where(and(eq(posts.actor_id, actorId), isNull(posts.deleted_at)))
-      .orderBy(desc(posts.published_at), desc(posts.id))
-      .limit(1)
-      .get()) ?? null
-  );
-}
-
-export async function softDeletePostById(
-  db: D1Database,
-  id: string,
-  now: string,
-): Promise<PostRecord | null> {
-  await orm(db)
-    .update(posts)
-    .set({ deleted_at: now, updated_at: now })
-    .where(and(eq(posts.id, id), isNull(posts.deleted_at)));
-  return await findPostById(db, id);
 }
 
 export async function softDeletePostByUri(
@@ -326,28 +344,6 @@ export async function listHomePosts(
 }
 
 /** Number of direct replies for each post in a page. */
-export async function countRepliesByPost(
-  db: D1Database,
-  postIds: string[],
-): Promise<Map<string, number>> {
-  if (postIds.length === 0) return new Map();
-  const rows = await orm(db)
-    .select({ parentId: posts.in_reply_to_id, total: count() })
-    .from(posts)
-    .where(
-      and(inArray(posts.in_reply_to_id, postIds), isNull(posts.deleted_at)),
-    )
-    .groupBy(posts.in_reply_to_id);
-  return new Map(
-    rows
-      .filter(
-        (row): row is { parentId: string; total: number } =>
-          row.parentId != null,
-      )
-      .map((row) => [row.parentId, row.total]),
-  );
-}
-
 /** Parent chain for a status, oldest first. Stops at a cycle or 40 hops. */
 export async function listAncestors(
   db: D1Database,

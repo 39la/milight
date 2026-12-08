@@ -189,7 +189,7 @@ async function iPayload(
   session: AuthSession,
   profile = session.user,
 ) {
-  return await mePayload(c, profile, profile.memo);
+  return await mePayload(c, profile, profile.memo, session.actor);
 }
 
 userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
@@ -260,7 +260,7 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
     now,
   });
   const updated = await findUserById(c.env.DB, session.user.id);
-  return c.json(await iPayload(c, session, updated ?? session.user));
+  return c.json(await mePayload(c, updated ?? session.user));
 });
 
 async function notificationRows(

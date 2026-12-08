@@ -4,7 +4,7 @@ import { findActorById, type ActorRecord } from "../db/actors.ts";
 import type { PostRecord } from "../db/posts.ts";
 import { findUserByUsername, type UserRecord } from "../db/users.ts";
 import type { Env } from "../env.ts";
-import { createNotification } from "./notifications.ts";
+import { createNotifications } from "./notifications.ts";
 
 /**
  * Local notifications for a newly created note.
@@ -32,6 +32,7 @@ export async function notifyNoteRecipients(
   targets: NoteNotificationTargets = {},
 ): Promise<void> {
   const notified = new Set<string>([author.id]);
+  const pending: import("../db/notifications.ts").NewNotification[] = [];
 
   const notify = async (
     userId: string,
@@ -39,7 +40,7 @@ export async function notifyNoteRecipients(
   ) => {
     if (notified.has(userId)) return;
     notified.add(userId);
-    await createNotification(env, {
+    pending.push({
       id: ulid(),
       userId,
       actorId: actor.id,
@@ -72,4 +73,5 @@ export async function notifyNoteRecipients(
     const user = await findUserByUsername(env.DB, username);
     if (user != null) await notify(user.id, "mention");
   }
+  await createNotifications(env, pending);
 }

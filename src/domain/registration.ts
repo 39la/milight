@@ -2,11 +2,7 @@ import { ulid } from "ulid";
 
 import type { NewActorKey } from "../db/keys.ts";
 import { claimActorKeyPair, releaseActorKeyPair } from "../db/key-pool.ts";
-import {
-  findUserByUsername,
-  insertUserWithKeys,
-  type UserRecord,
-} from "../db/users.ts";
+import { insertUserWithKeys, type UserRecord } from "../db/users.ts";
 
 export type CreateLocalAccountResult =
   | { ok: true; user: UserRecord }
@@ -26,9 +22,6 @@ export async function createLocalAccount(
   now = new Date().toISOString(),
 ): Promise<CreateLocalAccountResult> {
   if (userKek == null) return { ok: false, reason: "user_kek_missing" };
-
-  const existing = await findUserByUsername(db, username);
-  if (existing != null) return { ok: false, reason: "username_taken" };
 
   const id = ulid();
   const pooled = await claimActorKeyPair(db, id, now);
@@ -58,8 +51,9 @@ export async function createLocalAccount(
     keys = await generateEncryptedActorKeys(userKek, now);
   }
 
+  let user: UserRecord;
   try {
-    await insertUserWithKeys(
+    user = await insertUserWithKeys(
       db,
       {
         id,
@@ -82,9 +76,5 @@ export async function createLocalAccount(
     throw error;
   }
 
-  const user = await findUserByUsername(db, username);
-  if (user == null) {
-    throw new Error("failed to load the account after creating it");
-  }
   return { ok: true, user };
 }

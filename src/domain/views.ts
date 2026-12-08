@@ -2,21 +2,14 @@ import type { ActorRecord } from "../db/actors.ts";
 import { findActorsByIds } from "../db/actors.ts";
 import {
   listNoteReactions,
-  summarizeReactions,
   type ReactionSummary,
 } from "../db/emoji-reactions.ts";
 import type { NotificationRecord } from "../db/notifications.ts";
 import { findPostById, type PostRecord } from "../db/posts.ts";
-import { listFilesByPostIds, type FileRecord } from "../db/files.ts";
-import {
-  countAnnouncesByPost,
-  countFavouritesByPost,
-  viewerStateForPosts,
-} from "../db/reactions.ts";
-import { countRepliesByPost } from "../db/posts.ts";
+import type { FileRecord } from "../db/files.ts";
+import { loadPostViewRelations } from "../db/post-view-relations.ts";
 import { findFollowBetween } from "../db/follows.ts";
 import { hasRelation } from "../db/relations.ts";
-import { listPostTags } from "../db/tags.ts";
 import {
   EMPTY_ACCOUNT_COUNTS,
   loadAccountCounts,
@@ -136,47 +129,28 @@ export async function loadPostViews(
       posts.flatMap((post) => (post.renote_id == null ? [] : [post.renote_id])),
     ),
   ];
-  const [
-    actors,
-    parents,
-    renotePosts,
-    favouriteCounts,
-    announces,
-    replies,
-    viewerState,
-    tags,
-    reactions,
-    filesByPost,
-  ] = await Promise.all([
-    findActorsByIds(db, actorIds),
-    Promise.all(parentIds.map((id) => findPostById(db, id))),
-    Promise.all(renoteIds.map((id) => findPostById(db, id))),
-    countFavouritesByPost(db, postIds),
-    countAnnouncesByPost(db, postIds),
-    countRepliesByPost(db, postIds),
-    viewerStateForPosts(db, viewer.actorId, viewer.userId, postIds),
-    listPostTags(db, postIds),
-    summarizeReactions(db, postIds, viewer.actorId),
-    listFilesByPostIds(db, postIds),
-  ]);
+  const relations = await loadPostViewRelations(db, {
+    postIds,
+    actorIds,
+    parentIds,
+    renoteIds,
+    viewerActorId: viewer.actorId,
+    viewerUserId: viewer.userId,
+  });
 
-  const renotePostsById = new Map(
-    renotePosts.flatMap((post) =>
-      post == null ? [] : [[post.id, post] as const],
-    ),
-  );
   const renoteActorIds = [
-    ...new Set([...renotePostsById.values()].map((post) => post.actor_id)),
+    ...new Set([...relations.renotes.values()].map((post) => post.actor_id)),
   ].filter((id) => !actorIds.includes(id));
   const renoteActors = await findActorsByIds(db, renoteActorIds);
 
   const actorsById = new Map(
-    [...actors, ...renoteActors].map((actor) => [actor.id, actor]),
+    [...relations.actors, ...renoteActors].map((actor) => [actor.id, actor]),
   );
   const parentActorById = new Map(
-    parents.flatMap((parent) =>
-      parent == null ? [] : [[parent.id, parent.actor_id] as const],
-    ),
+    [...relations.parents.values()].map((parent) => [
+      parent.id,
+      parent.actor_id,
+    ]),
   );
   return posts.flatMap((post) => {
     const actor = actorsById.get(post.actor_id);
@@ -184,7 +158,7 @@ export async function loadPostViews(
     const renotePost =
       post.renote_id == null
         ? null
-        : (renotePostsById.get(post.renote_id) ?? null);
+        : (relations.renotes.get(post.renote_id) ?? null);
     const renoteActor =
       renotePost == null ? null : (actorsById.get(renotePost.actor_id) ?? null);
     return [
@@ -200,18 +174,18 @@ export async function loadPostViews(
             ? null
             : { post: renotePost, actor: renoteActor },
         counts: {
-          replies: replies.get(post.id) ?? 0,
-          reblogs: announces.get(post.id) ?? 0,
-          favourites: favouriteCounts.get(post.id) ?? 0,
+          replies: relations.engagement.replies.get(post.id) ?? 0,
+          reblogs: relations.engagement.announces.get(post.id) ?? 0,
+          favourites: relations.engagement.favourites.get(post.id) ?? 0,
         },
         viewer: {
-          favourited: viewerState.favourited.has(post.id),
-          reblogged: viewerState.reblogged.has(post.id),
-          bookmarked: viewerState.bookmarked.has(post.id),
+          favourited: relations.viewerState.favourited.has(post.id),
+          reblogged: relations.viewerState.reblogged.has(post.id),
+          bookmarked: relations.viewerState.bookmarked.has(post.id),
         },
-        tags: tags.get(post.id) ?? [],
-        reactions: reactions.get(post.id) ?? NO_REACTIONS,
-        files: filesByPost.get(post.id) ?? [],
+        tags: relations.tags.get(post.id) ?? [],
+        reactions: relations.reactions.get(post.id) ?? NO_REACTIONS,
+        files: relations.files.get(post.id) ?? [],
       },
     ];
   });

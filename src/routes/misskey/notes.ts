@@ -69,6 +69,7 @@ import {
   findVisiblePost,
 } from "../../domain/visibility.ts";
 import { assertNever } from "../../lib/errors.ts";
+import { requestBackground } from "../../lib/background.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   optionalActorId,
@@ -96,6 +97,7 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
   const auth = await requireWriteAuth(c, params);
   if (auth instanceof Response) return auth;
 
+  const background = requestBackground(c);
   const input = c.req.valid("json");
   const visibility =
     input.visibility == null ? undefined : parseVisibility(input.visibility);
@@ -114,15 +116,22 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
     }
   }
 
-  const result = await createNote(c.env, auth.origin, auth.user, auth.actor, {
-    text: input.text ?? "",
-    visibility,
-    cw: input.cw ?? undefined,
-    sensitive: input.sensitive ?? false,
-    renoteId: input.renoteId ?? null,
-    replyId: input.replyId ?? null,
-    fileIds,
-  });
+  const result = await createNote(
+    c.env,
+    auth.origin,
+    auth.user,
+    auth.actor,
+    {
+      text: input.text ?? "",
+      visibility,
+      cw: input.cw ?? undefined,
+      sensitive: input.sensitive ?? false,
+      renoteId: input.renoteId ?? null,
+      replyId: input.replyId ?? null,
+      fileIds,
+    },
+    { background },
+  );
   if (!result.ok) return createNoteError(c, result.reason);
 
   if (result.kind === "renote") {
@@ -153,13 +162,19 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
     }
   }
   if (view == null) {
-    await publishNote(c.env, auth.origin, result.note, true);
+    await background(
+      () => publishNote(c.env, auth.origin, result.note, true),
+      "publish note",
+    );
     return c.json({
       createdNote: await renderNoteOrThrow(c, result.note, auth.actor.id),
     });
   }
 
-  await publishNote(c.env, auth.origin, result.note, true, view);
+  await background(
+    () => publishNote(c.env, auth.origin, result.note, true, view),
+    "publish note",
+  );
   return c.json({ createdNote: presentNote(view) });
 });
 noteRoutes.post("/notes/delete", async (c) => {
@@ -171,16 +186,15 @@ noteRoutes.post("/notes/delete", async (c) => {
   if (noteId == null) {
     return misskeyError(c, "INVALID_PARAM", "noteId is required.");
   }
-  const note = await findLivePost(c.env.DB, noteId);
-  if (note == null) {
-    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
-  }
 
-  const deleted = await deleteLocalPost(c.env.DB, note.id, auth.actor.id);
+  const deleted = await deleteLocalPost(c.env.DB, noteId, auth.actor.id);
   if (deleted == null) {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
-  await sendPostDelete(c.env, auth.origin, auth.user, deleted, auth.actor);
+  await requestBackground(c)(
+    () => sendPostDelete(c.env, auth.origin, auth.user, deleted, auth.actor),
+    "post delete delivery",
+  );
   return c.json({});
 });
 
@@ -552,6 +566,7 @@ noteRoutes.post("/notes/favorites/create", async (c) => {
 
   await favouritePost(c.env, auth.origin, auth.user, auth.actor, note, {
     notify: false,
+    background: requestBackground(c),
   });
   return c.json({});
 });
@@ -570,7 +585,9 @@ noteRoutes.post("/notes/favorites/delete", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await unfavouritePost(c.env, auth.origin, auth.user, auth.actor, note);
+  await unfavouritePost(c.env, auth.origin, auth.user, auth.actor, note, {
+    background: requestBackground(c),
+  });
   return c.json({});
 });
 
@@ -624,7 +641,9 @@ noteRoutes.post("/notes/unrenote", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await unreblogPost(c.env, auth.origin, auth.user, auth.actor, note);
+  await unreblogPost(c.env, auth.origin, auth.user, auth.actor, note, {
+    background: requestBackground(c),
+  });
   return c.json({});
 });
 

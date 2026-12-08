@@ -92,8 +92,8 @@ export async function addAnnounce(
     uri: string;
     createdAt: string;
   },
-): Promise<boolean> {
-  const inserted = await orm(db)
+): Promise<AnnounceRecord | null> {
+  const [inserted] = await orm(db)
     .insert(announces)
     .values({
       id: input.id,
@@ -105,8 +105,8 @@ export async function addAnnounce(
     .onConflictDoNothing({
       target: [announces.actor_id, announces.post_id],
     })
-    .returning({ id: announces.id });
-  return inserted.length > 0;
+    .returning();
+  return inserted ?? null;
 }
 
 export async function removeAnnounce(
@@ -138,32 +138,10 @@ export async function findAnnounce(
 }
 
 /** Favourite counts for a page of posts, keyed by post id. */
-export async function countFavouritesByPost(
-  db: D1Database,
-  postIds: string[],
-): Promise<Map<string, number>> {
-  return await countByPost(db, favourites, postIds);
-}
-
-export async function countAnnouncesByPost(
-  db: D1Database,
-  postIds: string[],
-): Promise<Map<string, number>> {
-  return await countByPost(db, announces, postIds);
-}
-
-async function countByPost(
-  db: D1Database,
-  table: typeof favourites | typeof announces,
-  postIds: string[],
-): Promise<Map<string, number>> {
-  if (postIds.length === 0) return new Map();
-  const rows = await orm(db)
-    .select({ postId: table.post_id, total: count() })
-    .from(table)
-    .where(inArray(table.post_id, postIds))
-    .groupBy(table.post_id);
-  return new Map(rows.map((row) => [row.postId, row.total]));
+export interface PostEngagementCounts {
+  favourites: Map<string, number>;
+  announces: Map<string, number>;
+  replies: Map<string, number>;
 }
 
 /** Post ids the viewer has favourited, boosted, or bookmarked. */
@@ -177,47 +155,68 @@ export async function viewerStateForPosts(
   reblogged: Set<string>;
   bookmarked: Set<string>;
 }> {
-  const [favourited, reblogged, bookmarked] = await Promise.all([
-    viewerActorId == null
-      ? Promise.resolve([])
-      : orm(db)
-          .select({ postId: favourites.post_id })
-          .from(favourites)
-          .where(
-            and(
-              eq(favourites.actor_id, viewerActorId),
-              inArray(favourites.post_id, postIds),
-            ),
-          ),
-    viewerActorId == null
-      ? Promise.resolve([])
-      : orm(db)
-          .select({ postId: announces.post_id })
-          .from(announces)
-          .where(
-            and(
-              eq(announces.actor_id, viewerActorId),
-              inArray(announces.post_id, postIds),
-            ),
-          ),
-    viewerUserId == null
-      ? Promise.resolve([])
-      : orm(db)
-          .select({ postId: bookmarks.post_id })
-          .from(bookmarks)
-          .where(
-            and(
-              eq(bookmarks.user_id, viewerUserId),
-              inArray(bookmarks.post_id, postIds),
-            ),
-          ),
-  ]);
-
-  return {
-    favourited: new Set(favourited.map((row) => row.postId)),
-    reblogged: new Set(reblogged.map((row) => row.postId)),
-    bookmarked: new Set(bookmarked.map((row) => row.postId)),
+  const empty = {
+    favourited: new Set<string>(),
+    reblogged: new Set<string>(),
+    bookmarked: new Set<string>(),
   };
+  if (postIds.length === 0) return empty;
+
+  const client = orm(db);
+  const kinds: Array<"favourited" | "reblogged" | "bookmarked"> = [];
+  const statements = [];
+  if (viewerActorId != null) {
+    kinds.push("favourited");
+    statements.push(
+      client
+        .select({ postId: favourites.post_id })
+        .from(favourites)
+        .where(
+          and(
+            eq(favourites.actor_id, viewerActorId),
+            inArray(favourites.post_id, postIds),
+          ),
+        ),
+    );
+    kinds.push("reblogged");
+    statements.push(
+      client
+        .select({ postId: announces.post_id })
+        .from(announces)
+        .where(
+          and(
+            eq(announces.actor_id, viewerActorId),
+            inArray(announces.post_id, postIds),
+          ),
+        ),
+    );
+  }
+  if (viewerUserId != null) {
+    kinds.push("bookmarked");
+    statements.push(
+      client
+        .select({ postId: bookmarks.post_id })
+        .from(bookmarks)
+        .where(
+          and(
+            eq(bookmarks.user_id, viewerUserId),
+            inArray(bookmarks.post_id, postIds),
+          ),
+        ),
+    );
+  }
+  if (statements.length === 0) return empty;
+
+  const results = (await client.batch(
+    statements as [
+      (typeof statements)[number],
+      ...(typeof statements)[number][],
+    ],
+  )) as Array<Array<{ postId: string }>>;
+  for (const [index, kind] of kinds.entries()) {
+    for (const row of results[index] ?? []) empty[kind].add(row.postId);
+  }
+  return empty;
 }
 
 /** Actor ids that favourited or boosted a post, most recent first. */

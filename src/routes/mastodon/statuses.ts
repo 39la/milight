@@ -92,23 +92,29 @@ statusesRoutes.post("/", async (c) => {
     return mastodonError(c, "invalid_request", "invalid visibility", 422);
   }
 
-  const created = await createLocalPost(c.env.DB, auth.user, auth.origin, {
-    content: status,
-    // Replies inherit the parent's audience unless the client overrides it.
-    // The DB check constraint keeps `visibility` within the union.
-    visibility:
-      parsedVisibility ??
-      (parent?.visibility as
-        | "public"
-        | "unlisted"
-        | "followers"
-        | "direct"
-        | undefined),
-    summary: parsedInput.value.spoiler_text,
-    sensitive: parsedInput.value.sensitive ?? false,
-    language: parsedInput.value.language,
-    inReplyToUri: parent?.uri,
-  });
+  const created = await createLocalPost(
+    c.env.DB,
+    auth.user,
+    auth.origin,
+    {
+      content: status,
+      // Replies inherit the parent's audience unless the client overrides it.
+      // The DB check constraint keeps `visibility` within the union.
+      visibility:
+        parsedVisibility ??
+        (parent?.visibility as
+          | "public"
+          | "unlisted"
+          | "followers"
+          | "direct"
+          | undefined),
+      summary: parsedInput.value.spoiler_text,
+      sensitive: parsedInput.value.sensitive ?? false,
+      language: parsedInput.value.language,
+      inReplyToUri: parent?.uri,
+    },
+    auth.actor,
+  );
   if (!created.ok) {
     return mastodonError(
       c,

@@ -16,17 +16,18 @@ import {
 } from "../db/follows.ts";
 import { createNotification } from "./notifications.ts";
 import { findPostById, type PostRecord } from "../db/posts.ts";
+import type { AnnounceRecord } from "../db/reactions.ts";
 import {
   addAnnounce,
   addBookmark,
   addFavourite,
   findAnnounce,
-  findFavourite,
   removeAnnounce,
   removeBookmark,
   removeFavourite,
 } from "../db/reactions.ts";
 import type { UserRecord } from "../db/users.ts";
+import { runWithBackground, type Background } from "../lib/background.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -64,13 +65,17 @@ async function notifyAuthor(
   });
 }
 
+export interface InteractionOptions {
+  background?: Background;
+}
+
 export async function favouritePost(
   env: Env,
   origin: string,
   user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
-  options: { notify?: boolean } = {},
+  options: { notify?: boolean; background?: Background } = {},
 ): Promise<{ created: boolean; uri: string }> {
   const now = new Date().toISOString();
   const uri = `${origin}/users/${encodeURIComponent(user.username)}/activities/${ulid()}`;
@@ -82,13 +87,19 @@ export async function favouritePost(
     createdAt: now,
   });
   if (created) {
-    if (options.notify !== false) {
-      await notifyAuthor(env, "favourite", post, actor, now);
-    }
-    const author = await findActorById(env.DB, post.actor_id);
-    if (author != null) {
-      await sendLike(env, origin, user, actor, post, author, uri);
-    }
+    await runWithBackground(
+      options.background,
+      async () => {
+        if (options.notify !== false) {
+          await notifyAuthor(env, "favourite", post, actor, now);
+        }
+        const author = await findActorById(env.DB, post.actor_id);
+        if (author != null) {
+          await sendLike(env, origin, user, actor, post, author, uri);
+        }
+      },
+      "favourite side effects",
+    );
   }
   return { created, uri };
 }
@@ -99,14 +110,28 @@ export async function unfavouritePost(
   user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
+  options: InteractionOptions = {},
 ): Promise<boolean> {
-  const existing = await findFavourite(env.DB, actor.id, post.id);
+  const existing = await removeFavourite(env.DB, actor.id, post.id);
   if (existing == null) return false;
-  await removeFavourite(env.DB, actor.id, post.id);
-  const author = await findActorById(env.DB, post.actor_id);
-  if (author != null && author.domain != null) {
-    await sendUndoLike(env, origin, user, actor, post, author, existing.uri);
-  }
+  await runWithBackground(
+    options.background,
+    async () => {
+      const author = await findActorById(env.DB, post.actor_id);
+      if (author != null && author.domain != null) {
+        await sendUndoLike(
+          env,
+          origin,
+          user,
+          actor,
+          post,
+          author,
+          existing.uri,
+        );
+      }
+    },
+    "unfavourite side effects",
+  );
   return true;
 }
 
@@ -116,24 +141,33 @@ export async function reblogPost(
   user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
-): Promise<{ created: boolean; uri: string }> {
+  options: InteractionOptions = {},
+): Promise<{ created: boolean; announce: AnnounceRecord; uri: string } | null> {
   const now = new Date().toISOString();
   const uri = `${origin}/users/${encodeURIComponent(user.username)}/activities/${ulid()}`;
-  const created = await addAnnounce(env.DB, {
+  const inserted = await addAnnounce(env.DB, {
     id: ulid(),
     actorId: actor.id,
     postId: post.id,
     uri,
     createdAt: now,
   });
-  if (created) {
-    await notifyAuthor(env, "reblog", post, actor, now);
-    const author = await findActorById(env.DB, post.actor_id);
-    if (author != null) {
-      await sendAnnounce(env, origin, user, actor, post, author, uri);
-    }
+  const announce = inserted ?? (await findAnnounce(env.DB, actor.id, post.id));
+  if (announce == null) return null;
+  if (inserted != null) {
+    await runWithBackground(
+      options.background,
+      async () => {
+        await notifyAuthor(env, "reblog", post, actor, now);
+        const author = await findActorById(env.DB, post.actor_id);
+        if (author != null) {
+          await sendAnnounce(env, origin, user, actor, post, author, uri);
+        }
+      },
+      "reblog side effects",
+    );
   }
-  return { created, uri };
+  return { created: inserted != null, announce, uri };
 }
 
 export async function unreblogPost(
@@ -142,22 +176,28 @@ export async function unreblogPost(
   user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
+  options: InteractionOptions = {},
 ): Promise<boolean> {
-  const existing = await findAnnounce(env.DB, actor.id, post.id);
+  const existing = await removeAnnounce(env.DB, actor.id, post.id);
   if (existing == null) return false;
-  await removeAnnounce(env.DB, actor.id, post.id);
-  const author = await findActorById(env.DB, post.actor_id);
-  if (author != null && author.domain != null) {
-    await sendUndoAnnounce(
-      env,
-      origin,
-      user,
-      actor,
-      post,
-      author,
-      existing.uri,
-    );
-  }
+  await runWithBackground(
+    options.background,
+    async () => {
+      const author = await findActorById(env.DB, post.actor_id);
+      if (author != null && author.domain != null) {
+        await sendUndoAnnounce(
+          env,
+          origin,
+          user,
+          actor,
+          post,
+          author,
+          existing.uri,
+        );
+      }
+    },
+    "unreblog side effects",
+  );
   return true;
 }
 
@@ -245,6 +285,7 @@ export async function setNoteReaction(
   actor: ActorRecord,
   post: PostRecord,
   reaction: string,
+  options: InteractionOptions = {},
 ): Promise<boolean> {
   const { findReaction, setReaction } =
     await import("../db/emoji-reactions.ts");
@@ -259,7 +300,11 @@ export async function setNoteReaction(
     createdAt: now,
   });
   if (actor.user_id !== post.actor_id) {
-    await notifyAuthor(env, "reaction", post, actor, now, reaction);
+    await runWithBackground(
+      options.background,
+      () => notifyAuthor(env, "reaction", post, actor, now, reaction),
+      "reaction notification",
+    );
   }
   return true;
 }

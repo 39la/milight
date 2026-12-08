@@ -1,6 +1,7 @@
 import { publishNotification } from "../api/streaming.ts";
 import {
   insertNotification,
+  insertNotifications,
   type NewNotification,
   type NotificationRecord,
 } from "../db/notifications.ts";
@@ -19,4 +20,14 @@ export async function createNotification(
   const row = await insertNotification(env.DB, input);
   await publishNotification(env, row);
   return row;
+}
+
+/** Inserts a batch of notifications and publishes each one. */
+export async function createNotifications(
+  env: Env,
+  inputs: NewNotification[],
+): Promise<NotificationRecord[]> {
+  const rows = await insertNotifications(env.DB, inputs);
+  for (const row of rows) await publishNotification(env, row);
+  return rows;
 }

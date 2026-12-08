@@ -1,17 +1,16 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { ulid } from "ulid";
 
 import { orm } from "../db/client.ts";
 import { posts } from "../db/schema.ts";
+import type { ActorRecord } from "../db/actors.ts";
 import {
   findPostByUri,
-  insertPost,
-  softDeletePostById,
+  insertPostWithRelations,
   updatePostContent,
   type PostRecord,
 } from "../db/posts.ts";
 import { deleteNotificationsByPostId } from "../db/notifications.ts";
-import { attachFilesToPost } from "../db/files.ts";
 import { deletePostTags, extractTags, insertPostTags } from "../db/tags.ts";
 import type { UserRecord } from "../db/users.ts";
 import { escapeHtml } from "../lib/html.ts";
@@ -97,6 +96,7 @@ export async function createLocalPost(
   user: UserRecord,
   origin: string,
   input: CreateLocalPostInput,
+  knownActor?: ActorRecord | null,
 ): Promise<CreateLocalPostResult> {
   if (input.content.trim() === "") {
     return { ok: false, reason: "empty_content" };
@@ -105,7 +105,7 @@ export async function createLocalPost(
     return { ok: false, reason: "content_too_long" };
   }
 
-  const actor = await ensureLocalActor(db, user, origin);
+  const actor = knownActor ?? (await ensureLocalActor(db, user, origin));
   if (actor.uri == null) {
     throw new Error(`local actor for ${user.username} has no URI`);
   }
@@ -119,31 +119,32 @@ export async function createLocalPost(
       ? null
       : await findPostByUri(db, input.inReplyToUri);
 
-  const post = await insertPost(db, {
-    id,
-    actor_id: actor.id,
-    uri,
-    url: uri,
-    type: "Note",
-    content_html: renderNoteHtml(input.content),
-    content_source: input.content,
-    summary: input.summary ?? null,
-    sensitive: input.sensitive ? 1 : 0,
-    visibility,
-    language: input.language ?? null,
-    published_at: now,
-    in_reply_to_id: parent?.id ?? null,
-    in_reply_to_uri: input.inReplyToUri ?? null,
-    renote_id: input.renoteId ?? null,
-    raw_json: null,
-    is_local: 1,
-    created_at: now,
-    updated_at: now,
-  });
-  await insertPostTags(db, post.id, extractTags(input.content));
-  if (input.fileIds != null && input.fileIds.length > 0) {
-    await attachFilesToPost(db, post.id, input.fileIds);
-  }
+  const post = await insertPostWithRelations(
+    db,
+    {
+      id,
+      actor_id: actor.id,
+      uri,
+      url: uri,
+      type: "Note",
+      content_html: renderNoteHtml(input.content),
+      content_source: input.content,
+      summary: input.summary ?? null,
+      sensitive: input.sensitive ? 1 : 0,
+      visibility,
+      language: input.language ?? null,
+      published_at: now,
+      in_reply_to_id: parent?.id ?? null,
+      in_reply_to_uri: input.inReplyToUri ?? null,
+      renote_id: input.renoteId ?? null,
+      raw_json: null,
+      is_local: 1,
+      created_at: now,
+      updated_at: now,
+    },
+    extractTags(input.content),
+    input.fileIds ?? [],
+  );
 
   return { ok: true, post, actorUri: actor.uri };
 }
@@ -154,18 +155,20 @@ export async function deleteLocalPost(
   actorId: string,
   now = new Date().toISOString(),
 ): Promise<PostRecord | null> {
-  const existing = await orm(db)
-    .select({ actor_id: posts.actor_id })
-    .from(posts)
-    .where(eq(posts.id, id))
+  const deleted = await orm(db)
+    .update(posts)
+    .set({ deleted_at: now, updated_at: now })
+    .where(
+      and(
+        eq(posts.id, id),
+        eq(posts.actor_id, actorId),
+        isNull(posts.deleted_at),
+      ),
+    )
+    .returning()
     .get();
-  if (existing == null || existing.actor_id !== actorId) {
-    return null;
-  }
-  const deleted = await softDeletePostById(db, id, now);
-  if (deleted != null && deleted.deleted_at != null) {
-    await deleteNotificationsByPostId(db, id);
-  }
+  if (deleted == null) return null;
+  await deleteNotificationsByPostId(db, id);
   return deleted;
 }
 

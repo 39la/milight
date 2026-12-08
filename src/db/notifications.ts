@@ -33,11 +33,12 @@ export interface NewNotification {
   createdAt: string;
 }
 
-export async function insertNotification(
+export async function insertNotifications(
   db: D1Database,
-  input: NewNotification,
-): Promise<NotificationRecord> {
-  const row: NotificationRecord = {
+  inputs: NewNotification[],
+): Promise<NotificationRecord[]> {
+  if (inputs.length === 0) return [];
+  const rows: NotificationRecord[] = inputs.map((input) => ({
     id: input.id,
     user_id: input.userId,
     actor_id: input.actorId,
@@ -46,8 +47,17 @@ export async function insertNotification(
     reaction: input.reaction ?? null,
     read_at: null,
     created_at: input.createdAt,
-  };
-  await orm(db).insert(notifications).values(row);
+  }));
+  await orm(db).insert(notifications).values(rows);
+  return rows;
+}
+
+export async function insertNotification(
+  db: D1Database,
+  input: NewNotification,
+): Promise<NotificationRecord> {
+  const [row] = await insertNotifications(db, [input]);
+  if (row == null) throw new Error("failed to insert notification");
   return row;
 }
 

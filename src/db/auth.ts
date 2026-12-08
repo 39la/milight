@@ -9,10 +9,61 @@
 import { and, eq, gt, isNotNull, lte } from "drizzle-orm";
 
 import { orm } from "./client.ts";
-import { apps, login_sessions, miauth_sessions, tokens } from "./schema.ts";
+import {
+  actors,
+  apps,
+  login_sessions,
+  miauth_sessions,
+  tokens,
+  users,
+} from "./schema.ts";
 import { insertSchemas, parseRow } from "./validation.ts";
 
 export type AppRecord = typeof apps.$inferSelect;
+
+export interface TokenAuthRecord {
+  token: typeof tokens.$inferSelect;
+  user: typeof users.$inferSelect;
+  actor: typeof actors.$inferSelect | null;
+}
+
+/**
+ * Resolves a MiAuth token and its user/actor in one query.
+ *
+ * Every authenticated Misskey request used to do token, user, and actor
+ * lookups separately. Joining them keeps the hot path to one D1 round trip.
+ */
+export async function findTokenAuthByHash(
+  db: D1Database,
+  tokenHash: string,
+): Promise<TokenAuthRecord | null> {
+  return (
+    (await orm(db)
+      .select({ token: tokens, user: users, actor: actors })
+      .from(tokens)
+      .innerJoin(users, eq(tokens.user_id, users.id))
+      .leftJoin(actors, eq(actors.user_id, users.id))
+      .where(eq(tokens.token_hash, tokenHash))
+      .get()) ?? null
+  );
+}
+
+export async function findUserWithActorById(
+  db: D1Database,
+  id: string,
+): Promise<{
+  user: typeof users.$inferSelect;
+  actor: typeof actors.$inferSelect | null;
+} | null> {
+  return (
+    (await orm(db)
+      .select({ user: users, actor: actors })
+      .from(users)
+      .leftJoin(actors, eq(actors.user_id, users.id))
+      .where(eq(users.id, id))
+      .get()) ?? null
+  );
+}
 
 export async function insertApp(db: D1Database, app: AppRecord): Promise<void> {
   await orm(db).insert(apps).values(parseRow(insertSchemas.app, app));
@@ -38,19 +89,6 @@ export async function insertToken(
   token: TokenRecord,
 ): Promise<void> {
   await orm(db).insert(tokens).values(parseRow(insertSchemas.token, token));
-}
-
-export async function findTokenByHash(
-  db: D1Database,
-  tokenHash: string,
-): Promise<TokenRecord | null> {
-  return (
-    (await orm(db)
-      .select()
-      .from(tokens)
-      .where(eq(tokens.token_hash, tokenHash))
-      .get()) ?? null
-  );
 }
 
 export async function touchToken(

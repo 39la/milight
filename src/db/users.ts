@@ -81,10 +81,10 @@ export async function insertUserWithKeys(
   db: D1Database,
   user: NewUser,
   keys: NewActorKey[],
-): Promise<void> {
+): Promise<UserRecord> {
   const client = orm(db);
   const statements = [
-    client.insert(users).values(parseRow(insertSchemas.user, user)),
+    client.insert(users).values(parseRow(insertSchemas.user, user)).returning(),
     ...keys.map((key) =>
       client.insert(actor_keys).values(
         parseRow(insertSchemas.actorKey, {
@@ -97,12 +97,15 @@ export async function insertUserWithKeys(
       ),
     ),
   ];
-  await client.batch(
+  const results = (await client.batch(
     statements as [
       (typeof statements)[number],
       ...(typeof statements)[number][],
     ],
-  );
+  )) as [UserRecord[], ...unknown[]];
+  const inserted = results[0][0];
+  if (inserted == null) throw new Error("failed to insert the user");
+  return inserted;
 }
 
 export interface UserProfileUpdate {

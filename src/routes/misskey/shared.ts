@@ -1,4 +1,7 @@
-import { loadMisskeyCounts } from "../../domain/accounts.ts";
+import {
+  EMPTY_MISSKEY_COUNTS,
+  loadMisskeyCounts,
+} from "../../domain/accounts.ts";
 import type { Params } from "../../api/misskey/params.ts";
 import { parseUserRef } from "../../api/misskey/params.ts";
 import { presentMe } from "../../api/misskey/present.ts";
@@ -46,18 +49,21 @@ export async function mePayload(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   user: UserRecord,
   memo: string | null = user.memo,
+  knownActor?: ActorRecord | null,
+  options: { fresh?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const origin = resolveOrigin(c.env, c.req.raw);
-  const actor = await ensureLocalActor(c.env.DB, user, origin);
-  const view = serializeUser(
-    actor,
-    await loadMisskeyCounts(c.env.DB, actor.id),
-    user,
-  );
+  const actor = knownActor ?? (await ensureLocalActor(c.env.DB, user, origin));
+  const counts = options.fresh
+    ? EMPTY_MISSKEY_COUNTS
+    : await loadMisskeyCounts(c.env.DB, actor.id);
+  const achievements = options.fresh
+    ? []
+    : await listAchievements(c.env.DB, user.id);
   return presentMe(
-    view,
+    serializeUser(actor, counts, user),
     user.is_admin === 1,
-    await listAchievements(c.env.DB, user.id),
+    achievements,
     memo,
   );
 }
@@ -186,8 +192,9 @@ export async function renderTimeline(
   viewerActorId: string | null,
   limit: number,
 ): Promise<Record<string, unknown>[]> {
-  const notes = await renderNotes(c, posts, viewerActorId);
-  if (announces.length === 0) return notes.slice(0, limit);
+  if (announces.length === 0) {
+    return (await renderNotes(c, posts, viewerActorId)).slice(0, limit);
+  }
 
   const targetIds = [...new Set(announces.map((announce) => announce.post_id))];
   const targetById = await findPostsByIds(c.env.DB, targetIds);
@@ -196,23 +203,40 @@ export async function renderTimeline(
     [...targetById.values()],
     viewerActorId,
   );
-  const originals = new Map(
-    (await renderNotes(c, visible, viewerActorId)).map((note) => [
-      String(note.id),
-      note,
-    ]),
+
+  // Render timeline posts and renote targets in one relations batch.
+  const allPosts = [
+    ...new Map(
+      [...posts, ...visible].map((post) => [post.id, post] as const),
+    ).values(),
+  ];
+  const rendered = await renderNotes(c, allPosts, viewerActorId);
+  const viewById = new Map<string, Record<string, unknown>>(
+    rendered.map((note) => [String(note.id), note] as const),
+  );
+  const notes: Record<string, unknown>[] = [];
+  for (const post of posts) {
+    const note = viewById.get(post.id);
+    if (note != null) notes.push(note);
+  }
+  const originals = new Map<string, Record<string, unknown>>(
+    visible.flatMap((post) => {
+      const note = viewById.get(post.id);
+      return note == null ? [] : [[post.id, note] as const];
+    }),
   );
   const actors = await findActorsByIds(c.env.DB, [
     ...new Set(announces.map((announce) => announce.actor_id)),
   ]);
   const actorById = new Map(actors.map((actor) => [actor.id, actor]));
 
-  const renotes = announces.flatMap((announce) => {
+  const renotes: Record<string, unknown>[] = [];
+  for (const announce of announces) {
     const actor = actorById.get(announce.actor_id);
     const original = originals.get(announce.post_id);
-    if (actor == null || original == null) return [];
-    return [presentRenoteNote(announce, original, actor)];
-  });
+    if (actor == null || original == null) continue;
+    renotes.push(presentRenoteNote(announce, original, actor));
+  }
 
   return [...notes, ...renotes]
     .sort((a, b) => String(b.id).localeCompare(String(a.id)))
@@ -293,7 +317,8 @@ export async function requireActorSession(
   const session = await requireAuth(c, params);
   if (session instanceof Response) return session;
   const origin = resolveOrigin(c.env, c.req.raw);
-  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const actor =
+    session.actor ?? (await ensureLocalActor(c.env.DB, session.user, origin));
   return { session, user: session.user, actor, origin };
 }
 
@@ -305,7 +330,8 @@ export async function optionalActor(
   const session = await authenticateMisskey(c, params);
   if (session == null) return null;
   const origin = resolveOrigin(c.env, c.req.raw);
-  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const actor =
+    session.actor ?? (await ensureLocalActor(c.env.DB, session.user, origin));
   return { actor, origin };
 }
 

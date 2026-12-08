@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { actors, follows } from "./schema.ts";
@@ -123,34 +123,6 @@ export async function listFollowingUris(
     .orderBy(desc(follows.created_at))
     .limit(limit);
   return rows.flatMap((row) => (row.uri == null ? [] : [row.uri]));
-}
-
-export async function countFollowers(
-  db: D1Database,
-  followeeId: string,
-): Promise<number> {
-  const row = await orm(db)
-    .select({ count: count() })
-    .from(follows)
-    .where(
-      and(eq(follows.followee_id, followeeId), eq(follows.state, "accepted")),
-    )
-    .get();
-  return row?.count ?? 0;
-}
-
-export async function countFollowing(
-  db: D1Database,
-  followerId: string,
-): Promise<number> {
-  const row = await orm(db)
-    .select({ count: count() })
-    .from(follows)
-    .where(
-      and(eq(follows.follower_id, followerId), eq(follows.state, "accepted")),
-    )
-    .get();
-  return row?.count ?? 0;
 }
 
 export async function findFollowBetween(

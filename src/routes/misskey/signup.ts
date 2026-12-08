@@ -6,8 +6,10 @@ import { signupSchema, usernameSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
 import { validate } from "../../api/validation.ts";
 import { findUserByUsername } from "../../db/users.ts";
+import { createLocalActor } from "../../domain/actors.ts";
 import { createLocalAccount } from "../../domain/registration.ts";
 import { issueAccessToken } from "../../domain/tokens.ts";
+import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import { mePayload } from "./shared.ts";
 
@@ -43,6 +45,8 @@ signupRoutes.post("/signup", misskeyJson(signupSchema), async (c) => {
     return misskeyError(c, "INVALID_PARAM", "Username is already taken.", 400);
   }
 
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await createLocalActor(c.env.DB, created.user, origin);
   const token = await issueAccessToken(c.env.DB, created.user.id, [
     "read",
     "write",
@@ -50,7 +54,9 @@ signupRoutes.post("/signup", misskeyJson(signupSchema), async (c) => {
     "push",
   ]);
   return c.json({
-    ...(await mePayload(c, created.user)),
+    ...(await mePayload(c, created.user, created.user.memo, actor, {
+      fresh: true,
+    })),
     token,
   });
 });

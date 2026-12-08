@@ -20,10 +20,12 @@ import { getCookie, setCookie } from "hono/cookie";
 import {
   deleteLoginSession,
   findLoginSessionByHash,
-  findTokenByHash,
+  findTokenAuthByHash,
+  findUserWithActorById,
   insertLoginSession,
   touchToken,
 } from "../db/auth.ts";
+import type { ActorRecord } from "../db/actors.ts";
 import type { CredentialRecord } from "../db/passkeys.ts";
 import { findUserById, type UserRecord } from "../db/users.ts";
 import type { Env } from "../env.ts";
@@ -200,6 +202,8 @@ export async function validateOAuthToken(
 
 export interface AuthSession {
   user: UserRecord;
+  /** Local actor for the user, when it already exists. */
+  actor: ActorRecord | null;
   /**
    * OAuth client that requested this token. `null` for MiAuth tokens, which
    * have no application registration.
@@ -230,16 +234,27 @@ export async function authenticateToken(
   origin: string,
   rawToken: string,
 ): Promise<AuthSession | null> {
-  const validated = await validateOAuthToken(env, origin, rawToken);
-  if (validated != null) {
-    const user = await findUserById(env.DB, validated.userId);
-    if (user == null) return null;
-    return { user, clientId: validated.clientId, scope: validated.scope };
+  // OAuth access tokens are `userId:grantId:secret`. MiAuth tokens are plain
+  // base64url, so the colon count is a reliable discriminator. Branching here
+  // keeps Misskey requests off the OAuth provider and its KV lookup.
+  if (rawToken.split(":").length === 3) {
+    const validated = await validateOAuthToken(env, origin, rawToken);
+    if (validated == null) return null;
+    const auth = await findUserWithActorById(env.DB, validated.userId);
+    if (auth == null) return null;
+    return {
+      user: auth.user,
+      actor: auth.actor,
+      clientId: validated.clientId,
+      scope: validated.scope,
+    };
   }
 
   const tokenHash = await hashToken(rawToken);
-  const token = await findTokenByHash(env.DB, tokenHash);
+  const auth = await findTokenAuthByHash(env.DB, tokenHash);
+  const token = auth?.token;
   if (
+    auth == null ||
     token == null ||
     token.kind !== "access" ||
     // Only MiAuth tokens may authenticate from D1. Any leftover app token
@@ -252,9 +267,6 @@ export async function authenticateToken(
   const now = Date.now();
   if (token.expires_at != null && token.expires_at <= now) return null;
 
-  const user = await findUserById(env.DB, token.user_id);
-  if (user == null) return null;
-
   const lastUsed =
     token.last_used_at == null ? 0 : Date.parse(token.last_used_at);
   if (now - lastUsed >= TOKEN_TOUCH_INTERVAL_MS) {
@@ -262,7 +274,8 @@ export async function authenticateToken(
   }
 
   return {
-    user,
+    user: auth.user,
+    actor: auth.actor,
     clientId: null,
     scope: splitScopes(token.scopes),
   };
