@@ -101,6 +101,7 @@ describe("L2-01 passkey registration", () => {
       OAUTH_KV: env.OAUTH_KV,
       QUEUE: env.QUEUE,
       STREAMING: env.STREAMING,
+      MEDIA: env.MEDIA,
       INSTANCE_ORIGIN: env.INSTANCE_ORIGIN,
       OPEN_REGISTRATIONS: "true",
     };

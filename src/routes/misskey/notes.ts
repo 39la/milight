@@ -42,6 +42,7 @@ import {
   listPublicAnnounces,
 } from "../../db/reactions.ts";
 import { listPostIdsByTag, extractTags } from "../../db/tags.ts";
+import { findFilesByIds } from "../../db/files.ts";
 import { summarizeReactions } from "../../db/emoji-reactions.ts";
 import {
   clearNoteReaction,
@@ -104,6 +105,17 @@ noteRoutes.post("/notes/create", async (c) => {
     return misskeyError(c, "INVALID_PARAM", "Invalid visibility.");
   }
 
+  const fileIds = input.fileIds ?? [];
+  if (fileIds.length > 0) {
+    const files = await findFilesByIds(c.env.DB, fileIds);
+    if (
+      files.length !== fileIds.length ||
+      files.some((file) => file.user_id !== auth.user.id)
+    ) {
+      return misskeyError(c, "INVALID_PARAM", "Invalid fileIds.");
+    }
+  }
+
   const result = await createNote(c.env, auth.origin, auth.user, auth.actor, {
     text: input.text ?? "",
     visibility,
@@ -111,6 +123,7 @@ noteRoutes.post("/notes/create", async (c) => {
     sensitive: input.sensitive ?? false,
     renoteId: input.renoteId ?? null,
     replyId: input.replyId ?? null,
+    fileIds,
   });
   if (!result.ok) return createNoteError(c, result.reason);
 
@@ -128,6 +141,7 @@ noteRoutes.post("/notes/create", async (c) => {
     view = newPostView(result.note, auth.actor, {
       replyToActorId: result.parent?.actor_id ?? null,
       tags: extractTags(input.text ?? ""),
+      files: result.files,
     });
   } else {
     const renoteActor = await findActorById(c.env.DB, result.renote.actor_id);
@@ -136,17 +150,18 @@ noteRoutes.post("/notes/create", async (c) => {
         replyToActorId: result.parent?.actor_id ?? null,
         renote: { post: result.renote, actor: renoteActor },
         tags: extractTags(input.text ?? ""),
+        files: result.files,
       });
     }
   }
   if (view == null) {
-    await publishNote(c.env, auth.origin, result.note, auth.actor, true);
+    await publishNote(c.env, auth.origin, result.note, true);
     return c.json({
       createdNote: await renderNoteOrThrow(c, result.note, auth.actor.id),
     });
   }
 
-  await publishNote(c.env, auth.origin, result.note, auth.actor, true, view);
+  await publishNote(c.env, auth.origin, result.note, true, view);
   return c.json({ createdNote: presentNote(view) });
 });
 noteRoutes.post("/notes/delete", async (c) => {

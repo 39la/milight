@@ -188,6 +188,54 @@ export const actors = sqliteTable(
   ],
 );
 
+/**
+ * Uploaded media. Objects live in R2 under `key`; `url` is the canonical
+ * same-origin URL the Misskey client should use.
+ */
+export const files = sqliteTable(
+  "files",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    type: text("type").notNull(),
+    size: integer("size").notNull(),
+    key: text("key").notNull(),
+    url: text("url").notNull(),
+    is_sensitive: integer("is_sensitive").notNull().default(0),
+    caption: text("caption"),
+    width: integer("width"),
+    height: integer("height"),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_files_user").on(table.user_id, desc(table.created_at)),
+  ],
+);
+
+/** Local custom emoji. `file_id` points at an R2-backed upload. */
+export const custom_emojis = sqliteTable("custom_emojis", {
+  name: text("name").primaryKey(),
+  file_id: text("file_id")
+    .notNull()
+    .references(() => files.id, { onDelete: "cascade" }),
+  category: text("category"),
+  aliases: text("aliases", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  license: text("license"),
+  is_sensitive: integer("is_sensitive").notNull().default(0),
+  local_only: integer("local_only").notNull().default(0),
+  role_ids: text("role_ids", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  created_at: text("created_at").notNull(),
+});
+
 export const posts = sqliteTable(
   "posts",
   {
@@ -244,6 +292,23 @@ export const posts = sqliteTable(
       ),
     index("idx_posts_reply").on(table.in_reply_to_id),
     index("idx_posts_renote").on(table.renote_id),
+  ],
+);
+
+export const note_files = sqliteTable(
+  "note_files",
+  {
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    file_id: text("file_id")
+      .notNull()
+      .references(() => files.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.post_id, table.file_id] }),
+    index("idx_note_files_post").on(table.post_id, table.position),
   ],
 );
 

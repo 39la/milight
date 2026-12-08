@@ -10,13 +10,11 @@ import type { AnnounceRecord } from "../db/reactions.ts";
 import type { PostView } from "../domain/views.ts";
 import type { Env } from "../env.ts";
 import { presentStatus } from "./mastodon/present.ts";
-import { EMPTY_MISSKEY_COUNTS } from "../domain/accounts.ts";
 import {
   presentNote,
   presentNotification,
   presentRenoteNote,
 } from "./misskey/present.ts";
-import { serializeNote, serializeUser } from "./misskey/serializers.ts";
 
 /**
  * Publishes a new note to the realtime hub in both wire formats.
@@ -28,7 +26,6 @@ export async function publishNote(
   env: Env,
   origin: string,
   post: PostRecord,
-  actor: ActorRecord,
   isLocal: boolean,
   existingView?: PostView | null,
 ): Promise<void> {
@@ -37,10 +34,7 @@ export async function publishNote(
     if (view == null) return;
 
     const mastodon = presentStatus(view, origin);
-    const misskey = serializeNote(
-      post,
-      serializeUser(actor, EMPTY_MISSKEY_COUNTS),
-    );
+    const misskey = presentNote(view);
 
     const stub = env.STREAMING.get(env.STREAMING.idFromName("hub"));
     await stub.fetch("https://streaming.internal/publish", {

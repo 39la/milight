@@ -48,6 +48,23 @@ export const booleanParamSchema = v.pipe(
   v.transform((value) => value === true || value === "true" || value === "1"),
 );
 
+export const emojiNameSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.regex(/^[a-zA-Z0-9_]{1,100}$/),
+);
+
+export const emojiAddSchema = v.object({
+  name: emojiNameSchema,
+  fileId: misskeyIdSchema,
+  category: v.optional(v.nullable(v.string())),
+  aliases: v.optional(v.union([v.array(v.string()), v.string()])),
+  license: v.optional(v.nullable(v.string())),
+  isSensitive: v.optional(booleanParamSchema),
+  localOnly: v.optional(booleanParamSchema),
+  roleIdsThatCanBeUsedThisEmojiAsReaction: v.optional(v.array(v.string())),
+});
+
 export const paginationSchema = v.object({
   limit: v.optional(integerParamSchema),
   untilId: v.optional(misskeyIdSchema),
@@ -69,6 +86,7 @@ export const noteCreateSchema = v.pipe(
     sensitive: v.optional(booleanParamSchema),
     renoteId: v.optional(v.nullable(misskeyIdSchema)),
     replyId: v.optional(v.nullable(misskeyIdSchema)),
+    fileIds: v.optional(v.pipe(v.array(misskeyIdSchema), v.maxLength(16))),
   }),
   v.check(
     (value) => (value.text?.trim() ?? "") !== "" || value.renoteId != null,
@@ -117,6 +135,8 @@ export const iUpdateSchema = v.object({
   isExplorable: v.optional(booleanParamSchema),
   hideOnlineStatus: v.optional(booleanParamSchema),
   memo: v.optional(v.nullable(v.string())),
+  avatarId: v.optional(v.nullable(misskeyIdSchema)),
+  bannerId: v.optional(v.nullable(misskeyIdSchema)),
 });
 
 export const notesByTagSchema = v.object({

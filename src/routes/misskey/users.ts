@@ -31,6 +31,7 @@ import {
 } from "../../db/reactions.ts";
 import { listReactedPostIds } from "../../db/emoji-reactions.ts";
 import { findUserById, listUsers, updateUserProfile } from "../../db/users.ts";
+import { findFileById } from "../../db/files.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
 import { stringValue } from "../../lib/http.ts";
@@ -226,12 +227,39 @@ userRoutes.post("/i/update", async (c) => {
   }
   if (input.memo !== undefined) update.memo = input.memo;
 
+  let iconUrl: string | null | undefined;
+  if (input.avatarId !== undefined) {
+    if (input.avatarId == null) {
+      iconUrl = null;
+    } else {
+      const file = await findFileById(c.env.DB, input.avatarId);
+      if (file == null || file.user_id !== session.user.id) {
+        return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
+      }
+      iconUrl = file.url;
+    }
+  }
+  let imageUrl: string | null | undefined;
+  if (input.bannerId !== undefined) {
+    if (input.bannerId == null) {
+      imageUrl = null;
+    } else {
+      const file = await findFileById(c.env.DB, input.bannerId);
+      if (file == null || file.user_id !== session.user.id) {
+        return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
+      }
+      imageUrl = file.url;
+    }
+  }
+
   await updateUserProfile(c.env.DB, session.user.id, update);
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = await ensureLocalActor(c.env.DB, session.user, origin);
   await updateActorProfile(c.env.DB, actor.id, {
     name: input.name,
     summary: input.description,
+    iconUrl,
+    imageUrl,
     now,
   });
   const updated = await findUserById(c.env.DB, session.user.id);

@@ -1,0 +1,15 @@
+diff --git a/packages/frontend/src/utility/initialize-sw.ts b/packages/frontend/src/utility/initialize-sw.ts
+index 867ebf1..0b794ba 100644
+--- a/packages/frontend/src/utility/initialize-sw.ts
++++ b/packages/frontend/src/utility/initialize-sw.ts
+@@ -4,8 +4,10 @@
+  */
+ 
+ import { lang } from '@@/js/config.js';
++import { isFeatureEnabled } from '@/features.js';
+ 
+ export async function initializeSw() {
++	if (!isFeatureEnabled('serviceWorker')) return;
+ 	if (!('serviceWorker' in navigator)) return;
+ 
+ 	navigator.serviceWorker.register('/sw.js', { scope: '/', type: 'classic' });

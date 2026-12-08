@@ -7,6 +7,7 @@ import {
 } from "../db/emoji-reactions.ts";
 import type { NotificationRecord } from "../db/notifications.ts";
 import { findPostById, type PostRecord } from "../db/posts.ts";
+import { listFilesByPostIds, type FileRecord } from "../db/files.ts";
 import {
   countAnnouncesByPost,
   countFavouritesByPost,
@@ -68,6 +69,8 @@ export interface PostView {
   viewer: PostViewerState;
   tags: string[];
   reactions: ReactionSummary;
+  /** Attached drive files, in attachment order. */
+  files: FileRecord[];
 }
 
 export interface NotificationView {
@@ -96,6 +99,7 @@ export function newPostView(
     replyToActorId?: string | null;
     renote?: { post: PostRecord; actor: ActorRecord } | null;
     tags?: string[];
+    files?: FileRecord[];
   } = {},
 ): PostView {
   return {
@@ -107,6 +111,7 @@ export function newPostView(
     viewer: { favourited: false, reblogged: false, bookmarked: false },
     tags: options.tags ?? [],
     reactions: NO_REACTIONS,
+    files: options.files ?? [],
   };
 }
 
@@ -141,6 +146,7 @@ export async function loadPostViews(
     viewerState,
     tags,
     reactions,
+    filesByPost,
   ] = await Promise.all([
     findActorsByIds(db, actorIds),
     Promise.all(parentIds.map((id) => findPostById(db, id))),
@@ -151,6 +157,7 @@ export async function loadPostViews(
     viewerStateForPosts(db, viewer.actorId, viewer.userId, postIds),
     listPostTags(db, postIds),
     summarizeReactions(db, postIds, viewer.actorId),
+    listFilesByPostIds(db, postIds),
   ]);
 
   const renotePostsById = new Map(
@@ -204,6 +211,7 @@ export async function loadPostViews(
         },
         tags: tags.get(post.id) ?? [],
         reactions: reactions.get(post.id) ?? NO_REACTIONS,
+        files: filesByPost.get(post.id) ?? [],
       },
     ];
   });

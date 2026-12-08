@@ -50,6 +50,7 @@ export default defineConfig(({ mode }) => {
           "/admin/*",
           "/url*",
           "/files/*",
+          "/emoji/*",
           "/proxy/*",
         ],
       },
@@ -70,6 +71,8 @@ export default defineConfig(({ mode }) => {
           worker: config.worker.name,
           exportName: "StreamingHub",
         }),
+        // Uploaded media. Create the bucket with `cf r2 buckets create`.
+        MEDIA: bindings.r2({ name: "fedifaas-media" }),
         INSTANCE_NAME: bindings.text(config.worker.instanceName),
         SOFTWARE_VERSION: bindings.text(config.worker.softwareVersion),
         // The canonical origin must be an absolute URL. Local development uses

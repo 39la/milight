@@ -13,7 +13,7 @@ export interface MisskeyUser {
   uri: string | null;
   avatarUrl: string;
   avatarBlurhash: null;
-  bannerUrl: null;
+  bannerUrl: string | null;
   bannerBlurhash: null;
   avatarDecorations: unknown[];
   isBot: boolean;
@@ -73,7 +73,7 @@ export function serializeUser(
     uri: actor.uri,
     avatarUrl: actor.icon_url ?? "",
     avatarBlurhash: null,
-    bannerUrl: null,
+    bannerUrl: actor.image_url ?? null,
     bannerBlurhash: null,
     avatarDecorations: [],
     isBot: profile == null ? actor.type !== "Person" : profile.is_bot === 1,
@@ -136,6 +136,7 @@ export interface NoteContext {
   renoteCount?: number;
   repliesCount?: number;
   renote?: Record<string, unknown> | null;
+  files?: Record<string, unknown>[];
 }
 
 export function serializeNote(
@@ -158,8 +159,8 @@ export function serializeNote(
     myReaction: context.myReaction ?? null,
     reactionEmojis: {},
     emojis: {},
-    fileIds: [],
-    files: [],
+    fileIds: (context.files ?? []).map((file) => String(file.id)),
+    files: context.files ?? [],
     replyId: post.in_reply_to_id,
     renoteId: post.renote_id,
     ...(context.renote == null ? {} : { renote: context.renote }),

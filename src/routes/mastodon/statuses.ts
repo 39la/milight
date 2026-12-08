@@ -113,7 +113,7 @@ statusesRoutes.post("/", async (c) => {
   }
   const { post } = created;
   await sendPostCreate(c.env, auth.origin, auth.user, post, auth.actor);
-  await publishNote(c.env, auth.origin, post, auth.actor, true);
+  await publishNote(c.env, auth.origin, post, true);
 
   return c.json(await renderStatus(c, post, viewerOf(auth), auth.origin));
 });

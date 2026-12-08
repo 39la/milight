@@ -11,6 +11,7 @@ import {
   type PostRecord,
 } from "../db/posts.ts";
 import { deleteNotificationsByPostId } from "../db/notifications.ts";
+import { attachFilesToPost } from "../db/files.ts";
 import { deletePostTags, extractTags, insertPostTags } from "../db/tags.ts";
 import type { UserRecord } from "../db/users.ts";
 import { escapeHtml } from "../lib/html.ts";
@@ -28,6 +29,7 @@ export interface CreateLocalPostInput {
   language?: string;
   inReplyToUri?: string;
   renoteId?: string;
+  fileIds?: string[];
 }
 
 const VISIBILITIES: readonly Visibility[] = [
@@ -139,6 +141,9 @@ export async function createLocalPost(
     updated_at: now,
   });
   await insertPostTags(db, post.id, extractTags(input.content));
+  if (input.fileIds != null && input.fileIds.length > 0) {
+    await attachFilesToPost(db, post.id, input.fileIds);
+  }
 
   return { ok: true, post, actorUri: actor.uri };
 }

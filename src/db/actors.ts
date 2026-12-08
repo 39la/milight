@@ -239,10 +239,18 @@ export async function upsertRemoteActor(
 export async function updateActorProfile(
   db: D1Database,
   actorId: string,
-  values: { name?: string; summary?: string; now: string },
+  values: {
+    name?: string;
+    summary?: string;
+    iconUrl?: string | null;
+    imageUrl?: string | null;
+    now: string;
+  },
 ): Promise<void> {
   const set: Record<string, unknown> = { updated_at: values.now };
   if (values.name != null) set.name = values.name;
   if (values.summary != null) set.summary = values.summary;
+  if (values.iconUrl !== undefined) set.icon_url = values.iconUrl;
+  if (values.imageUrl !== undefined) set.image_url = values.imageUrl;
   await orm(db).update(actors).set(set).where(eq(actors.id, actorId));
 }

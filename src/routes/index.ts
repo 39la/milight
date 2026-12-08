@@ -6,6 +6,7 @@ import { activityPubRoutes } from "./activitypub.ts";
 import { adminRoutes } from "./admin.ts";
 import { apiRoutes } from "./api.ts";
 import { healthRoutes } from "./health.ts";
+import { fileRoutes } from "./files.ts";
 import { loginRoutes } from "./login.ts";
 import { streamingRoutes } from "./streaming.ts";
 import { miauthRoutes } from "./miauth.ts";
@@ -29,6 +30,7 @@ export function createRoutes(): App {
   const routes = new Hono<AppEnv>();
 
   routes.route("/", healthRoutes);
+  routes.route("/", fileRoutes);
   routes.route("/", wellKnownRoutes);
   routes.route("/", loginRoutes);
   routes.route("/", oauthRoutes);

@@ -57,6 +57,7 @@ export function serializeMeta(
     repositoryUrl: "https://github.com/aluqas/fedifaas-ts",
     disableRegistration: !open,
     maxNoteTextLength: 5000,
+    maxFileSize: 10 * 1024 * 1024,
     notesCount: stats.notes,
     usersCount: stats.users,
     // The signup dialog reads these without optional chaining. This instance
@@ -81,7 +82,7 @@ export function serializeMeta(
       emailRequiredForSignup: false,
       localTimeline: true,
       globalTimeline: true,
-      objectStorage: false,
+      objectStorage: true,
       serviceWorker: false,
     },
   };

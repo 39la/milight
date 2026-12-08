@@ -4,6 +4,7 @@ import { misskeyUnknownEndpoint } from "../api/misskey/errors.ts";
 import type { AppEnv } from "../types.ts";
 import { mastodonV1Routes, mastodonV2Routes } from "./mastodon/index.ts";
 import { miauthApiRoutes } from "./miauth.ts";
+import { emojiAdminV2Routes } from "./misskey/emojis.ts";
 import { misskeyRoutes } from "./misskey/index.ts";
 
 /**
@@ -23,6 +24,9 @@ export const apiRoutes = new Hono<AppEnv>();
 
 apiRoutes.route("/miauth", miauthApiRoutes);
 apiRoutes.route("/v1", mastodonV1Routes);
+// Misskey owns this v2 sub-tree; it must be mounted before Mastodon's `/v2`
+// catch-all. The official emoji manager calls `/api/v2/admin/emoji/list`.
+apiRoutes.route("/v2/admin/emoji", emojiAdminV2Routes);
 apiRoutes.route("/v2", mastodonV2Routes);
 apiRoutes.route("/", misskeyRoutes);
 

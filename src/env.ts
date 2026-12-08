@@ -10,6 +10,8 @@ export interface Env {
   QUEUE: Queue<unknown>;
   /** Durable Object namespace holding the realtime WebSocket sessions. */
   STREAMING: DurableObjectNamespace;
+  /** R2 bucket for uploaded media (avatars, note images, custom emoji). */
+  MEDIA: R2Bucket;
 
   /** Canonical origin, e.g. https://example.com. Falls back to the request origin. */
   INSTANCE_ORIGIN?: string;

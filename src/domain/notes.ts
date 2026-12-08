@@ -1,4 +1,5 @@
 import type { ActorRecord } from "../db/actors.ts";
+import { findFilesByIds, type FileRecord } from "../db/files.ts";
 import { findLivePost } from "../db/posts.ts";
 import type { PostRecord } from "../db/posts.ts";
 import { findAnnounce, type AnnounceRecord } from "../db/reactions.ts";
@@ -30,6 +31,7 @@ export interface CreateNoteInput {
   sensitive: boolean;
   renoteId: string | null;
   replyId: string | null;
+  fileIds: string[];
 }
 
 export type CreateNoteResult =
@@ -41,6 +43,8 @@ export type CreateNoteResult =
       parent: PostRecord | null;
       /** Quote target when this was a quote, for a query-free response view. */
       renote: PostRecord | null;
+      /** Attached drive files. */
+      files: FileRecord[];
     }
   | {
       ok: true;
@@ -102,8 +106,14 @@ export async function createNote(
     sensitive: input.sensitive,
     inReplyToUri: parent?.uri,
     renoteId: renoteTarget?.id,
+    fileIds: input.fileIds,
   });
   if (!created.ok) return { ok: false, reason: created.reason };
+
+  const files =
+    input.fileIds.length === 0
+      ? []
+      : await findFilesByIds(env.DB, input.fileIds);
 
   await notifyNoteRecipients(env, origin, user, actor, created.post, {
     replyTo: parent,
@@ -116,5 +126,6 @@ export async function createNote(
     note: created.post,
     parent,
     renote: renoteTarget,
+    files,
   };
 }

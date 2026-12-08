@@ -5,6 +5,7 @@ import type { AppEnv } from "../../types.ts";
 import { achievementRoutes } from "./achievements.ts";
 import { apRoutes } from "./ap.ts";
 import { chartRoutes } from "./charts.ts";
+import { driveRoutes } from "./drive.ts";
 import { emojiRoutes } from "./emojis.ts";
 import { federationRoutes } from "./federation.ts";
 import { metaRoutes } from "./meta.ts";
@@ -25,6 +26,7 @@ export const misskeyRoutes = new Hono<AppEnv>();
 
 misskeyRoutes.route("/", metaRoutes);
 misskeyRoutes.route("/", emojiRoutes);
+misskeyRoutes.route("/", driveRoutes);
 misskeyRoutes.route("/", chartRoutes);
 misskeyRoutes.route("/", federationRoutes);
 misskeyRoutes.route("/", signinRoutes);

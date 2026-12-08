@@ -1,18 +1,42 @@
 {
+  "siteName": "FedifaaS",
   "languages": ["ja-JP", "en-US"],
+  "instanceUrl": "",
+  "description": "",
+  "themeColor": "#86b300",
+  "backgroundColor": "#313a42",
+  "noindex": true,
+  "manifest": {
+    "shortName": "FedifaaS",
+    "name": "FedifaaS",
+    "shareTarget": true
+  },
   "features": {
+    "notifications": true,
     "drive": false,
+    "followRequests": false,
+    "explore": true,
     "announcements": false,
     "search": false,
-    "followRequests": false,
+    "lookup": true,
+    "qr": true,
     "lists": false,
     "antennas": false,
+    "favorites": true,
     "pages": false,
     "play": false,
     "gallery": false,
     "clips": false,
     "channels": false,
     "chat": false,
-    "games": false
+    "achievements": true,
+    "games": false,
+    "ui": true,
+    "about": true,
+    "tools": true,
+    "reload": true,
+    "profile": true,
+    "cacheClear": true,
+    "serviceWorker": false
   }
 }

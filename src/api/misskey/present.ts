@@ -2,6 +2,7 @@ import {
   EMPTY_MISSKEY_COUNTS,
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
+import type { FileRecord } from "../../db/files.ts";
 import type { NotificationView, PostView } from "../../domain/views.ts";
 import { MISSKEY_POLICIES } from "./policies.ts";
 import {
@@ -13,6 +14,29 @@ import {
 /**
  * Misskey response shapes. Pure mapping over `domain/views.ts` read models.
  */
+
+/** `DriveFile` as embedded in notes and returned by `drive/files/*`. */
+export function presentDriveFile(file: FileRecord): Record<string, unknown> {
+  return {
+    id: file.id,
+    createdAt: file.created_at,
+    name: file.name,
+    type: file.type,
+    md5: "",
+    size: file.size,
+    isSensitive: file.is_sensitive === 1,
+    blurhash: null,
+    properties:
+      file.width == null || file.height == null
+        ? {}
+        : { width: file.width, height: file.height },
+    url: file.url,
+    thumbnailUrl: file.url,
+    comment: file.caption,
+    folderId: null,
+    userId: file.user_id,
+  };
+}
 
 export function presentUser(view: {
   actor: import("../../db/actors.ts").ActorRecord;
@@ -39,6 +63,7 @@ export function presentNote(view: PostView): Record<string, unknown> {
       myReaction: view.reactions.myReaction,
       renoteCount: view.counts.reblogs,
       repliesCount: view.counts.replies,
+      files: view.files.map(presentDriveFile),
       renote:
         view.renote == null
           ? null
