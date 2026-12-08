@@ -53,10 +53,19 @@ export function createApp(): App {
 
   // Global headers, but without CORP: this Worker deliberately serves
   // cross-origin API clients. Browser-only pages get a stricter policy below.
-  app.use(
-    "*",
-    secureHeaders({ crossOriginResourcePolicy: false, overwrite: false }),
-  );
+  // A 101 Switching Protocols response has immutable headers, so skip the
+  // header-rewriting middleware for WebSocket upgrades.
+  const globalSecurity = secureHeaders({
+    crossOriginResourcePolicy: false,
+    overwrite: false,
+  });
+  app.use("*", async (c, next) => {
+    if (c.req.raw.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      await next();
+      return;
+    }
+    await globalSecurity(c, next);
+  });
 
   // Fediverse clients run on their own origin and call the instance directly
   // (Elk from elk.zone, Misskey clients from wherever they are hosted). They
