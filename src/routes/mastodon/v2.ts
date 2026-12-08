@@ -2,9 +2,9 @@ import { Hono } from "hono";
 
 import { mastodonNotFound } from "../../api/mastodon/errors.ts";
 import { serializeInstanceV2 } from "../../api/mastodon/instance.ts";
-import { countKnownDomains } from "../../db/actors.ts";
-import { countLocalPosts } from "../../db/posts.ts";
-import { countUsers } from "../../db/users.ts";
+import { countKnownDomains } from "../../db/tables/actors.ts";
+import { countLocalPosts } from "../../db/tables/posts.ts";
+import { countUsers } from "../../db/tables/users.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 

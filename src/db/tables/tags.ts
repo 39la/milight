@@ -12,8 +12,8 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { orm, type Database } from "./client.ts";
-import { post_tags, posts } from "./schema.ts";
+import { orm, type Database } from "../client.ts";
+import { post_tags, posts } from "../schema.ts";
 
 /**
  * Hashtag indexing. Tags are lowercased without the leading `#`, extracted
@@ -41,17 +41,6 @@ export function selectPostTags(client: Database, postIds: string[]) {
     .select()
     .from(post_tags)
     .where(inArray(post_tags.post_id, postIds));
-}
-
-/** Groups tag rows by post id. Shared by single and batched loaders. */
-export function groupPostTags(rows: PostTagRow[]): Map<string, string[]> {
-  const byPost = new Map<string, string[]>();
-  for (const row of rows) {
-    const list = byPost.get(row.post_id) ?? [];
-    list.push(row.tag);
-    byPost.set(row.post_id, list);
-  }
-  return byPost;
 }
 
 export async function deletePostTags(

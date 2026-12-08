@@ -12,9 +12,9 @@ import {
   findLivePost,
   listAncestors,
   listDescendantTree,
-} from "../../db/posts.ts";
-import { findAnnounce, findAnnounceById } from "../../db/announces.ts";
-import { listPostActors } from "../../db/engagement.ts";
+} from "../../db/tables/posts.ts";
+import { findAnnounce, findAnnounceById } from "../../db/tables/announces.ts";
+import { listPostActors } from "../../db/read-models/engagement.ts";
 import {
   bookmarkPost,
   favouritePost,

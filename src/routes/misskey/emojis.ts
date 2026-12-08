@@ -18,8 +18,8 @@ import {
   updateCustomEmoji,
   upsertCustomEmoji,
   type EmojiWithUrl,
-} from "../../db/emojis.ts";
-import { findFileById, insertFile } from "../../db/files.ts";
+} from "../../db/tables/emojis.ts";
+import { findFileById, insertFile } from "../../db/tables/files.ts";
 import type { AuthSession } from "../../lib/auth.ts";
 import { fileUrl, getMedia, mediaKey, putMedia } from "../../lib/media.ts";
 import { resolveOrigin } from "../../lib/origin.ts";

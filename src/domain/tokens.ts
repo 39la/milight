@@ -1,6 +1,6 @@
 import { ulid } from "ulid";
 
-import { insertToken } from "../db/auth.ts";
+import { insertToken } from "../db/tables/auth.ts";
 import { generateToken, hashToken, tokenPrefix } from "../lib/crypto.ts";
 
 /**

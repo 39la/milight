@@ -1,4 +1,4 @@
-import type { NotificationType } from "../../db/notifications.ts";
+import type { NotificationType } from "../../db/tables/notifications.ts";
 
 /**
  * Maps Misskey client notification type names onto this server's storage

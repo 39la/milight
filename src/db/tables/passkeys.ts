@@ -1,7 +1,7 @@
 import { and, asc, count, eq, gt, lte } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { webauthn_challenges, webauthn_credentials } from "./schema.ts";
+import { orm } from "../client.ts";
+import { webauthn_challenges, webauthn_credentials } from "../schema.ts";
 
 /**
  * Passkey credentials and the short-lived challenges used to register or

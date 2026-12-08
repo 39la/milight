@@ -7,8 +7,8 @@ import {
   upsertRemoteActor,
   type ActorRecord,
   type RemoteActorInput,
-} from "../db/actors.ts";
-import type { UserRecord } from "../db/users.ts";
+} from "../db/tables/actors.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 
 function localActorBase(origin: string, username: string): string {
   return `${origin}/users/${encodeURIComponent(username)}`;

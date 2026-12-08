@@ -10,7 +10,7 @@ import {
   countUnreadNotifications,
   dismissNotification,
   listNotifications,
-} from "../../db/notifications.ts";
+} from "../../db/tables/notifications.ts";
 import { loadNotificationViews } from "../../domain/views.ts";
 import { stringArrayValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";

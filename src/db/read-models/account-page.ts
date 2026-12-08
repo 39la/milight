@@ -1,7 +1,7 @@
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { follows, posts } from "./schema.ts";
+import { orm } from "../client.ts";
+import { follows, posts } from "../schema.ts";
 
 /**
  * Account counters for a profile.

@@ -10,8 +10,8 @@ import {
   notInArray,
 } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { notifications } from "./schema.ts";
+import { orm } from "../client.ts";
+import { notifications } from "../schema.ts";
 
 export type NotificationRecord = typeof notifications.$inferSelect;
 export type NotificationType =

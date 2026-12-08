@@ -26,15 +26,18 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
-} from "../../db/notifications.ts";
-import { findFollowBetween, listFollowingActors } from "../../db/follows.ts";
+} from "../../db/tables/notifications.ts";
+import {
+  findFollowBetween,
+  listFollowingActors,
+} from "../../db/tables/follows.ts";
 
 import {
   countTag,
   countTagUsers,
   listTrendingTags,
   searchTags,
-} from "../../db/tags.ts";
+} from "../../db/tables/tags.ts";
 import { authenticateMisskey } from "../../lib/auth.ts";
 
 import type { AppEnv } from "../../types.ts";

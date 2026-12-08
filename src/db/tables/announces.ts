@@ -1,8 +1,8 @@
 import { and, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { idConditions, type PageIds } from "./pagination.ts";
-import { actors, announces, posts } from "./schema.ts";
+import { orm } from "../client.ts";
+import { idConditions, type PageIds } from "../pagination.ts";
+import { actors, announces, posts } from "../schema.ts";
 
 export type AnnounceRecord = typeof announces.$inferSelect;
 

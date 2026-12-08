@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { readParams } from "../../api/misskey/params.ts";
 import { achievementClaimSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
-import { claimAchievement } from "../../db/achievements.ts";
+import { claimAchievement } from "../../db/tables/achievements.ts";
 import type { AppEnv } from "../../types.ts";
 import { requireAuth, requireWriteScope } from "./shared.ts";
 

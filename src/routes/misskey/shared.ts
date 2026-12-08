@@ -9,21 +9,21 @@ import {
   serializeUser,
   type MisskeyUser,
 } from "../../api/misskey/serializers.ts";
-import { listAchievements } from "../../db/achievements.ts";
+import { listAchievements } from "../../db/tables/achievements.ts";
 import {
   findActorByHandle,
   findActorById,
   findActorsByIds,
   findLocalActorByUsername,
-} from "../../db/actors.ts";
-import type { PostRecord } from "../../db/posts.ts";
-import { loadInstanceStats } from "../../db/instance-stats.ts";
-import type { ActorRecord } from "../../db/actors.ts";
-import type { UserRecord } from "../../db/users.ts";
+} from "../../db/tables/actors.ts";
+import type { PostRecord } from "../../db/tables/posts.ts";
+import { loadInstanceStats } from "../../db/read-models/instance-stats.ts";
+import type { ActorRecord } from "../../db/tables/actors.ts";
+import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
-import { findUserById, findUserByUsername } from "../../db/users.ts";
+import { findUserById, findUserByUsername } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 
 /** Shared Misskey helpers: actor resolution and instance stats. */
@@ -118,9 +118,9 @@ export async function loadStats(db: D1Database) {
   return await loadInstanceStats(db);
 }
 
-import type { NotificationRecord } from "../../db/notifications.ts";
-import type { AnnounceWithPost } from "../../db/announces.ts";
-import { findPostsByIds } from "../../db/posts.ts";
+import type { NotificationRecord } from "../../db/tables/notifications.ts";
+import type { AnnounceWithPost } from "../../db/tables/announces.ts";
+import { findPostsByIds } from "../../db/tables/posts.ts";
 import {
   presentNotes,
   presentGroupedNotifications,

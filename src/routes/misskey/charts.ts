@@ -2,7 +2,10 @@ import { Hono } from "hono";
 
 import { userChartSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
-import { loadUserFollowingChart, loadUserNoteChart } from "../../db/charts.ts";
+import {
+  loadUserFollowingChart,
+  loadUserNoteChart,
+} from "../../db/read-models/charts.ts";
 import type { AppEnv } from "../../types.ts";
 
 /**

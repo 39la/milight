@@ -1,7 +1,7 @@
 import { Create, Note, PUBLIC_COLLECTION, Tombstone } from "@fedify/vocab";
 
-import type { ActorRecord } from "../db/actors.ts";
-import type { PostRecord } from "../db/posts.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
+import type { PostRecord } from "../db/tables/posts.ts";
 
 export function actorUri(actor: ActorRecord, origin: string): string {
   return (

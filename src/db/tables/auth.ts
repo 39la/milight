@@ -8,7 +8,7 @@
 
 import { and, eq, gt, isNotNull, lte } from "drizzle-orm";
 
-import { orm } from "./client.ts";
+import { orm } from "../client.ts";
 import {
   actors,
   apps,
@@ -16,7 +16,7 @@ import {
   miauth_sessions,
   tokens,
   users,
-} from "./schema.ts";
+} from "../schema.ts";
 
 export type AppRecord = typeof apps.$inferSelect;
 

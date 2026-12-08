@@ -1,7 +1,7 @@
-import type { ActorRecord } from "../../db/actors.ts";
-import type { PostRecord } from "../../db/posts.ts";
+import type { ActorRecord } from "../../db/tables/actors.ts";
+import type { PostRecord } from "../../db/tables/posts.ts";
 import type { ProfileField } from "../../db/schema.ts";
-import type { UserRecord } from "../../db/users.ts";
+import type { UserRecord } from "../../db/tables/users.ts";
 import { htmlToText } from "../../lib/html.ts";
 
 export interface MisskeyUser {

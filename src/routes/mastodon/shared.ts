@@ -8,7 +8,7 @@ import {
   presentStatus,
   presentStatuses,
 } from "../../api/mastodon/present.ts";
-import { findActorsByIds } from "../../db/actors.ts";
+import { findActorsByIds } from "../../db/tables/actors.ts";
 import {
   ANONYMOUS,
   accountViewWithoutCounts,
@@ -22,10 +22,10 @@ import {
   findActorById,
   findLocalActorByUsername,
   type ActorRecord,
-} from "../../db/actors.ts";
-import { findPostById, type PostRecord } from "../../db/posts.ts";
-import { viewerStateForPosts } from "../../db/engagement.ts";
-import { findUserByUsername, type UserRecord } from "../../db/users.ts";
+} from "../../db/tables/actors.ts";
+import { findPostById, type PostRecord } from "../../db/tables/posts.ts";
+import { viewerStateForPosts } from "../../db/read-models/engagement.ts";
+import { findUserByUsername, type UserRecord } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateRequest, type AuthSession } from "../../lib/auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";

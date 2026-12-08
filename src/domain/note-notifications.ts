@@ -1,8 +1,8 @@
 import { ulid } from "ulid";
 
-import { findActorById, type ActorRecord } from "../db/actors.ts";
-import type { PostRecord } from "../db/posts.ts";
-import { findUserByUsername, type UserRecord } from "../db/users.ts";
+import { findActorById, type ActorRecord } from "../db/tables/actors.ts";
+import type { PostRecord } from "../db/tables/posts.ts";
+import { findUserByUsername, type UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { createNotifications } from "./notifications.ts";
 
@@ -32,7 +32,7 @@ export async function notifyNoteRecipients(
   targets: NoteNotificationTargets = {},
 ): Promise<void> {
   const notified = new Set<string>([author.id]);
-  const pending: import("../db/notifications.ts").NewNotification[] = [];
+  const pending: import("../db/tables/notifications.ts").NewNotification[] = [];
 
   const notify = async (
     userId: string,

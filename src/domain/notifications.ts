@@ -4,7 +4,7 @@ import {
   insertNotifications,
   type NewNotification,
   type NotificationRecord,
-} from "../db/notifications.ts";
+} from "../db/tables/notifications.ts";
 import type { Env } from "../env.ts";
 
 /**

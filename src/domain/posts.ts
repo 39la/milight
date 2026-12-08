@@ -3,16 +3,20 @@ import { ulid } from "ulid";
 
 import { orm } from "../db/client.ts";
 import { posts } from "../db/schema.ts";
-import type { ActorRecord } from "../db/actors.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
 import {
   findPostByUri,
-  insertPostWithRelations,
   updatePostContent,
   type PostRecord,
-} from "../db/posts.ts";
-import { deleteNotificationsByPostId } from "../db/notifications.ts";
-import { deletePostTags, extractTags, insertPostTags } from "../db/tags.ts";
-import type { UserRecord } from "../db/users.ts";
+} from "../db/tables/posts.ts";
+import { insertPostWithRelations } from "../db/writes/post-create.ts";
+import { deleteNotificationsByPostId } from "../db/tables/notifications.ts";
+import {
+  deletePostTags,
+  extractTags,
+  insertPostTags,
+} from "../db/tables/tags.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 import { escapeHtml } from "../lib/html.ts";
 import { ensureLocalActor } from "./actors.ts";
 

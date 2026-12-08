@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { markers } from "./schema.ts";
+import { orm } from "../client.ts";
+import { markers } from "../schema.ts";
 
 export type MarkerRecord = typeof markers.$inferSelect;
 

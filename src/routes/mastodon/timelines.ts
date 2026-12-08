@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 
 import { presentStatuses } from "../../api/mastodon/present.ts";
-import { listFollowingActors } from "../../db/follows.ts";
-import { listHomePosts, listPublicPosts } from "../../db/posts.ts";
-import { listAnnouncesByActors } from "../../db/announces.ts";
-import { findPostsByIds } from "../../db/posts.ts";
-import { listPostIdsByTag } from "../../db/tags.ts";
+import { listFollowingActors } from "../../db/tables/follows.ts";
+import { listHomePosts, listPublicPosts } from "../../db/tables/posts.ts";
+import { listAnnouncesByActors } from "../../db/tables/announces.ts";
+import { findPostsByIds } from "../../db/tables/posts.ts";
+import { listPostIdsByTag } from "../../db/tables/tags.ts";
 import { ANONYMOUS, loadPostViews } from "../../domain/views.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";

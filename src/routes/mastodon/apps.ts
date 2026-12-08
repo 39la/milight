@@ -6,7 +6,7 @@ import {
   parseBasicAuth,
   parseAppRegistrationInput,
 } from "../../api/mastodon/params.ts";
-import { findAppByClientId, type AppRecord } from "../../db/auth.ts";
+import { findAppByClientId, type AppRecord } from "../../db/tables/auth.ts";
 import { registerApp, type AppRegistrationError } from "../../domain/apps.ts";
 import { authenticateRequest } from "../../lib/auth.ts";
 import { hashToken, safeEqual } from "../../lib/crypto.ts";

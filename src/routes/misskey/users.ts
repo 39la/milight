@@ -15,25 +15,29 @@ import {
   parseUserRef,
   readParams,
 } from "../../api/misskey/params.ts";
-import { findActorById, updateActorProfile } from "../../db/actors.ts";
-import { listAchievements } from "../../db/achievements.ts";
+import { findActorById, updateActorProfile } from "../../db/tables/actors.ts";
+import { listAchievements } from "../../db/tables/achievements.ts";
 import {
   findFollowBetween,
   listFollowerActors,
   listFollowingActors,
-} from "../../db/follows.ts";
+} from "../../db/tables/follows.ts";
 import {
   listNotifications,
   markAllNotificationsRead,
-} from "../../db/notifications.ts";
-import { listPostsByActor } from "../../db/posts.ts";
+} from "../../db/tables/notifications.ts";
+import { listPostsByActor } from "../../db/tables/posts.ts";
 import { findVisiblePost } from "../../domain/visibility.ts";
-import { listAnnouncesByActors } from "../../db/announces.ts";
-import { listFavouritePosts } from "../../db/favourites.ts";
-import { findPostsByIds } from "../../db/posts.ts";
-import { listReactedPostIds } from "../../db/emoji-reactions.ts";
-import { findUserById, listUsers, updateUserProfile } from "../../db/users.ts";
-import { findFileById } from "../../db/files.ts";
+import { listAnnouncesByActors } from "../../db/tables/announces.ts";
+import { listFavouritePosts } from "../../db/tables/favourites.ts";
+import { findPostsByIds } from "../../db/tables/posts.ts";
+import { listReactedPostIds } from "../../db/tables/emoji-reactions.ts";
+import {
+  findUserById,
+  listUsers,
+  updateUserProfile,
+} from "../../db/tables/users.ts";
+import { findFileById } from "../../db/tables/files.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
@@ -200,7 +204,7 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
   const input = c.req.valid("json");
   const now = new Date().toISOString();
 
-  const update: import("../../db/users.ts").UserProfileUpdate = { now };
+  const update: import("../../db/tables/users.ts").UserProfileUpdate = { now };
   if (input.name !== undefined) update.displayName = input.name;
   if (input.description !== undefined) update.bio = input.description;
   if (input.location !== undefined) update.location = input.location;
@@ -266,7 +270,10 @@ async function notificationRows(
   input: import("valibot").InferOutput<typeof notificationsQuerySchema>,
 ): Promise<
   | { ok: false; response: Response }
-  | { ok: true; rows: import("../../db/notifications.ts").NotificationRecord[] }
+  | {
+      ok: true;
+      rows: import("../../db/tables/notifications.ts").NotificationRecord[];
+    }
 > {
   const params = await readParams(c);
   const session = await requireAuth(c, params);

@@ -15,7 +15,7 @@ import {
   findFileById,
   insertFile,
   listFilesByUser,
-} from "../../db/files.ts";
+} from "../../db/tables/files.ts";
 import { imageSize } from "../../lib/image-size.ts";
 import { deleteMedia, fileUrl, mediaKey, putMedia } from "../../lib/media.ts";
 import type { AppEnv } from "../../types.ts";

@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { blocks, mutes } from "./schema.ts";
+import { orm } from "../client.ts";
+import { blocks, mutes } from "../schema.ts";
 
 export async function addRelation(
   db: D1Database,

@@ -1,4 +1,4 @@
-import { loadAccountStats } from "../db/account-stats.ts";
+import { loadAccountStats } from "../db/read-models/account-page.ts";
 
 /**
  * Account-level counters shared by both facades. Mastodon and Misskey expose

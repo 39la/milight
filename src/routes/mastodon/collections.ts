@@ -4,11 +4,11 @@ import { parseMarkers } from "../../api/mastodon/params.ts";
 import { presentStatuses } from "../../api/mastodon/present.ts";
 import { serializeMarkers } from "../../api/mastodon/serializers.ts";
 import { loadPostViews, type ViewerRef } from "../../domain/views.ts";
-import { listMarkers, upsertMarker } from "../../db/markers.ts";
-import { listBookmarkedPosts } from "../../db/bookmarks.ts";
-import { listFavouritePosts } from "../../db/favourites.ts";
-import { findPostsByIds } from "../../db/posts.ts";
-import { listRelationActorIds } from "../../db/relations.ts";
+import { listMarkers, upsertMarker } from "../../db/tables/markers.ts";
+import { listBookmarkedPosts } from "../../db/tables/bookmarks.ts";
+import { listFavouritePosts } from "../../db/tables/favourites.ts";
+import { findPostsByIds } from "../../db/tables/posts.ts";
+import { listRelationActorIds } from "../../db/tables/relations.ts";
 import { readRequestObject } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 import {

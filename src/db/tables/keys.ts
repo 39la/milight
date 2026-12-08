@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { actor_keys } from "./schema.ts";
+import { orm } from "../client.ts";
+import { actor_keys } from "../schema.ts";
 
 export interface ActorKeyRecord {
   key_type: string;

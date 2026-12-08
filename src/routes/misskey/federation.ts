@@ -2,7 +2,7 @@ import { Hono } from "hono";
 
 import { federationInstancesSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
-import { listKnownInstances } from "../../db/instances.ts";
+import { listKnownInstances } from "../../db/tables/instances.ts";
 import type { AppEnv } from "../../types.ts";
 
 /**

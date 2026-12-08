@@ -12,15 +12,22 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import type { PageIds } from "./pagination.ts";
-import { actors, note_files, post_tags, posts } from "./schema.ts";
+import { orm } from "../client.ts";
+import type { PageIds } from "../pagination.ts";
+import { actors, posts } from "../schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
 
 export type NewPost = typeof posts.$inferInsert;
 
 export type PostPageOptions = PageIds;
+
+function pageConditions(options: PostPageOptions) {
+  return [
+    ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+    ...(options.sinceId == null ? [] : [gt(posts.id, options.sinceId)]),
+  ];
+}
 
 export async function findPostById(
   db: D1Database,
@@ -72,79 +79,6 @@ export async function insertPost(
     throw new Error(`failed to store post ${post.uri}`);
   }
   return stored;
-}
-
-/**
- * Inserts a post together with its hashtags and attached files.
- *
- * New-note creation used to do three separate D1 writes. The post insert uses
- * RETURNING, while tags and files are independent, so all three go in one
- * `batch()`.
- */
-export async function insertPostWithRelations(
-  db: D1Database,
-  post: NewPost,
-  tags: string[],
-  fileIds: string[],
-): Promise<PostRecord> {
-  const client = orm(db);
-  const statements = [
-    client
-      .insert(posts)
-      .values(post)
-      .onConflictDoUpdate({
-        target: posts.uri,
-        set: {
-          content_html: post.content_html,
-          summary: post.summary,
-          sensitive: post.sensitive,
-          updated_at: post.updated_at,
-        },
-      })
-      .returning(),
-    ...(tags.length === 0
-      ? []
-      : [
-          client
-            .insert(post_tags)
-            .values(tags.map((tag) => ({ post_id: post.id, tag })))
-            .onConflictDoNothing({
-              target: [post_tags.post_id, post_tags.tag],
-            }),
-        ]),
-    ...(fileIds.length === 0
-      ? []
-      : [
-          client
-            .insert(note_files)
-            .values(
-              fileIds.map((fileId, position) => ({
-                post_id: post.id,
-                file_id: fileId,
-                position,
-              })),
-            )
-            .onConflictDoNothing(),
-        ]),
-  ];
-  const results = (await client.batch(
-    statements as [
-      (typeof statements)[number],
-      ...(typeof statements)[number][],
-    ],
-  )) as [PostRecord[], ...unknown[]];
-  const stored = results[0][0];
-  if (stored == null) {
-    throw new Error(`failed to store post ${post.uri}`);
-  }
-  return stored;
-}
-
-function pageConditions(options: PostPageOptions) {
-  return [
-    ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
-    ...(options.sinceId == null ? [] : [gt(posts.id, options.sinceId)]),
-  ];
 }
 
 export async function listPostsByActor(

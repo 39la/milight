@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { actors } from "./schema.ts";
+import { orm } from "../client.ts";
+import { actors } from "../schema.ts";
 
 export type ActorRecord = typeof actors.$inferSelect;
 

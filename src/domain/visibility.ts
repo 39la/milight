@@ -1,5 +1,5 @@
-import { findFollowBetween } from "../db/follows.ts";
-import { findLivePost, type PostRecord } from "../db/posts.ts";
+import { findFollowBetween } from "../db/tables/follows.ts";
+import { findLivePost, type PostRecord } from "../db/tables/posts.ts";
 
 /**
  * Audience check shared by both facades.

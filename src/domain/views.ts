@@ -1,15 +1,15 @@
-import type { ActorRecord } from "../db/actors.ts";
-import { findActorsByIds } from "../db/actors.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
+import { findActorsByIds } from "../db/tables/actors.ts";
 import {
   listNoteReactions,
   type ReactionSummary,
-} from "../db/emoji-reactions.ts";
-import type { NotificationRecord } from "../db/notifications.ts";
-import { findPostById, type PostRecord } from "../db/posts.ts";
-import type { FileRecord } from "../db/files.ts";
-import { loadPostViewRelations } from "../db/post-view-relations.ts";
-import { findFollowBetween } from "../db/follows.ts";
-import { hasRelation } from "../db/relations.ts";
+} from "../db/tables/emoji-reactions.ts";
+import type { NotificationRecord } from "../db/tables/notifications.ts";
+import { findPostById, type PostRecord } from "../db/tables/posts.ts";
+import type { FileRecord } from "../db/tables/files.ts";
+import { loadPostViewRelations } from "../db/read-models/post-page.ts";
+import { findFollowBetween } from "../db/tables/follows.ts";
+import { hasRelation } from "../db/tables/relations.ts";
 import {
   EMPTY_ACCOUNT_COUNTS,
   loadAccountCounts,
@@ -17,7 +17,7 @@ import {
   type AccountCounts,
   type MisskeyCounts,
 } from "./accounts.ts";
-import { findUsersByIds, type UserRecord } from "../db/users.ts";
+import { findUsersByIds, type UserRecord } from "../db/tables/users.ts";
 
 /**
  * Read models shared by the facades.

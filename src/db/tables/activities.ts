@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { activities } from "./schema.ts";
+import { orm } from "../client.ts";
+import { activities } from "../schema.ts";
 
 export type NewActivity = typeof activities.$inferInsert;
 

@@ -1,8 +1,7 @@
 import { and, asc, count, eq, inArray } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import type { NewActorKey } from "./keys.ts";
-import { actor_keys, users, type ProfileField } from "./schema.ts";
+import { orm } from "../client.ts";
+import { users, type ProfileField } from "../schema.ts";
 
 export type UserRecord = typeof users.$inferSelect;
 
@@ -67,35 +66,6 @@ export async function findFirstUser(
       .limit(1)
       .get()) ?? null
   );
-}
-
-export async function insertUserWithKeys(
-  db: D1Database,
-  user: NewUser,
-  keys: NewActorKey[],
-): Promise<UserRecord> {
-  const client = orm(db);
-  const statements = [
-    client.insert(users).values(user).returning(),
-    ...keys.map((key) =>
-      client.insert(actor_keys).values({
-        user_id: user.id,
-        key_type: key.key_type,
-        public_jwk: key.public_jwk,
-        private_jwk: key.private_jwk,
-        created_at: key.created_at,
-      }),
-    ),
-  ];
-  const results = (await client.batch(
-    statements as [
-      (typeof statements)[number],
-      ...(typeof statements)[number][],
-    ],
-  )) as [UserRecord[], ...unknown[]];
-  const inserted = results[0][0];
-  if (inserted == null) throw new Error("failed to insert the user");
-  return inserted;
 }
 
 export interface UserProfileUpdate {

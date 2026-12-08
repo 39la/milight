@@ -12,13 +12,13 @@ import {
   signInOptionsSchema,
   signInVerifySchema,
 } from "../api/login/params.ts";
-import { findUserByUsername } from "../db/users.ts";
+import { findUserByUsername } from "../db/tables/users.ts";
 import {
   countCredentials,
   deleteExpiredChallenges,
   insertChallenge,
   listCredentials,
-} from "../db/passkeys.ts";
+} from "../db/tables/passkeys.ts";
 import {
   registerPasskey,
   startAuthenticationChallenge,

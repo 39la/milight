@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { actors, follows } from "./schema.ts";
+import { orm } from "../client.ts";
+import { actors, follows } from "../schema.ts";
 
 export type FollowRecord = typeof follows.$inferSelect;
 

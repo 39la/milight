@@ -7,7 +7,7 @@ import {
   listRegistryScopes,
   removeRegistryItem,
   setRegistryItem,
-} from "../../db/registry.ts";
+} from "../../db/tables/registry.ts";
 import type { AppEnv } from "../../types.ts";
 import { requireAuth, requireWriteScope } from "./shared.ts";
 import { readParams } from "../../api/misskey/params.ts";

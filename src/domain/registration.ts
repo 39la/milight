@@ -1,8 +1,12 @@
 import { ulid } from "ulid";
 
-import type { NewActorKey } from "../db/keys.ts";
-import { claimActorKeyPair, releaseActorKeyPair } from "../db/key-pool.ts";
-import { insertUserWithKeys, type UserRecord } from "../db/users.ts";
+import type { NewActorKey } from "../db/tables/keys.ts";
+import {
+  claimActorKeyPair,
+  releaseActorKeyPair,
+} from "../db/tables/key-pool.ts";
+import type { UserRecord } from "../db/tables/users.ts";
+import { insertUserWithKeys } from "../db/writes/registration.ts";
 
 export type CreateLocalAccountResult =
   | { ok: true; user: UserRecord }

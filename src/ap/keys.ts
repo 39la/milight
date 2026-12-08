@@ -1,6 +1,6 @@
 import { exportJwk, generateCryptoKeyPair, importJwk } from "@fedify/fedify";
 
-import type { ActorKeyRecord, NewActorKey } from "../db/keys.ts";
+import type { ActorKeyRecord, NewActorKey } from "../db/tables/keys.ts";
 
 const KEY_SPECS = [
   { keyType: "rsa", algorithm: "RSASSA-PKCS1-v1_5" },

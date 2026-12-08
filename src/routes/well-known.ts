@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 
-import { countLocalPosts } from "../db/posts.ts";
-import { countUsers } from "../db/users.ts";
+import { countLocalPosts } from "../db/tables/posts.ts";
+import { countUsers } from "../db/tables/users.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import type { AppEnv } from "../types.ts";
 

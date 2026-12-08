@@ -1,8 +1,8 @@
 import { and, count, desc, eq } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { idConditions, type PageIds } from "./pagination.ts";
-import { bookmarks } from "./schema.ts";
+import { orm } from "../client.ts";
+import { idConditions, type PageIds } from "../pagination.ts";
+import { bookmarks } from "../schema.ts";
 
 export async function addBookmark(
   db: D1Database,

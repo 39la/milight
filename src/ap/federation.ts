@@ -18,15 +18,18 @@ import {
   type Recipient,
 } from "@fedify/vocab";
 
-import { findActorById, findLocalActorByUsername } from "../db/actors.ts";
-import { listFollowerUris, listFollowingUris } from "../db/follows.ts";
-import { findActorKeys } from "../db/keys.ts";
+import {
+  findActorById,
+  findLocalActorByUsername,
+} from "../db/tables/actors.ts";
+import { listFollowerUris, listFollowingUris } from "../db/tables/follows.ts";
+import { findActorKeys } from "../db/tables/keys.ts";
 import {
   countLocalPosts,
   findPostById,
   listPostsByActor,
-} from "../db/posts.ts";
-import { countUsers, findUserByUsername } from "../db/users.ts";
+} from "../db/tables/posts.ts";
+import { countUsers, findUserByUsername } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import {

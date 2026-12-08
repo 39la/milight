@@ -2,8 +2,8 @@ import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { findAppByClientId } from "../db/auth.ts";
-import type { UserRecord } from "../db/users.ts";
+import { findAppByClientId } from "../db/tables/auth.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 import {
   authenticateRequest,
   currentLoginUser,

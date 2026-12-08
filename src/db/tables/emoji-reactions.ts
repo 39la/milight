@@ -1,7 +1,8 @@
 import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
-import { orm, type Database } from "./client.ts";
-import { reactions } from "./schema.ts";
+import { orm, type Database } from "../client.ts";
+import { summarizeReactionRows } from "../rows/reactions.ts";
+import { reactions } from "../schema.ts";
 
 /**
  * Misskey emoji reactions. One row per actor and note; a second reaction
@@ -90,26 +91,6 @@ export function selectReactions(client: Database, postIds: string[]) {
     })
     .from(reactions)
     .where(inArray(reactions.post_id, postIds));
-}
-
-/** Groups reaction rows into per-note summaries. */
-export function summarizeReactionRows(
-  rows: ReactionRow[],
-  viewerActorId: string | null,
-): Map<string, ReactionSummary> {
-  const out = new Map<string, ReactionSummary>();
-  for (const row of rows) {
-    const summary =
-      out.get(row.postId) ??
-      ({ count: 0, byEmoji: {}, myReaction: null } satisfies ReactionSummary);
-    summary.count += 1;
-    summary.byEmoji[row.reaction] = (summary.byEmoji[row.reaction] ?? 0) + 1;
-    if (viewerActorId != null && row.actorId === viewerActorId) {
-      summary.myReaction = row.reaction;
-    }
-    out.set(row.postId, summary);
-  }
-  return out;
 }
 
 /** Reaction counts plus the viewer's own reaction, for a page of notes. */

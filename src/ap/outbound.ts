@@ -1,8 +1,8 @@
 import type { Activity } from "@fedify/vocab";
 import { ulid } from "ulid";
 
-import type { ActorRecord } from "../db/actors.ts";
-import type { PostRecord } from "../db/posts.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
+import type { PostRecord } from "../db/tables/posts.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -49,7 +49,7 @@ async function send(
 
 /** Nothing to deliver when the account has no accepted followers. */
 async function hasFollowers(env: Env, actorId: string): Promise<boolean> {
-  const { listFollowerUris } = await import("../db/follows.ts");
+  const { listFollowerUris } = await import("../db/tables/follows.ts");
   return (await listFollowerUris(env.DB, actorId, 1)).length > 0;
 }
 

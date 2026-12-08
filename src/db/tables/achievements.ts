@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { achievements } from "./schema.ts";
+import { orm } from "../client.ts";
+import { achievements } from "../schema.ts";
 
 /**
  * Claimed achievements. Claims are idempotent: the official client may retry

@@ -14,7 +14,7 @@ import {
   findMiauthSession,
   insertMiauthSession,
   type MiauthSessionRecord,
-} from "../db/auth.ts";
+} from "../db/tables/auth.ts";
 import { ensureLocalActor } from "../domain/actors.ts";
 import { consumeMiauthCheck, type MiauthCheckError } from "../domain/miauth.ts";
 import { issueAccessToken } from "../domain/tokens.ts";

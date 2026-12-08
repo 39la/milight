@@ -1,8 +1,8 @@
 import { and, desc, eq } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { idConditions, type PageIds } from "./pagination.ts";
-import { favourites } from "./schema.ts";
+import { orm } from "../client.ts";
+import { idConditions, type PageIds } from "../pagination.ts";
+import { favourites } from "../schema.ts";
 
 export type FavouriteRecord = typeof favourites.$inferSelect;
 

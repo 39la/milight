@@ -23,7 +23,7 @@ import {
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
 import { publishNote } from "../../api/streaming.ts";
-import { findActorById, findActorsByIds } from "../../db/actors.ts";
+import { findActorById, findActorsByIds } from "../../db/tables/actors.ts";
 import {
   findLivePost,
   listAncestors,
@@ -34,17 +34,17 @@ import {
   listPublicPosts,
   listRepliesToActor,
   type PostRecord,
-} from "../../db/posts.ts";
+} from "../../db/tables/posts.ts";
 import {
   findAnnounceById,
   listAnnouncesByPost,
   listPublicAnnounces,
-} from "../../db/announces.ts";
-import { findFavourite } from "../../db/favourites.ts";
-import { findPostsByIds } from "../../db/posts.ts";
-import { listPostIdsByTag, extractTags } from "../../db/tags.ts";
-import { findFilesByIds } from "../../db/files.ts";
-import { summarizeReactions } from "../../db/emoji-reactions.ts";
+} from "../../db/tables/announces.ts";
+import { findFavourite } from "../../db/tables/favourites.ts";
+import { findPostsByIds } from "../../db/tables/posts.ts";
+import { listPostIdsByTag, extractTags } from "../../db/tables/tags.ts";
+import { findFilesByIds } from "../../db/tables/files.ts";
+import { summarizeReactions } from "../../db/tables/emoji-reactions.ts";
 import {
   clearNoteReaction,
   favouritePost,

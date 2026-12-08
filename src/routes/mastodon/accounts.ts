@@ -13,15 +13,18 @@ import {
   findLocalActorByUsername,
   updateActorProfile,
   type ActorRecord,
-} from "../../db/actors.ts";
+} from "../../db/tables/actors.ts";
 import {
   findFollowBetween,
   listFollowerActors,
   listFollowingActors,
-} from "../../db/follows.ts";
-import { listAnnouncesByActors } from "../../db/announces.ts";
-import { listPostsByActor } from "../../db/posts.ts";
-import { findUserByUsername, updateUserProfile } from "../../db/users.ts";
+} from "../../db/tables/follows.ts";
+import { listAnnouncesByActors } from "../../db/tables/announces.ts";
+import { listPostsByActor } from "../../db/tables/posts.ts";
+import {
+  findUserByUsername,
+  updateUserProfile,
+} from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
 import { authenticateRequest } from "../../lib/auth.ts";
@@ -289,8 +292,8 @@ accountsRoutes.post("/:id/unfollow", async (c) => {
 async function relationshipResponse(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   auth: {
-    user: import("../../db/users.ts").UserRecord;
-    actor: import("../../db/actors.ts").ActorRecord;
+    user: import("../../db/tables/users.ts").UserRecord;
+    actor: import("../../db/tables/actors.ts").ActorRecord;
   },
   targetId: string,
 ): Promise<Record<string, unknown> | null> {

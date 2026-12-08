@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { listFollowBetweenIds } from "./db/follows.ts";
+import { listFollowBetweenIds } from "./db/tables/follows.ts";
 import type { Env } from "./env.ts";
 
 /**

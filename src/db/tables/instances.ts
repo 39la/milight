@@ -1,7 +1,7 @@
 import { and, count, eq, isNotNull, max, min } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { actors, posts } from "./schema.ts";
+import { orm } from "../client.ts";
+import { actors, posts } from "../schema.ts";
 
 /**
  * Known remote instances derived from actors we have already seen.

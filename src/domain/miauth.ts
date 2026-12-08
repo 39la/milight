@@ -3,8 +3,8 @@ import {
   deleteMiauthSession,
   findMiauthSession,
   type MiauthSessionRecord,
-} from "../db/auth.ts";
-import { findUserById, type UserRecord } from "../db/users.ts";
+} from "../db/tables/auth.ts";
+import { findUserById, type UserRecord } from "../db/tables/users.ts";
 
 /**
  * Consumes an approved MiAuth session exactly once.

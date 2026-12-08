@@ -1,7 +1,7 @@
 import { and, count, eq, isNull, sql } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { actors, announces, follows, posts } from "./schema.ts";
+import { orm } from "../client.ts";
+import { actors, announces, follows, posts } from "../schema.ts";
 
 /**
  * Profile activity charts (`charts/user/*`).

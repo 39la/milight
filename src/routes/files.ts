@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { findFileById } from "../db/files.ts";
-import { findCustomEmoji } from "../db/emojis.ts";
+import { findFileById } from "../db/tables/files.ts";
+import { findCustomEmoji } from "../db/tables/emojis.ts";
 import { getMedia } from "../lib/media.ts";
 import type { AppEnv } from "../types.ts";
 

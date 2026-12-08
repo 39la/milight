@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 
-import { findUserByUsername } from "../db/users.ts";
+import { findUserByUsername } from "../db/tables/users.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import type { AppEnv } from "../types.ts";
 import { renderHome } from "../ui/home.ts";

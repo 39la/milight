@@ -1,19 +1,23 @@
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 
-import type { ActorRecord } from "./actors.ts";
-import { orm } from "./client.ts";
-import type { FileRecord } from "./files.ts";
-import { groupPostFiles, selectPostFiles, type PostFileRow } from "./files.ts";
-import {
-  selectReactions,
-  summarizeReactionRows,
-  type ReactionRow,
-  type ReactionSummary,
-} from "./emoji-reactions.ts";
+import type { ActorRecord } from "../tables/actors.ts";
+import { orm } from "../client.ts";
+import type { FileRecord } from "../tables/files.ts";
+import type { PostFileRow } from "../tables/files.ts";
+import { selectPostFiles } from "../tables/files.ts";
+import { groupPostFiles } from "../rows/files.ts";
+import type {
+  ReactionRow,
+  ReactionSummary,
+} from "../tables/emoji-reactions.ts";
+import { selectReactions } from "../tables/emoji-reactions.ts";
+import { summarizeReactionRows } from "../rows/reactions.ts";
 import type { PostEngagementCounts } from "./engagement.ts";
-import { groupPostTags, selectPostTags, type PostTagRow } from "./tags.ts";
-import { actors, announces, bookmarks, favourites, posts } from "./schema.ts";
-import type { PostRecord } from "./posts.ts";
+import type { PostTagRow } from "../tables/tags.ts";
+import { selectPostTags } from "../tables/tags.ts";
+import { groupPostTags } from "../rows/tags.ts";
+import { actors, announces, bookmarks, favourites, posts } from "../schema.ts";
+import type { PostRecord } from "../tables/posts.ts";
 
 /**
  * Loads everything a page of posts needs for `loadPostViews`.

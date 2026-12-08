@@ -17,47 +17,47 @@ import {
   type Actor,
 } from "@fedify/vocab";
 
-import { insertActivity } from "../db/activities.ts";
+import { insertActivity } from "../db/tables/activities.ts";
 import {
   findActorById,
   findActorByUri,
   type ActorRecord,
-} from "../db/actors.ts";
+} from "../db/tables/actors.ts";
 import {
   deleteReaction,
   findReaction,
   setReaction,
-} from "../db/emoji-reactions.ts";
+} from "../db/tables/emoji-reactions.ts";
 import { createNotification } from "../domain/notifications.ts";
 import {
   addAnnounce,
   findAnnounceByUri,
   removeAnnounce,
-} from "../db/announces.ts";
+} from "../db/tables/announces.ts";
 import {
   addFavourite,
   findFavouriteByUri,
   removeFavourite,
-} from "../db/favourites.ts";
+} from "../db/tables/favourites.ts";
 import {
   acceptFollowByUri,
   deleteFollowByUri,
   findFollowByUri,
   upsertFollow,
-} from "../db/follows.ts";
+} from "../db/tables/follows.ts";
 import {
   findPostByUri,
   insertPost,
   softDeletePostByUri,
   updateRemotePost,
   type PostRecord,
-} from "../db/posts.ts";
-import { deleteNotificationsByPostId } from "../db/notifications.ts";
+} from "../db/tables/posts.ts";
+import { deleteNotificationsByPostId } from "../db/tables/notifications.ts";
 import {
   findUserById,
   findUserByUsername,
   type UserRecord,
-} from "../db/users.ts";
+} from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { ensureLocalActor, ensureRemoteActor } from "../domain/actors.ts";
 import { activityType, parseRemoteActor, parseRemoteNote } from "./parse.ts";

@@ -1,9 +1,9 @@
-import type { ActorRecord } from "../db/actors.ts";
-import { findFilesByIds, type FileRecord } from "../db/files.ts";
-import { findLivePost } from "../db/posts.ts";
-import type { PostRecord } from "../db/posts.ts";
-import type { AnnounceRecord } from "../db/announces.ts";
-import type { UserRecord } from "../db/users.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
+import { findFilesByIds, type FileRecord } from "../db/tables/files.ts";
+import { findLivePost } from "../db/tables/posts.ts";
+import type { PostRecord } from "../db/tables/posts.ts";
+import type { AnnounceRecord } from "../db/tables/announces.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { sendPostCreate } from "../ap/outbound.ts";
 import { publishRenote } from "../api/streaming.ts";

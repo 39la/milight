@@ -11,8 +11,8 @@ import {
   insertChallenge,
   insertCredential,
   touchCredential,
-} from "../db/passkeys.ts";
-import { findUserById, type UserRecord } from "../db/users.ts";
+} from "../db/tables/passkeys.ts";
+import { findUserById, type UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import {
   joinTransports,

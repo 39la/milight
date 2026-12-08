@@ -8,19 +8,23 @@ import {
   sendUndoLike,
   sendUnfollow,
 } from "../ap/outbound.ts";
-import { findActorById, type ActorRecord } from "../db/actors.ts";
+import { findActorById, type ActorRecord } from "../db/tables/actors.ts";
 import {
   findFollowBetween,
   deleteFollowBetween,
   upsertFollow,
-} from "../db/follows.ts";
+} from "../db/tables/follows.ts";
 import { createNotification } from "./notifications.ts";
-import { findPostById, type PostRecord } from "../db/posts.ts";
-import type { AnnounceRecord } from "../db/announces.ts";
-import { addAnnounce, findAnnounce, removeAnnounce } from "../db/announces.ts";
-import { addFavourite, removeFavourite } from "../db/favourites.ts";
-import { addBookmark, removeBookmark } from "../db/bookmarks.ts";
-import type { UserRecord } from "../db/users.ts";
+import { findPostById, type PostRecord } from "../db/tables/posts.ts";
+import type { AnnounceRecord } from "../db/tables/announces.ts";
+import {
+  addAnnounce,
+  findAnnounce,
+  removeAnnounce,
+} from "../db/tables/announces.ts";
+import { addFavourite, removeFavourite } from "../db/tables/favourites.ts";
+import { addBookmark, removeBookmark } from "../db/tables/bookmarks.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 import { runWithBackground, type Background } from "../lib/background.ts";
 import type { Env } from "../env.ts";
 
@@ -282,7 +286,7 @@ export async function setNoteReaction(
   options: InteractionOptions = {},
 ): Promise<boolean> {
   const { findReaction, setReaction } =
-    await import("../db/emoji-reactions.ts");
+    await import("../db/tables/emoji-reactions.ts");
   const existing = await findReaction(env.DB, post.id, actor.id);
   if (existing?.reaction === reaction) return false;
   const now = new Date().toISOString();
@@ -308,6 +312,6 @@ export async function clearNoteReaction(
   actor: ActorRecord,
   post: PostRecord,
 ): Promise<boolean> {
-  const { deleteReaction } = await import("../db/emoji-reactions.ts");
+  const { deleteReaction } = await import("../db/tables/emoji-reactions.ts");
   return await deleteReaction(env.DB, post.id, actor.id);
 }

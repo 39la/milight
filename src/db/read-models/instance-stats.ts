@@ -8,8 +8,8 @@ import {
   isNull,
 } from "drizzle-orm";
 
-import { batch, orm } from "./client.ts";
-import { actors, announces, posts, reactions, users } from "./schema.ts";
+import { batch, orm } from "../client.ts";
+import { actors, announces, posts, reactions, users } from "../schema.ts";
 
 /**
  * Instance-wide counters for `/api/meta` and `/api/stats`.

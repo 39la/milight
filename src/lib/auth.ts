@@ -24,10 +24,10 @@ import {
   findUserWithActorById,
   insertLoginSession,
   touchToken,
-} from "../db/auth.ts";
-import type { ActorRecord } from "../db/actors.ts";
-import type { CredentialRecord } from "../db/passkeys.ts";
-import { findUserById, type UserRecord } from "../db/users.ts";
+} from "../db/tables/auth.ts";
+import type { ActorRecord } from "../db/tables/actors.ts";
+import type { CredentialRecord } from "../db/tables/passkeys.ts";
+import { findUserById, type UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import type { AppEnv } from "../types.ts";
 import { generateToken, hashToken } from "./crypto.ts";

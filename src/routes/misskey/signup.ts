@@ -5,7 +5,7 @@ import { readParams } from "../../api/misskey/params.ts";
 import { signupSchema, usernameSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
 import { validate } from "../../api/validation.ts";
-import { findUserByUsername } from "../../db/users.ts";
+import { findUserByUsername } from "../../db/tables/users.ts";
 import { createLocalActor } from "../../domain/actors.ts";
 import { createLocalAccount } from "../../domain/registration.ts";
 import { issueAccessToken } from "../../domain/tokens.ts";

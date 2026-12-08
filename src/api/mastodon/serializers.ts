@@ -1,5 +1,5 @@
-import type { ActorRecord } from "../../db/actors.ts";
-import type { PostRecord } from "../../db/posts.ts";
+import type { ActorRecord } from "../../db/tables/actors.ts";
+import type { PostRecord } from "../../db/tables/posts.ts";
 
 export interface MastodonAccount {
   id: string;

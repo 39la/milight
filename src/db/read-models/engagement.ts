@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { announces, bookmarks, favourites } from "./schema.ts";
+import { orm } from "../client.ts";
+import { announces, bookmarks, favourites } from "../schema.ts";
 
 /** Counts used by the post view model. */
 export interface PostEngagementCounts {

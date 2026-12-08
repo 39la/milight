@@ -2,7 +2,7 @@ import {
   EMPTY_MISSKEY_COUNTS,
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
-import type { FileRecord } from "../../db/files.ts";
+import type { FileRecord } from "../../db/tables/files.ts";
 import type { NotificationView, PostView } from "../../domain/views.ts";
 import { MISSKEY_POLICIES } from "./policies.ts";
 import {
@@ -39,16 +39,16 @@ export function presentDriveFile(file: FileRecord): Record<string, unknown> {
 }
 
 export function presentUser(view: {
-  actor: import("../../db/actors.ts").ActorRecord;
+  actor: import("../../db/tables/actors.ts").ActorRecord;
   counts: MisskeyCounts;
-  profile?: import("../../db/users.ts").UserRecord | null;
+  profile?: import("../../db/tables/users.ts").UserRecord | null;
 }): MisskeyUser {
   return serializeUser(view.actor, view.counts, view.profile);
 }
 
 export function presentUserWithoutCounts(view: {
-  actor: import("../../db/actors.ts").ActorRecord;
-  profile?: import("../../db/users.ts").UserRecord | null;
+  actor: import("../../db/tables/actors.ts").ActorRecord;
+  profile?: import("../../db/tables/users.ts").UserRecord | null;
 }): MisskeyUser {
   return serializeUser(view.actor, EMPTY_MISSKEY_COUNTS, view.profile);
 }
@@ -116,7 +116,7 @@ export function presentGroupedNotifications(
   views: NotificationView[],
 ): Record<string, unknown>[] {
   const out: Array<Record<string, unknown> & { noteId?: string | null }> = [];
-  const userLite = (actor: import("../../db/actors.ts").ActorRecord) =>
+  const userLite = (actor: import("../../db/tables/actors.ts").ActorRecord) =>
     presentUserWithoutCounts({ actor }) as unknown as Record<string, unknown>;
 
   for (const view of views) {
@@ -293,7 +293,7 @@ export function presentRenoteNote(
     uri: string;
   },
   original: Record<string, unknown>,
-  actor: import("../../db/actors.ts").ActorRecord,
+  actor: import("../../db/tables/actors.ts").ActorRecord,
 ): Record<string, unknown> {
   return {
     id: announce.id,
@@ -342,7 +342,7 @@ export function presentReaction(view: {
   id: string;
   reaction: string;
   createdAt: string;
-  actor: import("../../db/actors.ts").ActorRecord;
+  actor: import("../../db/tables/actors.ts").ActorRecord;
 }): Record<string, unknown> {
   return {
     id: view.id,

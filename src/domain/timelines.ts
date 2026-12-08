@@ -1,15 +1,15 @@
-import { listFollowingActors } from "../db/follows.ts";
+import { listFollowingActors } from "../db/tables/follows.ts";
 import {
   listHomePosts,
   listPublicPosts,
   type PostPageOptions,
   type PostRecord,
-} from "../db/posts.ts";
+} from "../db/tables/posts.ts";
 import {
   listAnnouncesByActors,
   listPublicAnnounces,
   type AnnounceWithPost,
-} from "../db/announces.ts";
+} from "../db/tables/announces.ts";
 
 /**
  * Timelines that need more than one query. Single-source timelines stay in the
