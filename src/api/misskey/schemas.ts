@@ -174,13 +174,17 @@ export const noteStateSchema = v.object({
 });
 
 const REACTION_SHORTCODE = /^:[a-zA-Z0-9_+-]+:$/;
+/** Regional-indicator pairs (flags) are not Extended_Pictographic. */
+const REACTION_FLAG = /^\p{Regional_Indicator}{2}$/u;
 
 /** Misskey reactions are one emoji or a `:shortcode:` custom emoji. */
 export function isValidReaction(value: string): boolean {
   if (value.length === 0 || value.length > 100) return false;
   if (/\s/.test(value)) return false;
   return (
-    REACTION_SHORTCODE.test(value) || /\p{Extended_Pictographic}/u.test(value)
+    REACTION_SHORTCODE.test(value) ||
+    REACTION_FLAG.test(value) ||
+    /\p{Extended_Pictographic}/u.test(value)
   );
 }
 
