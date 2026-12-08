@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  bearerToken,
   numberValue,
   optionalString,
   splitStringValues,
@@ -67,5 +68,51 @@ describe("numberValue", () => {
     expect(numberValue({ limit: "20" }, "limit")).toBe(20);
     expect(numberValue({ limit: "nope" }, "limit")).toBeNull();
     expect(numberValue({}, "limit")).toBeNull();
+  });
+});
+
+describe("bearerToken", () => {
+  const request = (headers: HeadersInit): Request =>
+    new Request("http://localhost/", { headers });
+
+  it("reads a case-insensitive bearer token and trims it", () => {
+    expect(bearerToken(request({ authorization: "Bearer  token  " }))).toBe(
+      "token",
+    );
+    expect(bearerToken(request({ authorization: "BEARER token" }))).toBe(
+      "token",
+    );
+  });
+
+  it("falls back to the setup token when authorization is absent or not bearer", () => {
+    expect(bearerToken(request({ "x-setup-token": "setup" }))).toBe("setup");
+    expect(
+      bearerToken(
+        request({
+          authorization: "Basic abc",
+          "x-setup-token": "setup",
+        }),
+      ),
+    ).toBe("setup");
+    expect(bearerToken(request({ authorization: "BearerX token" }))).toBeNull();
+  });
+
+  it("prefers a bearer token over the setup token", () => {
+    expect(
+      bearerToken(
+        request({
+          authorization: "Bearer token",
+          "x-setup-token": "setup",
+        }),
+      ),
+    ).toBe("token");
+  });
+
+  it("returns null for a bare bearer scheme without a token", () => {
+    expect(bearerToken(request({ authorization: "Bearer" }))).toBeNull();
+  });
+
+  it("returns null when neither header is present", () => {
+    expect(bearerToken(request({}))).toBeNull();
   });
 });

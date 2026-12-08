@@ -1,5 +1,6 @@
 node_modules/
 dist/
+coverage/
 .saqula/
 .cloudflare/
 .wrangler/
@@ -10,3 +11,5 @@ migrations/
 !.env.example
 *.log
 .DS_Store
+.stryker-tmp/
+stryker.log

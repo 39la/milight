@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "mutate": ["src/lib/http.ts:6-12"],
+  "testFiles": ["test/lib/http.test.ts", "test/lib/http.property.test.ts"],
+  "coverageAnalysis": "perTest",
+  "checkers": [],
+  "reporters": ["clear-text", "progress", "html"],
+  "htmlReporter": {
+    "fileName": ".saqula/mutation/index.html"
+  },
+  "vitest": {
+    "configFile": "vite.config.ts",
+    "related": false
+  },
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "concurrency": 2,
+  "timeoutMS": 30000,
+  "dryRunTimeoutMinutes": 5,
+  "ignorePatterns": [
+    ".cloudflare",
+    ".saqula",
+    ".tmp-bun",
+    ".wrangler",
+    "coverage",
+    "docs",
+    "frontend",
+    "fuzz",
+    "migrations",
+    "scripts/misskey-client"
+  ],
+  "disableTypeChecks": false,
+  "tsconfigFile": ".stryker-nonexistent-tsconfig.json"
+}
