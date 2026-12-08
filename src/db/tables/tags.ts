@@ -12,7 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { orm, type Database } from "../client.ts";
+import { batch, orm, type Database } from "../client.ts";
 import { post_tags, posts } from "../schema.ts";
 
 /**
@@ -110,7 +110,7 @@ export async function listTrendingTags(
     .slice(0, 10);
   const day = sql<string>`substr(${posts.published_at}, 1, 10)`;
 
-  const [daily, users] = await Promise.all([
+  const [daily, users] = await batch(db, [
     orm(db)
       .select({ tag: post_tags.tag, day, total: count() })
       .from(post_tags)

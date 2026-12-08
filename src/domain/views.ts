@@ -12,11 +12,12 @@ import { findFollowBetween } from "../db/tables/follows.ts";
 import { hasRelation } from "../db/tables/relations.ts";
 import {
   EMPTY_ACCOUNT_COUNTS,
+  EMPTY_MISSKEY_COUNTS,
   loadAccountCounts,
-  loadMisskeyCounts,
   type AccountCounts,
   type MisskeyCounts,
 } from "./accounts.ts";
+import { loadAccountStatsForActors } from "../db/read-models/account-page.ts";
 import { findUsersByIds, type UserRecord } from "../db/tables/users.ts";
 
 /**
@@ -217,11 +218,12 @@ export async function loadAccountViews(
 ): Promise<AccountView[]> {
   const actors = await findActorsByIds(db, actorIds);
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
+  const stats = await loadAccountStatsForActors(db, actorIds);
   const views: AccountView[] = [];
   for (const id of actorIds) {
     const actor = byId.get(id);
     if (actor == null) continue;
-    views.push({ actor, counts: await loadAccountCounts(db, actor.id) });
+    views.push({ actor, counts: stats.get(actor.id) ?? EMPTY_ACCOUNT_COUNTS });
   }
   return views;
 }
@@ -293,13 +295,24 @@ export async function loadMisskeyUserViews(
   ];
   const profiles = await findUsersByIds(db, userIds);
   const profileByUserId = new Map(profiles.map((user) => [user.id, user]));
+  const stats = await loadAccountStatsForActors(db, actorIds, {
+    publicOnly: true,
+  });
   const views: MisskeyUserView[] = [];
   for (const id of actorIds) {
     const actor = byId.get(id);
     if (actor == null) continue;
+    const counts = stats.get(actor.id);
     views.push({
       actor,
-      counts: await loadMisskeyCounts(db, actor.id),
+      counts:
+        counts == null
+          ? EMPTY_MISSKEY_COUNTS
+          : {
+              followers: counts.followers,
+              following: counts.following,
+              notes: counts.statuses,
+            },
       profile:
         actor.user_id == null
           ? null

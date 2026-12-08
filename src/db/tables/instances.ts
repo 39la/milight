@@ -1,6 +1,6 @@
 import { and, count, eq, isNotNull, max, min } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batch, orm } from "../client.ts";
 import { actors, posts } from "../schema.ts";
 
 /**
@@ -31,7 +31,7 @@ export async function listKnownInstances(
   db: D1Database,
   options: { limit: number; sort?: string | null },
 ): Promise<KnownInstance[]> {
-  const [actorRows, postRows] = await Promise.all([
+  const [actorRows, postRows] = await batch(db, [
     orm(db)
       .select({
         domain: actors.domain,

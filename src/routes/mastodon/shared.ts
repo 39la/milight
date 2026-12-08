@@ -13,17 +13,22 @@ import {
   ANONYMOUS,
   accountViewWithoutCounts,
   loadAccountView,
+  loadAccountViews,
   loadPostView,
   loadPostViews,
   type ViewerRef,
 } from "../../domain/views.ts";
-import { canViewPost } from "../../domain/visibility.ts";
+import { canViewPost, filterVisiblePosts } from "../../domain/visibility.ts";
 import {
   findActorById,
   findLocalActorByUsername,
   type ActorRecord,
 } from "../../db/tables/actors.ts";
-import { findPostById, type PostRecord } from "../../db/tables/posts.ts";
+import {
+  findPostById,
+  findPostsByIds,
+  type PostRecord,
+} from "../../db/tables/posts.ts";
 import { viewerStateForPosts } from "../../db/read-models/engagement.ts";
 import { findUserByUsername, type UserRecord } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
@@ -193,6 +198,63 @@ export function pageIds(
   const filtered =
     options.maxId == null ? ids : ids.filter((id) => id < options.maxId!);
   return filtered.sort((a, b) => (a < b ? 1 : -1)).slice(0, options.limit);
+}
+
+/** Batching variant of {@link presentAnnounceEntry} for account status pages. */
+export async function presentAnnounceEntries(
+  db: D1Database,
+  origin: string,
+  announces: Array<{
+    id: string;
+    created_at: string;
+    actor_id: string;
+    post_id: string;
+  }>,
+  viewer: ViewerRef,
+): Promise<Record<string, unknown>[]> {
+  if (announces.length === 0) return [];
+
+  const postIds = [...new Set(announces.map((announce) => announce.post_id))];
+  const postById = await findPostsByIds(db, postIds);
+  const targets = postIds.flatMap((id) => {
+    const post = postById.get(id);
+    return post == null ? [] : [post];
+  });
+  const visible = await filterVisiblePosts(db, targets, viewer.actorId);
+  const originals = await loadPostViews(db, visible, viewer);
+  const originalById = new Map(originals.map((view) => [view.post.id, view]));
+
+  const boosterIds = [
+    ...new Set(announces.map((announce) => announce.actor_id)),
+  ];
+  const boosters = await loadAccountViews(db, boosterIds);
+  const boosterById = new Map(
+    boosters.map((view) => [view.actor.id, view] as const),
+  );
+
+  const state = await viewerStateForPosts(
+    db,
+    viewer.actorId,
+    viewer.userId,
+    visible.map((post) => post.id),
+  );
+
+  const out: Record<string, unknown>[] = [];
+  for (const announce of announces) {
+    const original = originalById.get(announce.post_id);
+    const booster = boosterById.get(announce.actor_id);
+    if (original == null || booster == null) continue;
+    out.push(
+      presentAnnounce(
+        announce,
+        booster,
+        original,
+        origin,
+        state.reblogged.has(original.post.id),
+      ),
+    );
+  }
+  return out;
 }
 
 /** Boost wrapper for timelines; hidden when the viewer cannot see the original. */

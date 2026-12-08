@@ -1,6 +1,6 @@
 import { and, count, eq, isNull, sql } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batch, orm } from "../client.ts";
 import { actors, announces, follows, posts } from "../schema.ts";
 
 /**
@@ -34,28 +34,32 @@ export async function loadUserNoteChart(
   const start = dates[0] ?? "";
   const day = sql<string>`substr(${posts.published_at}, 1, 10)`;
 
-  const noteRows = await orm(db)
-    .select({
-      day,
-      total: count(),
-      replies: sql<number>`sum(case when ${posts.in_reply_to_id} is not null then 1 else 0 end)`,
-      renotes: sql<number>`sum(case when ${posts.renote_id} is not null then 1 else 0 end)`,
-    })
-    .from(posts)
-    .where(
-      and(
-        eq(posts.actor_id, actorId),
-        isNull(posts.deleted_at),
-        sql`${day} >= ${start}`,
-      ),
-    )
-    .groupBy(day);
   const renoteDay = sql<string>`substr(${announces.created_at}, 1, 10)`;
-  const announceRows = await orm(db)
-    .select({ day: renoteDay, total: count() })
-    .from(announces)
-    .where(and(eq(announces.actor_id, actorId), sql`${renoteDay} >= ${start}`))
-    .groupBy(renoteDay);
+  const [noteRows, announceRows] = await batch(db, [
+    orm(db)
+      .select({
+        day,
+        total: count(),
+        replies: sql<number>`sum(case when ${posts.in_reply_to_id} is not null then 1 else 0 end)`,
+        renotes: sql<number>`sum(case when ${posts.renote_id} is not null then 1 else 0 end)`,
+      })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.actor_id, actorId),
+          isNull(posts.deleted_at),
+          sql`${day} >= ${start}`,
+        ),
+      )
+      .groupBy(day),
+    orm(db)
+      .select({ day: renoteDay, total: count() })
+      .from(announces)
+      .where(
+        and(eq(announces.actor_id, actorId), sql`${renoteDay} >= ${start}`),
+      )
+      .groupBy(renoteDay),
+  ]);
 
   const byDay = new Map(
     noteRows.map((row) => [
@@ -111,7 +115,7 @@ export async function loadUserFollowingChart(
   const local = sql<number>`sum(case when ${actors.domain} is null then 1 else 0 end)`;
   const remote = sql<number>`sum(case when ${actors.domain} is not null then 1 else 0 end)`;
 
-  const [followingRows, followerRows] = await Promise.all([
+  const [followingRows, followerRows] = await batch(db, [
     orm(db)
       .select({ day: followDay, local, remote })
       .from(follows)

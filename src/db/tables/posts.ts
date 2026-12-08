@@ -12,7 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { batchRows, chunk, orm } from "../client.ts";
+import { batchRows, chunk, orm, type Database, type Query } from "../client.ts";
 import type { PageIds } from "../pagination.ts";
 import { actors, posts } from "../schema.ts";
 
@@ -129,11 +129,11 @@ export async function listPostsRenoting(
     .limit(options.limit);
 }
 
-export async function listPublicPosts(
-  db: D1Database,
+export function listPublicPostsQuery(
+  client: Database,
   options: PostPageOptions & { localOnly?: boolean },
-): Promise<PostRecord[]> {
-  return await orm(db)
+) {
+  return client
     .select()
     .from(posts)
     .where(
@@ -147,6 +147,13 @@ export async function listPublicPosts(
     )
     .orderBy(desc(posts.id))
     .limit(options.limit);
+}
+
+export async function listPublicPosts(
+  db: D1Database,
+  options: PostPageOptions & { localOnly?: boolean },
+): Promise<PostRecord[]> {
+  return await listPublicPostsQuery(orm(db), options);
 }
 
 export interface PublicNoteFilters extends PostPageOptions {
@@ -222,43 +229,51 @@ export async function softDeletePostByUri(
  * from the actors they follow. Followers-only posts are only reachable from
  * followed actors or the author.
  */
+export function listHomePostsQueries(
+  client: Database,
+  viewerActorId: string,
+  followingActorIds: string[],
+  options: PostPageOptions,
+): Query[] {
+  // The viewer sees all of their own posts (including `direct`) plus the
+  // non-direct posts of the accounts they follow. The follow list can be
+  // long, so each chunk is a separate statement in one batch.
+  const parts =
+    followingActorIds.length === 0 ? [[]] : chunk(followingActorIds);
+  return parts.map((part) =>
+    client
+      .select()
+      .from(posts)
+      .where(
+        and(
+          part.length === 0
+            ? eq(posts.actor_id, viewerActorId)
+            : or(
+                eq(posts.actor_id, viewerActorId),
+                inArray(posts.actor_id, part),
+              ),
+          isNull(posts.deleted_at),
+          or(
+            eq(posts.actor_id, viewerActorId),
+            inArray(posts.visibility, ["public", "unlisted", "followers"]),
+          ),
+          ...pageConditions(options),
+        ),
+      )
+      .orderBy(desc(posts.id))
+      .limit(options.limit),
+  );
+}
+
 export async function listHomePosts(
   db: D1Database,
   viewerActorId: string,
   followingActorIds: string[],
   options: PostPageOptions,
 ): Promise<PostRecord[]> {
-  // The viewer sees all of their own posts (including `direct`) plus the
-  // non-direct posts of the accounts they follow. The follow list can be
-  // long, so each chunk is a separate statement in one batch.
-  const parts =
-    followingActorIds.length === 0 ? [[]] : chunk(followingActorIds);
-  const client = orm(db);
   const rows = await batchRows<PostRecord>(
     db,
-    parts.map((part) =>
-      client
-        .select()
-        .from(posts)
-        .where(
-          and(
-            part.length === 0
-              ? eq(posts.actor_id, viewerActorId)
-              : or(
-                  eq(posts.actor_id, viewerActorId),
-                  inArray(posts.actor_id, part),
-                ),
-            isNull(posts.deleted_at),
-            or(
-              eq(posts.actor_id, viewerActorId),
-              inArray(posts.visibility, ["public", "unlisted", "followers"]),
-            ),
-            ...pageConditions(options),
-          ),
-        )
-        .orderBy(desc(posts.id))
-        .limit(options.limit),
-    ),
+    listHomePostsQueries(orm(db), viewerActorId, followingActorIds, options),
   );
   const byId = new Map(rows.flat().map((row) => [row.id, row]));
   return [...byId.values()]

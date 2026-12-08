@@ -17,7 +17,7 @@ import {
   findLocalActorByUsername,
 } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
-import { loadInstanceStats } from "../../db/read-models/instance-stats.ts";
+import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
@@ -115,7 +115,7 @@ export async function resolveUser(
 }
 
 export async function loadStats(db: D1Database) {
-  return await loadInstanceStats(db);
+  return await loadInstanceStatsCached(db);
 }
 
 import type { NotificationRecord } from "../../db/tables/notifications.ts";

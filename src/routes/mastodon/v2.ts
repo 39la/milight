@@ -2,9 +2,7 @@ import { Hono } from "hono";
 
 import { mastodonNotFound } from "../../api/mastodon/errors.ts";
 import { serializeInstanceV2 } from "../../api/mastodon/instance.ts";
-import { countKnownDomains } from "../../db/tables/actors.ts";
-import { countLocalPosts } from "../../db/tables/posts.ts";
-import { countUsers } from "../../db/tables/users.ts";
+import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 
@@ -13,11 +11,8 @@ export const mastodonV2Routes = new Hono<AppEnv>();
 
 mastodonV2Routes.get("/instance", async (c) => {
   const origin = resolveOrigin(c.env, c.req.raw);
-  const [users, localPosts, domains] = await Promise.all([
-    countUsers(c.env.DB),
-    countLocalPosts(c.env.DB),
-    countKnownDomains(c.env.DB),
-  ]);
+  const stats = await loadInstanceStatsCached(c.env.DB);
+  const { users, localNotes: localPosts, domains } = stats;
   return c.json(
     serializeInstanceV2(c.env, origin, {
       users,

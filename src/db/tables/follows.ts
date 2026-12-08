@@ -1,6 +1,6 @@
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batchRows, chunk, orm } from "../client.ts";
 import { actors, follows } from "../schema.ts";
 
 export type FollowRecord = typeof follows.$inferSelect;
@@ -180,4 +180,33 @@ export async function listFollowBetweenIds(
     )
     .limit(limit);
   return new Set(rows.map((row) => row.followerId));
+}
+
+/**
+ * Accepted followees among `followeeIds`, for batched audience checks.
+ * Avoids one follow lookup per followers-only post.
+ */
+export async function listAcceptedFolloweeIds(
+  db: D1Database,
+  followerId: string,
+  followeeIds: string[],
+): Promise<Set<string>> {
+  if (followeeIds.length === 0) return new Set();
+  const client = orm(db);
+  const rows = await batchRows<{ followeeId: string }>(
+    db,
+    chunk([...new Set(followeeIds)]).map((part) =>
+      client
+        .select({ followeeId: follows.followee_id })
+        .from(follows)
+        .where(
+          and(
+            eq(follows.follower_id, followerId),
+            eq(follows.state, "accepted"),
+            inArray(follows.followee_id, part),
+          ),
+        ),
+    ),
+  );
+  return new Set(rows.flat().map((row) => row.followeeId));
 }

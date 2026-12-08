@@ -1,4 +1,7 @@
-import { findFollowBetween } from "../db/tables/follows.ts";
+import {
+  findFollowBetween,
+  listAcceptedFolloweeIds,
+} from "../db/tables/follows.ts";
 import { findLivePost, type PostRecord } from "../db/tables/posts.ts";
 
 /**
@@ -41,8 +44,30 @@ export async function filterVisiblePosts(
   posts: PostRecord[],
   viewerActorId: string | null,
 ): Promise<PostRecord[]> {
-  const flags = await Promise.all(
-    posts.map((post) => canViewPost(db, post, viewerActorId)),
-  );
-  return posts.filter((_, index) => flags[index]);
+  const followerOnlyAuthors =
+    viewerActorId == null
+      ? []
+      : [
+          ...new Set(
+            posts.flatMap((post) =>
+              post.visibility === "followers" && post.actor_id !== viewerActorId
+                ? [post.actor_id]
+                : [],
+            ),
+          ),
+        ];
+  const allowed =
+    viewerActorId == null
+      ? new Set<string>()
+      : await listAcceptedFolloweeIds(db, viewerActorId, followerOnlyAuthors);
+
+  return posts.filter((post) => {
+    if (post.visibility === "public" || post.visibility === "unlisted") {
+      return true;
+    }
+    if (viewerActorId == null) return false;
+    if (viewerActorId === post.actor_id) return true;
+    if (post.visibility !== "followers") return false;
+    return allowed.has(post.actor_id);
+  });
 }

@@ -38,7 +38,7 @@ import {
   pageIds,
   pageOptions,
   presentAccounts,
-  presentAnnounceEntry,
+  presentAnnounceEntries,
   renderStatuses,
   requireFollow,
   requireUser,
@@ -244,10 +244,11 @@ accountsRoutes.get("/:id/statuses", async (c) => {
     listAnnouncesByActors(c.env.DB, [resolved.actor.id], options),
   ]);
   const statuses = await renderStatuses(c, posts, viewer, origin);
-  const boosts = await Promise.all(
-    announces.map((announce) =>
-      presentAnnounceEntry(c.env.DB, origin, announce, viewer),
-    ),
+  const boosts = await presentAnnounceEntries(
+    c.env.DB,
+    origin,
+    announces,
+    viewer,
   );
   return c.json(
     [...statuses, ...boosts.filter((item) => item != null)].sort((a, b) =>

@@ -75,3 +75,32 @@ export async function loadInstanceStats(
     renotes: renoteRows[0]?.value ?? 0,
   };
 }
+
+let statsCache = new WeakMap<
+  D1Database,
+  { stats: InstanceStats; expiresAt: number }
+>();
+const STATS_TTL_MS = 30_000;
+
+/**
+ * Per-isolate cache for `/api/meta` and `/api/stats`.
+ *
+ * The counts scan whole tables and clients call `/api/meta` often. A short TTL
+ * cuts Rows Read without a schema change. Staleness is bounded by 30 seconds.
+ */
+export function clearInstanceStatsCache(): void {
+  // WeakMap has no clear(); tests create a new binding per file, but the
+  // same isolate can reuse one. Dropping the cache is done by replacing it.
+  statsCache = new WeakMap();
+}
+
+export async function loadInstanceStatsCached(
+  db: D1Database,
+): Promise<InstanceStats> {
+  const now = Date.now();
+  const cached = statsCache.get(db);
+  if (cached != null && cached.expiresAt > now) return cached.stats;
+  const stats = await loadInstanceStats(db);
+  statsCache.set(db, { stats, expiresAt: now + STATS_TTL_MS });
+  return stats;
+}
