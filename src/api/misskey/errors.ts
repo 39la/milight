@@ -31,7 +31,8 @@ export type MisskeyErrorCode =
   | "NO_SUCH_HASHTAG"
   | "NO_SUCH_FILE"
   | "NO_SUCH_SESSION"
-  | "NO_SUCH_KEY";
+  | "NO_SUCH_KEY"
+  | "INTERNAL_ERROR";
 
 /**
  * Error UUIDs that Misskey clients compare against. Only codes the official

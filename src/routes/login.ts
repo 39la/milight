@@ -3,7 +3,6 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
-import { ulid } from "ulid";
 import type { Context } from "hono";
 
 import {
@@ -11,7 +10,7 @@ import {
   parsePasskeyRegistrationInput,
   type PasskeyRegistrationInputError,
 } from "../api/login/params.ts";
-import { findUserByUsername, insertUserWithKeys } from "../db/index.ts";
+import { findUserByUsername } from "../db/index.ts";
 import {
   countCredentials,
   deleteExpiredChallenges,
@@ -25,6 +24,8 @@ import {
   type PasskeyLoginError,
   type PasskeyRegistrationError,
 } from "../domain/passkeys.ts";
+import { createLocalAccount } from "../domain/registration.ts";
+import { issueAccessToken } from "../domain/tokens.ts";
 import {
   createAuthenticationOptions,
   createLoginSession,
@@ -36,6 +37,7 @@ import { assertNever } from "../lib/errors.ts";
 import { isRecord, readJsonObject, stringValue } from "../lib/http.ts";
 import type { AppEnv } from "../types.ts";
 import { renderPasskeyRegistrationPage, safeReturnTo } from "../ui/passkey.ts";
+import { mePayload } from "./misskey/shared.ts";
 
 /**
  * Browser-facing passkey endpoints.
@@ -125,40 +127,21 @@ loginRoutes.post("/login/register/options", async (c) => {
 
   let user = await findUserByUsername(c.env.DB, username);
   if (user == null) {
-    if (!c.env.USER_KEK) {
-      return c.json({ error: "USER_KEK is not configured" }, 503);
-    }
-    const now = new Date().toISOString();
-    const id = ulid();
-    try {
-      // Fedify's JWK helpers live in the AP layer. Import them lazily so that
-      // loading the route tree does not pull in `@fedify/fedify`.
-      const { generateEncryptedActorKeys } = await import("../ap/keys.ts");
-      const keys = await generateEncryptedActorKeys(c.env.USER_KEK, now);
-      await insertUserWithKeys(
-        c.env.DB,
-        {
-          id,
-          username,
-          display_name: username,
-          bio: "",
-          created_at: now,
-          updated_at: now,
-        },
-        keys,
-      );
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.includes("UNIQUE constraint failed")
-      ) {
+    const created = await createLocalAccount(
+      c.env.DB,
+      c.env.USER_KEK,
+      username,
+    );
+    if (!created.ok) {
+      if (created.reason === "user_kek_missing") {
+        return c.json({ error: "USER_KEK is not configured" }, 503);
+      }
+      user = await findUserByUsername(c.env.DB, username);
+      if (user == null) {
         return c.json({ error: "username is already taken" }, 409);
       }
-      throw error;
-    }
-    user = await findUserByUsername(c.env.DB, username);
-    if (user == null) {
-      return c.json({ error: "failed to create user" }, 500);
+    } else {
+      user = created.user;
     }
   }
 
@@ -210,7 +193,20 @@ loginRoutes.post("/login/register/verify", async (c) => {
 
   const rp = relyingParty(c.env, c.req.raw);
   await createLoginSession(c, result.user.id, rp.origin);
-  return c.json({ ok: true, redirect: "/" });
+  // Also mint a Misskey token: the official signup dialog runs this passkey
+  // ceremony and then hands the token to `login()`.
+  const token = await issueAccessToken(c.env.DB, result.user.id, [
+    "read",
+    "write",
+    "follow",
+    "push",
+  ]);
+  return c.json({
+    ok: true,
+    redirect: "/",
+    token,
+    user: await mePayload(c, result.user),
+  });
 });
 
 loginRoutes.post("/login/options", async (c) => {

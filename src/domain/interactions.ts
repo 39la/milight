@@ -14,7 +14,7 @@ import {
   deleteFollowBetween,
   upsertFollow,
 } from "../db/follows.ts";
-import { insertNotification } from "../db/notifications.ts";
+import { createNotification } from "./notifications.ts";
 import { findPostById, type PostRecord } from "../db/posts.ts";
 import {
   addAnnounce,
@@ -53,7 +53,7 @@ async function notifyAuthor(
   const author = await findActorById(env.DB, post.actor_id);
   if (author?.user_id == null) return;
   if (author.user_id === actor.user_id) return;
-  await insertNotification(env.DB, {
+  await createNotification(env, {
     id: notificationId(),
     userId: author.user_id,
     actorId: actor.id,
@@ -203,7 +203,7 @@ export async function followActor(
   });
 
   if (local && target.user_id != null) {
-    await insertNotification(env.DB, {
+    await createNotification(env, {
       id: notificationId(),
       userId: target.user_id,
       actorId: actor.id,

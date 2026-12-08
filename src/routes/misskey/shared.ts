@@ -1,14 +1,17 @@
 import { loadMisskeyCounts } from "../../domain/accounts.ts";
 import type { Params } from "../../api/misskey/params.ts";
 import { parseUserRef } from "../../api/misskey/params.ts";
+import { presentMe } from "../../api/misskey/present.ts";
 import {
   serializeUser,
   type MisskeyUser,
 } from "../../api/misskey/serializers.ts";
+import { listAchievements } from "../../db/achievements.ts";
 import {
   countKnownDomains,
   findActorByHandle,
   findActorById,
+  findActorsByIds,
   findLocalActorByUsername,
 } from "../../db/actors.ts";
 import {
@@ -32,6 +35,32 @@ import {
 import { ensureLocalActor } from "../../domain/actors.ts";
 
 /** Shared Misskey helpers: actor resolution and instance stats. */
+
+/**
+ * Builds the `/api/i` (and `/api/signup`) payload for a local user.
+ *
+ * Split out from the route so signup can return `MeDetailed + token` without
+ * a fake authenticated session.
+ */
+export async function mePayload(
+  c: import("hono").Context<import("../../types.ts").AppEnv>,
+  user: UserRecord,
+  memo: string | null = user.memo,
+): Promise<Record<string, unknown>> {
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const actor = await ensureLocalActor(c.env.DB, user, origin);
+  const view = serializeUser(
+    actor,
+    await loadMisskeyCounts(c.env.DB, actor.id),
+    user,
+  );
+  return presentMe(
+    view,
+    user.is_admin === 1,
+    await listAchievements(c.env.DB, user.id),
+    memo,
+  );
+}
 
 export async function resolveActorById(
   db: D1Database,
@@ -105,10 +134,12 @@ export async function loadStats(db: D1Database) {
 }
 
 import type { NotificationRecord } from "../../db/notifications.ts";
+import { findPostsByIds, type AnnounceWithPost } from "../../db/reactions.ts";
 import {
   presentNotes,
   presentGroupedNotifications,
   presentNotifications,
+  presentRenoteNote,
   presentUser,
 } from "../../api/misskey/present.ts";
 import {
@@ -116,6 +147,7 @@ import {
   loadNotificationViews,
   loadPostViews,
 } from "../../domain/views.ts";
+import { filterVisiblePosts } from "../../domain/visibility.ts";
 
 /**
  * Read-model + serializer helpers for the Misskey facade. The loaders live in
@@ -140,6 +172,51 @@ export async function renderNote(
 ): Promise<Record<string, unknown> | null> {
   const [note] = await renderNotes(c, [post], viewerActorId);
   return note ?? null;
+}
+
+/**
+ * Renders notes and pure renotes as one newest-first page. Boosts are merged
+ * by their own ULID, and the target note is filtered by the viewer's
+ * visibility so a boost cannot leak a followers-only note.
+ */
+export async function renderTimeline(
+  c: import("hono").Context<import("../../types.ts").AppEnv>,
+  posts: PostRecord[],
+  announces: AnnounceWithPost[],
+  viewerActorId: string | null,
+  limit: number,
+): Promise<Record<string, unknown>[]> {
+  const notes = await renderNotes(c, posts, viewerActorId);
+  if (announces.length === 0) return notes.slice(0, limit);
+
+  const targetIds = [...new Set(announces.map((announce) => announce.post_id))];
+  const targetById = await findPostsByIds(c.env.DB, targetIds);
+  const visible = await filterVisiblePosts(
+    c.env.DB,
+    [...targetById.values()],
+    viewerActorId,
+  );
+  const originals = new Map(
+    (await renderNotes(c, visible, viewerActorId)).map((note) => [
+      String(note.id),
+      note,
+    ]),
+  );
+  const actors = await findActorsByIds(c.env.DB, [
+    ...new Set(announces.map((announce) => announce.actor_id)),
+  ]);
+  const actorById = new Map(actors.map((actor) => [actor.id, actor]));
+
+  const renotes = announces.flatMap((announce) => {
+    const actor = actorById.get(announce.actor_id);
+    const original = originals.get(announce.post_id);
+    if (actor == null || original == null) return [];
+    return [presentRenoteNote(announce, original, actor)];
+  });
+
+  return [...notes, ...renotes]
+    .sort((a, b) => String(b.id).localeCompare(String(a.id)))
+    .slice(0, limit);
 }
 
 export async function renderUsers(

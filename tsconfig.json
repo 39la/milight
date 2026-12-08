@@ -16,6 +16,7 @@
   "include": [
     "src",
     "test",
+    "scripts",
     "config.ts",
     "cloudflare.config.ts",
     "drizzle.config.ts",

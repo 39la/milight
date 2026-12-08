@@ -1,8 +1,8 @@
-import { and, count, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import { orm } from "./client.ts";
-import { announces, bookmarks, favourites, posts } from "./schema.ts";
+import { actors, announces, bookmarks, favourites, posts } from "./schema.ts";
 
 /**
  * Favourites, announces (boosts), and bookmarks.
@@ -353,6 +353,35 @@ export async function listAnnouncesByActors(
         inArray(announces.actor_id, actorIds),
         ...(options.maxId == null ? [] : [lt(announces.id, options.maxId)]),
         ...(options.sinceId == null ? [] : [gt(announces.id, options.sinceId)]),
+      ),
+    )
+    .orderBy(desc(announces.id))
+    .limit(options.limit);
+  return rows;
+}
+
+/** Public boosts for local/global timelines. Targets must be public. */
+export async function listPublicAnnounces(
+  db: D1Database,
+  options: PageIds & { localOnly?: boolean },
+): Promise<AnnounceWithPost[]> {
+  const rows = await orm(db)
+    .select({
+      id: announces.id,
+      actor_id: announces.actor_id,
+      post_id: announces.post_id,
+      uri: announces.uri,
+      created_at: announces.created_at,
+    })
+    .from(announces)
+    .innerJoin(actors, eq(actors.id, announces.actor_id))
+    .innerJoin(posts, eq(posts.id, announces.post_id))
+    .where(
+      and(
+        isNull(posts.deleted_at),
+        eq(posts.visibility, "public"),
+        ...(options.localOnly ? [isNull(actors.domain)] : []),
+        ...idConditions(announces.id, options),
       ),
     )
     .orderBy(desc(announces.id))

@@ -21,6 +21,8 @@ export function notificationTypesForClient(
         break;
       case "follow":
       case "mention":
+      case "reply":
+      case "quote":
         out.add(name);
         break;
       default:

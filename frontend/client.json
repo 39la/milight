@@ -1,0 +1,18 @@
+{
+  "languages": ["ja-JP", "en-US"],
+  "features": {
+    "drive": false,
+    "announcements": false,
+    "search": false,
+    "followRequests": false,
+    "lists": false,
+    "antennas": false,
+    "pages": false,
+    "play": false,
+    "gallery": false,
+    "clips": false,
+    "channels": false,
+    "chat": false,
+    "games": false
+  }
+}

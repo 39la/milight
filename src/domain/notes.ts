@@ -5,12 +5,14 @@ import { findAnnounce, type AnnounceRecord } from "../db/reactions.ts";
 import type { UserRecord } from "../db/users.ts";
 import type { Env } from "../env.ts";
 import { sendPostCreate } from "../ap/outbound.ts";
+import { publishRenote } from "../api/streaming.ts";
 import {
   createLocalPost,
   type PostValidationError,
   type Visibility,
 } from "./posts.ts";
 import { reblogPost } from "./interactions.ts";
+import { notifyNoteRecipients } from "./note-notifications.ts";
 import { canViewPost } from "./visibility.ts";
 
 /**
@@ -31,7 +33,15 @@ export interface CreateNoteInput {
 }
 
 export type CreateNoteResult =
-  | { ok: true; kind: "note"; note: PostRecord }
+  | {
+      ok: true;
+      kind: "note";
+      note: PostRecord;
+      /** Parent note when this was a reply, for a query-free response view. */
+      parent: PostRecord | null;
+      /** Quote target when this was a quote, for a query-free response view. */
+      renote: PostRecord | null;
+    }
   | {
       ok: true;
       kind: "renote";
@@ -58,9 +68,18 @@ export async function createNote(
     // Text plus a renote target is a quote; it is stored as a local post.
     // No text is a pure renote, stored in `announces`.
     if (input.text.trim() === "") {
-      await reblogPost(env, origin, user, actor, renoteTarget);
+      const reblog = await reblogPost(env, origin, user, actor, renoteTarget);
       const announce = await findAnnounce(env.DB, actor.id, renoteTarget.id);
       if (announce == null) return { ok: false, reason: "note_not_found" };
+      if (reblog.created) {
+        await publishRenote(
+          env,
+          announce,
+          renoteTarget,
+          actor,
+          actor.domain == null,
+        );
+      }
       return { ok: true, kind: "renote", announce, target: renoteTarget };
     }
   }
@@ -86,6 +105,16 @@ export async function createNote(
   });
   if (!created.ok) return { ok: false, reason: created.reason };
 
+  await notifyNoteRecipients(env, origin, user, actor, created.post, {
+    replyTo: parent,
+    quoteOf: renoteTarget,
+  });
   await sendPostCreate(env, origin, user, created.post, actor);
-  return { ok: true, kind: "note", note: created.post };
+  return {
+    ok: true,
+    kind: "note",
+    note: created.post,
+    parent,
+    renote: renoteTarget,
+  };
 }

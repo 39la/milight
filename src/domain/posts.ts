@@ -10,6 +10,7 @@ import {
   updatePostContent,
   type PostRecord,
 } from "../db/posts.ts";
+import { deleteNotificationsByPostId } from "../db/notifications.ts";
 import { deletePostTags, extractTags, insertPostTags } from "../db/tags.ts";
 import type { UserRecord } from "../db/users.ts";
 import { escapeHtml } from "../lib/html.ts";
@@ -156,7 +157,11 @@ export async function deleteLocalPost(
   if (existing == null || existing.actor_id !== actorId) {
     return null;
   }
-  return await softDeletePostById(db, id, now);
+  const deleted = await softDeletePostById(db, id, now);
+  if (deleted != null && deleted.deleted_at != null) {
+    await deleteNotificationsByPostId(db, id);
+  }
+  return deleted;
 }
 
 export interface EditLocalPostInput {

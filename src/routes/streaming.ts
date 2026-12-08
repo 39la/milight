@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import { mastodonError } from "../api/mastodon/errors.ts";
+import { mastodonStreamSchema } from "../api/mastodon/schemas.ts";
 import { misskeyError } from "../api/misskey/errors.ts";
+import { validate } from "../api/validation.ts";
 import { ensureLocalActor } from "../domain/actors.ts";
 import { authenticateToken, authorizationBearer } from "../lib/auth.ts";
 import { resolveOrigin } from "../lib/origin.ts";
@@ -22,20 +24,20 @@ type StreamKind =
 
 export const streamingRoutes = new Hono<AppEnv>();
 
-streamingRoutes.get(
-  "/api/v1/streaming",
-  async (c) =>
-    await upgrade(c, "mastodon", (c) => {
-      const stream = c.req.query("stream") ?? "user";
-      const kind: StreamKind =
-        stream === "public"
-          ? "mastodon-public"
-          : stream === "local"
-            ? "mastodon-local"
-            : "mastodon-user";
-      return kind;
-    }),
-);
+streamingRoutes.get("/api/v1/streaming", async (c) => {
+  const parsed = validate(mastodonStreamSchema, c.req.query());
+  if (!parsed.ok) {
+    return mastodonError(c, "invalid_request", parsed.message, 400);
+  }
+  const stream = parsed.value.stream;
+  const kind: StreamKind =
+    stream === "public"
+      ? "mastodon-public"
+      : stream === "local"
+        ? "mastodon-local"
+        : "mastodon-user";
+  return await upgrade(c, "mastodon", () => kind);
+});
 
 streamingRoutes.get(
   "/streaming",
@@ -66,16 +68,32 @@ async function upgrade(
     return reject("expected websocket upgrade", 400);
   }
 
+  const kind = kindOf(c);
+  const anonymousAllowed =
+    namespace === "misskey" ||
+    kind === "mastodon-public" ||
+    kind === "mastodon-local";
+
+  const headers = new Headers(c.req.raw.headers);
+  headers.set("x-stream-kind", kind);
+
   const raw =
     c.req.query("access_token") ??
     c.req.query("i") ??
     authorizationBearer(c.req.raw);
+
+  const stub = c.env.STREAMING.get(c.env.STREAMING.idFromName("hub"));
   if (raw == null || raw === "") {
-    return reject(
-      namespace === "mastodon"
-        ? "The access token is invalid"
-        : "Authentication required.",
-      401,
+    if (!anonymousAllowed) {
+      return reject(
+        namespace === "mastodon"
+          ? "The access token is invalid"
+          : "Authentication required.",
+        401,
+      );
+    }
+    return await stub.fetch(
+      new Request(c.req.raw.url, { method: "GET", headers }),
     );
   }
 
@@ -91,11 +109,7 @@ async function upgrade(
   }
 
   const actor = await ensureLocalActor(c.env.DB, session.user, origin);
-  const headers = new Headers(c.req.raw.headers);
-  headers.set("x-stream-kind", kindOf(c));
   headers.set("x-stream-actor", actor.id);
-
-  const stub = c.env.STREAMING.get(c.env.STREAMING.idFromName("hub"));
   return await stub.fetch(
     new Request(c.req.raw.url, { method: "GET", headers }),
   );

@@ -1,0 +1,53 @@
+diff --git a/packages/frontend/package.json b/packages/frontend/package.json
+index 518f683cb6..ae47bf431c 100644
+--- a/packages/frontend/package.json
++++ b/packages/frontend/package.json
+@@ -108,6 +108,7 @@
+ 		"@typescript-eslint/parser": "8.74.0",
+ 		"@vitest/browser-playwright": "5.1.2",
+ 		"@vitest/coverage-v8": "5.1.2",
++		"@vizejs/vite-plugin": "0.860.0",
+ 		"@vue/compiler-core": "3.5.46",
+ 		"astring": "1.9.0",
+ 		"chromatic": "18.15.3",
+diff --git a/packages/frontend/vite.config.ts b/packages/frontend/vite.config.ts
+index e90aa4a404..92a4f4fb41 100644
+--- a/packages/frontend/vite.config.ts
++++ b/packages/frontend/vite.config.ts
+@@ -1,5 +1,5 @@
+ import path from 'path';
+-import pluginVue from '@vitejs/plugin-vue';
++import vize from '@vizejs/vite-plugin';
+ import pluginGlsl from 'vite-plugin-glsl';
+ import { replacePlugin } from 'rolldown/plugins';
+ import { visualizer } from 'rollup-plugin-visualizer';
+@@ -144,7 +144,15 @@ export function getConfig(): UserConfig {
+ 		plugins: [
+ 			pluginWatchLocales(),
+ 			...searchIndexes.map(options => pluginCreateSearchIndex(options)),
+-			pluginVue(),
++			vize({
++				exclude: [
++					// Misskey's search-index plugin exposes virtual modules whose
++					// ids end in `.vue`; they are JavaScript, not SFCs.
++					/^search-index-individual:/,
++					/^search-index:/,
++					/node_modules/,
++				],
++			}),
+ 			pluginRemoveUnrefI18n(),
+ 			pluginUnwindCssModuleClassName(),
+ 			pluginJson5(),
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 056c275914..c6e8ab6602 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -37,6 +37,8 @@ minimumReleaseAge: 10080 # delay 7days to mitigate supply-chain attack
+ minimumReleaseAgeExclude:
+   - '@misskey-dev/*'
+   - '@syuilo/aiscript'
++  - '@vizejs/*'
++  - vize
+   - buraha
+   - mfm-js
+   - slacc

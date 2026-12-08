@@ -82,6 +82,34 @@ const NO_REACTIONS: ReactionSummary = {
   myReaction: null,
 };
 
+/**
+ * View for a post that was just created by the viewer.
+ *
+ * A new post has no interactions, no tags until they are passed in, and no
+ * viewer state, so building it directly avoids the read queries `loadPostView`
+ * would run. Callers that need parent/quote context pass it in.
+ */
+export function newPostView(
+  post: PostRecord,
+  actor: ActorRecord,
+  options: {
+    replyToActorId?: string | null;
+    renote?: { post: PostRecord; actor: ActorRecord } | null;
+    tags?: string[];
+  } = {},
+): PostView {
+  return {
+    post,
+    actor,
+    replyToActorId: options.replyToActorId ?? null,
+    renote: options.renote ?? null,
+    counts: { replies: 0, reblogs: 0, favourites: 0 },
+    viewer: { favourited: false, reblogged: false, bookmarked: false },
+    tags: options.tags ?? [],
+    reactions: NO_REACTIONS,
+  };
+}
+
 export async function loadPostViews(
   db: D1Database,
   posts: PostRecord[],
@@ -243,17 +271,25 @@ export async function loadNotificationViews(
   );
   const viewsByPost = new Map(views.map((view) => [view.post.id, view]));
 
+  // Misskey hard-deletes notes, so notifications pointing at a removed note
+  // disappear via the FK cascade. FedifaaS soft-deletes, so drop those rows
+  // here; the client assumes note-based notifications always have a note.
+  const noteTypes = new Set([
+    "favourite",
+    "reblog",
+    "mention",
+    "reply",
+    "quote",
+    "reaction",
+  ]);
+
   return rows.flatMap((row) => {
     const actor = actorsById.get(row.actor_id);
     if (actor == null) return [];
-    return [
-      {
-        notification: row,
-        actor,
-        post:
-          row.post_id == null ? null : (viewsByPost.get(row.post_id) ?? null),
-      },
-    ];
+    const post =
+      row.post_id == null ? null : (viewsByPost.get(row.post_id) ?? null);
+    if (noteTypes.has(row.type) && post == null) return [];
+    return [{ notification: row, actor, post }];
   });
 }
 

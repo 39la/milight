@@ -28,7 +28,7 @@ import {
   findReaction,
   setReaction,
 } from "../db/emoji-reactions.ts";
-import { insertNotification } from "../db/notifications.ts";
+import { createNotification } from "../domain/notifications.ts";
 import {
   addAnnounce,
   addFavourite,
@@ -50,6 +50,7 @@ import {
   updateRemotePost,
   type PostRecord,
 } from "../db/posts.ts";
+import { deleteNotificationsByPostId } from "../db/notifications.ts";
 import {
   findUserById,
   findUserByUsername,
@@ -297,6 +298,7 @@ export async function handleDelete(ctx: Inbox, del: Delete): Promise<void> {
   if (sender == null || post == null || post.actor_id !== sender.id) return;
 
   await softDeletePostByUri(ctx.data.DB, objectUri, new Date().toISOString());
+  await deleteNotificationsByPostId(ctx.data.DB, post.id);
 }
 
 /** Fallback for activity types that do not have a dedicated listener yet. */
@@ -333,7 +335,7 @@ async function notifyPostAuthor(
 ): Promise<void> {
   const author = await findActorById(ctx.data.DB, post.actor_id);
   if (author?.user_id == null) return;
-  await insertNotification(ctx.data.DB, {
+  await createNotification(ctx.data, {
     id: ulid(),
     userId: author.user_id,
     actorId: actor.id,

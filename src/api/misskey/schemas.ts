@@ -15,6 +15,29 @@ export const misskeyIdSchema = v.pipe(
   v.maxLength(128),
 );
 
+/** Misskey local usernames are case-insensitive and stored lowercase. */
+export const usernameSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.transform((value) => value.toLowerCase()),
+  v.regex(/^[a-z0-9_]{1,30}$/),
+);
+
+/**
+ * `POST /api/signup`.
+ *
+ * The official client sends a password and optional captcha fields. FedifaaS
+ * is passkey-only, so those fields are accepted for wire compatibility and
+ * ignored; the returned token is the account's credential until a passkey is
+ * registered at `/login`.
+ */
+export const signupSchema = v.object({
+  username: usernameSchema,
+  password: v.optional(v.string()),
+  emailAddress: v.optional(v.string()),
+  invitationCode: v.optional(v.string()),
+});
+
 export const integerParamSchema = v.union([
   v.pipe(v.number(), v.integer()),
   v.pipe(v.string(), v.regex(/^\d+$/), v.transform(Number)),

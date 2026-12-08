@@ -95,6 +95,34 @@ export const actor_keys = sqliteTable(
 );
 
 /**
+ * Pre-generated actor key pairs.
+ *
+ * RSA key generation does not fit the Workers Free CPU budget, so the
+ * operator fills this pool ahead of time (see `scripts/fill-key-pool.ts`).
+ * Registration claims one row with a single `UPDATE ... RETURNING` and copies
+ * the encrypted JWKs to `actor_keys`.
+ */
+export const actor_key_pool = sqliteTable(
+  "actor_key_pool",
+  {
+    id: text("id").primaryKey(),
+    rsa_public_jwk: text("rsa_public_jwk").notNull(),
+    rsa_private_jwk: text("rsa_private_jwk").notNull(),
+    ed25519_public_jwk: text("ed25519_public_jwk").notNull(),
+    ed25519_private_jwk: text("ed25519_private_jwk").notNull(),
+    created_at: text("created_at").notNull(),
+    claimed_at: text("claimed_at"),
+    claimed_user_id: text("claimed_user_id"),
+  },
+  (table) => [
+    index("idx_actor_key_pool_unclaimed").on(
+      table.claimed_at,
+      table.created_at,
+    ),
+  ],
+);
+
+/**
  * Fedify's `WorkersD1KvStore` schema. Fedify reads and writes these tables
  * directly, so they stay part of the same migration stream.
  */
@@ -373,7 +401,7 @@ export const notifications = sqliteTable(
   (table) => [
     check(
       "notifications_type_check",
-      sql`${table.type} in ('follow', 'favourite', 'reblog', 'mention', 'reaction')`,
+      sql`${table.type} in ('follow', 'favourite', 'reblog', 'mention', 'reply', 'quote', 'reaction')`,
     ),
     index("idx_notifications_user").on(table.user_id, desc(table.created_at)),
   ],

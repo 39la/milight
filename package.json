@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
-    "deploy": "cf deploy",
+    "build:client": "node scripts/misskey-client.mjs --package --out .cloudflare/output/v1/workers/default/assets",
+    "deploy": "bun run build && bun run build:client && bun scripts/fill-key-pool.ts --remote --target 20 && cf deploy --prebuilt",
     "check": "cf workers types && vp check && tsrs --noEmit --fast",
     "client": "node scripts/misskey-client.mjs",
     "format": "vp fmt",

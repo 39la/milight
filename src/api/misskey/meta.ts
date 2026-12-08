@@ -59,6 +59,17 @@ export function serializeMeta(
     maxNoteTextLength: 5000,
     notesCount: stats.notes,
     usersCount: stats.users,
+    // The signup dialog reads these without optional chaining. This instance
+    // has no server rules, TOS, email requirement, or captcha.
+    serverRules: [],
+    tosUrl: null,
+    privacyPolicyUrl: null,
+    emailRequiredForSignup: false,
+    enableHcaptcha: false,
+    enableMcaptcha: false,
+    enableRecaptcha: false,
+    enableTurnstile: false,
+    enableTestcaptcha: false,
     // TODO: Drive, chat, search, and pinning are not implemented yet; the
     // corresponding policies stay disabled until those features exist.
     clientOptions: CLIENT_OPTIONS,

@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { loadMisskeyCounts } from "../../domain/accounts.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
 import { iUpdateSchema } from "../../api/misskey/schemas.ts";
@@ -12,7 +11,6 @@ import {
   parseUserRef,
   readParams,
 } from "../../api/misskey/params.ts";
-import { serializeUser } from "../../api/misskey/serializers.ts";
 import { findActorById, updateActorProfile } from "../../db/actors.ts";
 import { listAchievements } from "../../db/achievements.ts";
 import {
@@ -39,7 +37,6 @@ import { stringValue } from "../../lib/http.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
-  presentMe,
   presentRelation,
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
@@ -55,6 +52,7 @@ import {
   requireAuth,
   requireWriteScope,
   resolveUser,
+  mePayload,
 } from "./shared.ts";
 
 /** `i` and user lookups. */
@@ -191,19 +189,7 @@ async function iPayload(
   session: AuthSession,
   profile = session.user,
 ) {
-  const origin = resolveOrigin(c.env, c.req.raw);
-  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
-  const user = serializeUser(
-    actor,
-    await loadMisskeyCounts(c.env.DB, actor.id),
-    profile,
-  );
-  return presentMe(
-    user,
-    session.user.is_admin === 1,
-    await listAchievements(c.env.DB, session.user.id),
-    profile.memo,
-  );
+  return await mePayload(c, profile, profile.memo);
 }
 
 userRoutes.post("/i/update", async (c) => {

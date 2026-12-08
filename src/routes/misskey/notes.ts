@@ -17,6 +17,7 @@ import {
   readParams,
 } from "../../api/misskey/params.ts";
 import {
+  presentNote,
   presentReaction,
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
@@ -28,6 +29,7 @@ import {
   listDescendants,
   listPostsMentioning,
   listPostsRenoting,
+  listPublicNotes,
   listPublicPosts,
   listRepliesToActor,
   type PostRecord,
@@ -37,8 +39,9 @@ import {
   findAnnounceById,
   listAnnouncesByPost,
   findFavourite,
+  listPublicAnnounces,
 } from "../../db/reactions.ts";
-import { listPostIdsByTag } from "../../db/tags.ts";
+import { listPostIdsByTag, extractTags } from "../../db/tags.ts";
 import { summarizeReactions } from "../../db/emoji-reactions.ts";
 import {
   clearNoteReaction,
@@ -54,7 +57,11 @@ import {
   loadHomeTimeline,
   loadHybridTimeline,
 } from "../../domain/timelines.ts";
-import { loadNoteReactionViews } from "../../domain/views.ts";
+import {
+  loadNoteReactionViews,
+  newPostView,
+  type PostView,
+} from "../../domain/views.ts";
 import {
   filterVisiblePosts,
   findVisiblePost,
@@ -66,6 +73,7 @@ import {
   optionalActorId,
   renderNote,
   renderNotes,
+  renderTimeline,
   requireActorSession,
   requireWriteAuth,
 } from "./shared.ts";
@@ -113,12 +121,34 @@ noteRoutes.post("/notes/create", async (c) => {
     });
   }
 
-  await publishNote(c.env, auth.origin, result.note, auth.actor, true);
-  return c.json({
-    createdNote: await renderNoteOrThrow(c, result.note, auth.actor.id),
-  });
-});
+  // Build the response view directly: a new post has no interactions and the
+  // author has no viewer state on it, so loading it back from D1 is wasted CPU.
+  let view: PostView | null = null;
+  if (result.renote == null) {
+    view = newPostView(result.note, auth.actor, {
+      replyToActorId: result.parent?.actor_id ?? null,
+      tags: extractTags(input.text ?? ""),
+    });
+  } else {
+    const renoteActor = await findActorById(c.env.DB, result.renote.actor_id);
+    if (renoteActor != null) {
+      view = newPostView(result.note, auth.actor, {
+        replyToActorId: result.parent?.actor_id ?? null,
+        renote: { post: result.renote, actor: renoteActor },
+        tags: extractTags(input.text ?? ""),
+      });
+    }
+  }
+  if (view == null) {
+    await publishNote(c.env, auth.origin, result.note, auth.actor, true);
+    return c.json({
+      createdNote: await renderNoteOrThrow(c, result.note, auth.actor.id),
+    });
+  }
 
+  await publishNote(c.env, auth.origin, result.note, auth.actor, true, view);
+  return c.json({ createdNote: presentNote(view) });
+});
 noteRoutes.post("/notes/delete", async (c) => {
   const params = await readParams(c);
   const auth = await requireWriteAuth(c, params);
@@ -229,10 +259,22 @@ noteRoutes.post("/notes", async (c) => {
   const viewer = await optionalActorId(c, params);
   const localOnly =
     booleanValue(params.localOnly) || booleanValue(params.local);
-  // TODO: `host`, `reply`, `renote`, and `withFiles` filters are ignored.
-  const posts = await listPublicPosts(c.env.DB, {
+  const host = stringValue(params, "host");
+  const reply = "reply" in params ? booleanValue(params.reply) : undefined;
+  const renote = "renote" in params ? booleanValue(params.renote) : undefined;
+  const withFiles =
+    "withFiles" in params ? booleanValue(params.withFiles) : undefined;
+  const poll = "poll" in params ? booleanValue(params.poll) : undefined;
+
+  // Media and polls are not implemented: only the "none" side is meaningful.
+  if (withFiles === true || poll === true) return c.json([]);
+
+  const posts = await listPublicNotes(c.env.DB, {
     ...parsePagination(params, 20, 100),
-    localOnly,
+    localOnly: host == null && localOnly,
+    host: host ?? undefined,
+    reply,
+    renote,
   });
   return c.json(await renderNotes(c, posts, viewer));
 });
@@ -293,32 +335,43 @@ noteRoutes.post("/notes/timeline", async (c) => {
   const auth = await requireActorSession(c, params);
   if (auth instanceof Response) return auth;
 
-  const posts = await loadHomeTimeline(
-    c.env.DB,
-    auth.actor.id,
-    parsePagination(params, 20, 100),
+  const pagination = parsePagination(params, 20, 100);
+  const page = await loadHomeTimeline(c.env.DB, auth.actor.id, pagination);
+  return c.json(
+    await renderTimeline(
+      c,
+      page.posts,
+      page.announces,
+      auth.actor.id,
+      pagination.limit,
+    ),
   );
-  return c.json(await renderNotes(c, posts, auth.actor.id));
 });
 
 noteRoutes.post("/notes/local-timeline", async (c) => {
   const params = await readParams(c);
   const viewer = await optionalActorId(c, params);
-  const posts = await listPublicPosts(c.env.DB, {
-    ...parsePagination(params, 20, 100),
-    localOnly: true,
-  });
-  return c.json(await renderNotes(c, posts, viewer));
+  const pagination = parsePagination(params, 20, 100);
+  const [posts, announces] = await Promise.all([
+    listPublicPosts(c.env.DB, { ...pagination, localOnly: true }),
+    listPublicAnnounces(c.env.DB, { ...pagination, localOnly: true }),
+  ]);
+  return c.json(
+    await renderTimeline(c, posts, announces, viewer, pagination.limit),
+  );
 });
 
 noteRoutes.post("/notes/global-timeline", async (c) => {
   const params = await readParams(c);
   const viewer = await optionalActorId(c, params);
-  const posts = await listPublicPosts(
-    c.env.DB,
-    parsePagination(params, 20, 100),
+  const pagination = parsePagination(params, 20, 100);
+  const [posts, announces] = await Promise.all([
+    listPublicPosts(c.env.DB, pagination),
+    listPublicAnnounces(c.env.DB, pagination),
+  ]);
+  return c.json(
+    await renderTimeline(c, posts, announces, viewer, pagination.limit),
   );
-  return c.json(await renderNotes(c, posts, viewer));
 });
 
 noteRoutes.post("/notes/hybrid-timeline", async (c) => {
@@ -326,12 +379,17 @@ noteRoutes.post("/notes/hybrid-timeline", async (c) => {
   const auth = await requireActorSession(c, params);
   if (auth instanceof Response) return auth;
 
-  const posts = await loadHybridTimeline(
-    c.env.DB,
-    auth.actor.id,
-    parsePagination(params, 20, 100),
+  const pagination = parsePagination(params, 20, 100);
+  const page = await loadHybridTimeline(c.env.DB, auth.actor.id, pagination);
+  return c.json(
+    await renderTimeline(
+      c,
+      page.posts,
+      page.announces,
+      auth.actor.id,
+      pagination.limit,
+    ),
   );
-  return c.json(await renderNotes(c, posts, auth.actor.id));
 });
 
 /**

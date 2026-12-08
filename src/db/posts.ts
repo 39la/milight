@@ -13,7 +13,7 @@ import {
 } from "drizzle-orm";
 
 import { orm } from "./client.ts";
-import { posts } from "./schema.ts";
+import { actors, posts } from "./schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
 
@@ -67,7 +67,7 @@ export async function insertPost(
   db: D1Database,
   post: NewPost,
 ): Promise<PostRecord> {
-  await orm(db)
+  const [stored] = await orm(db)
     .insert(posts)
     .values(post)
     .onConflictDoUpdate({
@@ -78,9 +78,9 @@ export async function insertPost(
         sensitive: post.sensitive,
         updated_at: post.updated_at,
       },
-    });
+    })
+    .returning();
 
-  const stored = await findPostByUri(db, post.uri);
   if (stored == null) {
     throw new Error(`failed to store post ${post.uri}`);
   }
@@ -154,6 +154,53 @@ export async function listPublicPosts(
     )
     .orderBy(desc(posts.id))
     .limit(options.limit);
+}
+
+export interface PublicNoteFilters extends PostPageOptions {
+  localOnly?: boolean;
+  /** Remote host filter (`notes` endpoint extension; Misskey uses `local`). */
+  host?: string;
+  reply?: boolean;
+  renote?: boolean;
+}
+
+/**
+ * Public note search for the `notes` endpoint. Unlike `listPublicPosts`, this
+ * joins actors so it can filter by local/host; callers handle `withFiles` and
+ * `poll` because the schema has no file/poll columns yet.
+ */
+export async function listPublicNotes(
+  db: D1Database,
+  options: PublicNoteFilters,
+): Promise<PostRecord[]> {
+  const conditions = [
+    isNull(posts.deleted_at),
+    eq(posts.visibility, "public"),
+    ...pageConditions(options),
+    ...(options.localOnly ? [isNull(actors.domain)] : []),
+    ...(options.host == null ? [] : [eq(actors.domain, options.host)]),
+    ...(options.reply === undefined
+      ? []
+      : [
+          options.reply
+            ? isNotNull(posts.in_reply_to_id)
+            : isNull(posts.in_reply_to_id),
+        ]),
+    ...(options.renote === undefined
+      ? []
+      : [
+          options.renote ? isNotNull(posts.renote_id) : isNull(posts.renote_id),
+        ]),
+  ];
+
+  const rows = await orm(db)
+    .select({ post: posts })
+    .from(posts)
+    .innerJoin(actors, eq(actors.id, posts.actor_id))
+    .where(and(...conditions))
+    .orderBy(desc(posts.id))
+    .limit(options.limit);
+  return rows.map((row) => row.post);
 }
 
 export async function countPostsByActor(

@@ -13,20 +13,31 @@ import type { Env } from "./env.ts";
 
 interface PublishPayload {
   noteId: string;
-  /** Serialized Mastodon status for `event: update`. */
-  mastodon: Record<string, unknown>;
+  /** Serialized Mastodon status for `event: update`; null for unsupported events. */
+  mastodon: Record<string, unknown> | null;
   /** Serialized Misskey note for channel events. */
   misskey: Record<string, unknown>;
   actorId: string;
+  replyToActorId: string | null;
   visibility: string;
   isLocal: boolean;
+}
+
+interface NotificationPayload {
+  userId: string;
+  type: string;
+  notification: Record<string, unknown>;
+  note: Record<string, unknown> | null;
 }
 
 interface Session {
   kind: "mastodon-user" | "mastodon-public" | "mastodon-local" | "misskey";
   actorId: string | null;
   ws: WebSocket;
-  channels: Set<string>;
+  /** Channel name → connection params (`withRenotes`, `withReplies`, …). */
+  channels: Map<string, Record<string, unknown>>;
+  /** Client connection id → channel name, for targeted disconnects. */
+  connectionChannels: Map<string, string>;
 }
 
 export class StreamingHub extends DurableObject<Env> {
@@ -35,6 +46,7 @@ export class StreamingHub extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.endsWith("/publish")) return await this.publish(request);
+    if (url.pathname.endsWith("/notify")) return await this.notify(request);
     return await this.handleConnect(request);
   }
 
@@ -53,7 +65,8 @@ export class StreamingHub extends DurableObject<Env> {
         "mastodon-public") as Session["kind"],
       actorId: request.headers.get("x-stream-actor") || null,
       ws: server,
-      channels: new Set(),
+      channels: new Map(),
+      connectionChannels: new Map(),
     };
     this.sessions.add(session);
 
@@ -74,7 +87,14 @@ export class StreamingHub extends DurableObject<Env> {
 
   private onClientMessage(session: Session, data: unknown): void {
     if (typeof data !== "string") return;
-    let message: { type?: string; body?: { channel?: string; id?: string } };
+    let message: {
+      type?: string;
+      body?: {
+        channel?: string;
+        id?: string;
+        params?: Record<string, unknown>;
+      };
+    };
     try {
       message = JSON.parse(data);
     } catch {
@@ -85,20 +105,32 @@ export class StreamingHub extends DurableObject<Env> {
       return;
     }
     if (message.type === "connect" && message.body?.id != null) {
-      session.channels.add(message.body.channel ?? "main");
+      const channel = message.body.channel ?? "main";
+      session.channels.set(
+        channel,
+        message.body.params != null && typeof message.body.params === "object"
+          ? message.body.params
+          : {},
+      );
+      session.connectionChannels.set(message.body.id, channel);
       this.send(session, {
         type: "connected",
         body: { id: message.body.id },
       });
       return;
     }
-    if (message.type === "disconnect") {
-      session.channels.clear();
+    if (message.type === "disconnect" && message.body?.id != null) {
+      const channel = session.connectionChannels.get(message.body.id);
+      if (channel == null) return;
+      session.connectionChannels.delete(message.body.id);
+      const stillUsed = [...session.connectionChannels.values()].includes(
+        channel,
+      );
+      if (!stillUsed) session.channels.delete(channel);
     }
   }
 
-  // TODO: only `update`/`note` events are delivered; delete, notification,
-  // direct, list, and hashtag streams are not implemented.
+  // TODO: delete, direct, list, and hashtag streams are not implemented.
   private async publish(request: Request): Promise<Response> {
     const payload = (await request.json()) as PublishPayload;
     const followers = await listFollowBetweenIds(this.env.DB, payload.actorId);
@@ -130,7 +162,7 @@ export class StreamingHub extends DurableObject<Env> {
           payload.visibility === "followers"));
     const isPublic = payload.visibility === "public";
 
-    for (const channel of session.channels) {
+    for (const [channel, params] of session.channels) {
       const deliver =
         (channel === "homeTimeline" || channel === "main") && home
           ? true
@@ -139,15 +171,44 @@ export class StreamingHub extends DurableObject<Env> {
             : channel === "globalTimeline"
               ? isPublic
               : channel === "hybridTimeline"
-                ? isPublic && (payload.isLocal || home)
+                ? session.actorId != null &&
+                  isPublic &&
+                  (payload.isLocal || home)
                 : false;
-      if (deliver) {
+      if (!deliver) continue;
+      if (!matchesChannelParams(payload, session.actorId, params)) continue;
+
+      this.send(session, {
+        type: "channel",
+        body: { id: channel, type: "note", body: payload.misskey },
+      });
+    }
+  }
+
+  private async notify(request: Request): Promise<Response> {
+    const payload = (await request.json()) as NotificationPayload;
+    for (const session of this.sessions) {
+      if (session.kind !== "misskey" || session.actorId !== payload.userId) {
+        continue;
+      }
+      if (!session.channels.has("main")) continue;
+
+      this.send(session, {
+        type: "channel",
+        body: {
+          id: "main",
+          type: "notification",
+          body: payload.notification,
+        },
+      });
+      if (payload.type === "mention" && payload.note != null) {
         this.send(session, {
           type: "channel",
-          body: { id: channel, type: "note", body: payload.misskey },
+          body: { id: "main", type: "mention", body: payload.note },
         });
       }
     }
+    return new Response(null, { status: 202 });
   }
 
   private publishMastodon(
@@ -155,6 +216,7 @@ export class StreamingHub extends DurableObject<Env> {
     payload: PublishPayload,
     followers: Set<string>,
   ): void {
+    if (payload.mastodon == null) return;
     const self = session.actorId === payload.actorId;
     const follower = session.actorId != null && followers.has(session.actorId);
     const isPublic = payload.visibility === "public";
@@ -187,4 +249,38 @@ export class StreamingHub extends DurableObject<Env> {
       this.sessions.delete(session);
     }
   }
+}
+
+/**
+ * Channel connection params from the client. Misskey's defaults are
+ * `withRenotes: true`, `withReplies: false`, `withFiles: false`. Files are not
+ * implemented, so `withFiles: true` currently matches nothing.
+ */
+function matchesChannelParams(
+  payload: PublishPayload,
+  sessionActorId: string | null,
+  params: Record<string, unknown>,
+): boolean {
+  const note = payload.misskey;
+  const withRenotes = params.withRenotes !== false;
+  const withReplies = params.withReplies === true;
+  const withFiles = params.withFiles === true;
+
+  if (withFiles) return false;
+
+  if (!withRenotes && note.renoteId != null && note.text == null) {
+    return false;
+  }
+
+  if (!withReplies && note.replyId != null) {
+    const self = sessionActorId != null && payload.actorId === sessionActorId;
+    const replyToViewer =
+      sessionActorId != null && payload.replyToActorId === sessionActorId;
+    const selfReply =
+      payload.replyToActorId != null &&
+      payload.replyToActorId === payload.actorId;
+    if (!(self || replyToViewer || selfReply)) return false;
+  }
+
+  return true;
 }

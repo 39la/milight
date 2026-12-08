@@ -1,0 +1,74 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="application-name" content="Misskey" />
+    <meta name="referer" content="origin" />
+    <meta name="theme-color" content="#86b300" />
+    <meta name="theme-color-orig" content="#86b300" />
+    <meta property="og:site_name" content="%%SITE_NAME%%" />
+    <!-- Empty means "same origin"; config.ts falls back to location.href. -->
+    <meta property="instance_url" content="" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta
+      name="format-detection"
+      content="telephone=no,date=no,address=no,email=no,url=no"
+    />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="stylesheet" href="/vite/loader/style.css" />
+    %%STYLESHEETS%% %%MODULEPRELOADS%%
+    <title>%%SITE_NAME%%</title>
+    <script>
+      window.__FEDIFAAS_CLIENT_CONFIG__ = %%CLIENT_CONFIG%%;
+      const VERSION = '%%VERSION%%';
+      const CLIENT_ENTRY = %%CLIENT_ENTRY%%;
+      const LANGS = %%LANGS%%;
+    </script>
+    <script src="/vite/loader/boot.js"></script>
+  </head>
+  <body>
+    <noscript>
+      <p>
+        JavaScriptを有効にしてください<br />
+        Please turn on your JavaScript
+      </p>
+    </noscript>
+    <div id="splash">
+      <img id="splashIcon" src="/static-assets/splash.png" />
+      <div id="splashSpinner">
+        <svg
+          class="spinner bg"
+          viewBox="0 0 152 152"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <g transform="matrix(1,0,0,1,12,12)">
+            <circle
+              cx="64"
+              cy="64"
+              r="64"
+              style="fill: none; stroke: currentColor; stroke-width: 24px"
+            />
+          </g>
+        </svg>
+        <svg
+          class="spinner fg"
+          viewBox="0 0 152 152"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <g transform="matrix(1,0,0,1,12,12)">
+            <path
+              d="M128,64C128,28.654 99.346,0 64,0C99.346,0 128,28.654 128,64Z"
+              style="fill: none; stroke: currentColor; stroke-width: 24px"
+            />
+          </g>
+        </svg>
+      </div>
+    </div>
+    <div id="misskey_app"></div>
+  </body>
+</html>

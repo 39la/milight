@@ -19,6 +19,8 @@ export type NotificationType =
   | "favourite"
   | "reblog"
   | "mention"
+  | "reply"
+  | "quote"
   | "reaction";
 
 export interface NewNotification {
@@ -34,19 +36,19 @@ export interface NewNotification {
 export async function insertNotification(
   db: D1Database,
   input: NewNotification,
-): Promise<void> {
-  await orm(db)
-    .insert(notifications)
-    .values({
-      id: input.id,
-      user_id: input.userId,
-      actor_id: input.actorId,
-      type: input.type,
-      post_id: input.postId,
-      reaction: input.reaction ?? null,
-      read_at: null,
-      created_at: input.createdAt,
-    });
+): Promise<NotificationRecord> {
+  const row: NotificationRecord = {
+    id: input.id,
+    user_id: input.userId,
+    actor_id: input.actorId,
+    type: input.type,
+    post_id: input.postId,
+    reaction: input.reaction ?? null,
+    read_at: null,
+    created_at: input.createdAt,
+  };
+  await orm(db).insert(notifications).values(row);
+  return row;
 }
 
 export async function listNotifications(
@@ -80,6 +82,18 @@ export async function listNotifications(
     )
     .orderBy(desc(notifications.id))
     .limit(options.limit);
+}
+
+/**
+ * Drops notifications that point at a note. Mirrors the `post_id` FK cascade
+ * Misskey gets from hard-deleting notes; FedifaaS soft-deletes, so the rows
+ * must be removed explicitly.
+ */
+export async function deleteNotificationsByPostId(
+  db: D1Database,
+  postId: string,
+): Promise<void> {
+  await orm(db).delete(notifications).where(eq(notifications.post_id, postId));
 }
 
 export async function countUnreadNotifications(

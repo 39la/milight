@@ -162,6 +162,10 @@ function misskeyNotificationType(type: string): string {
       return "renote";
     case "mention":
       return "mention";
+    case "reply":
+      return "reply";
+    case "quote":
+      return "quote";
     default:
       return "follow";
   }
