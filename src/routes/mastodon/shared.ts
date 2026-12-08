@@ -32,7 +32,8 @@ import {
 import { viewerStateForPosts } from "../../db/read-models/engagement.ts";
 import { findUserByUsername, type UserRecord } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
-import { authenticateRequest, type AuthSession } from "../../lib/auth.ts";
+import { allowsFollow, allowsWrite } from "../../lib/scopes.ts";
+import { authenticateRequest, type AuthSession } from "../../lib/token-auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 
@@ -70,28 +71,11 @@ export async function requireUser(
   return { session, user: session.user, actor, origin };
 }
 
-/** OAuth `write` or any Misskey `write:*` permission. */
-export function allowsWrite(session: AuthSession): boolean {
-  return session.scope.some(
-    (scope) => scope === "write" || scope.startsWith("write:"),
-  );
-}
-
-/** `follow` scope or any write scope may change follow state. */
-export function allowsFollow(session: AuthSession): boolean {
-  return (
-    allowsWrite(session) ||
-    session.scope.some(
-      (scope) => scope === "follow" || scope.startsWith("follow:"),
-    )
-  );
-}
-
 export function requireFollow(
   c: Context<AppEnv>,
   session: AuthSession,
 ): Response | null {
-  if (allowsFollow(session)) return null;
+  if (allowsFollow(session.scope)) return null;
   return mastodonError(
     c,
     "insufficient_scope",
@@ -104,7 +88,7 @@ export function requireWrite(
   c: Context<AppEnv>,
   session: AuthSession,
 ): Response | null {
-  if (allowsWrite(session)) return null;
+  if (allowsWrite(session.scope)) return null;
   return mastodonError(
     c,
     "insufficient_scope",

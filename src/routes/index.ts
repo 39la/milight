@@ -7,10 +7,10 @@ import { adminRoutes } from "./admin.ts";
 import { apiRoutes } from "./api.ts";
 import { healthRoutes } from "./health.ts";
 import { fileRoutes } from "./files.ts";
-import { loginRoutes } from "./login.ts";
+import { loginRoutes } from "./auth/login.ts";
 import { streamingRoutes } from "./streaming.ts";
-import { miauthRoutes } from "./miauth.ts";
-import { oauthRoutes } from "./oauth.ts";
+import { miauthRoutes } from "./auth/miauth.ts";
+import { oauthRoutes } from "./auth/oauth.ts";
 import { webRoutes } from "./web.ts";
 import { wellKnownRoutes } from "./well-known.ts";
 

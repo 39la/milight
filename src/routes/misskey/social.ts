@@ -38,7 +38,7 @@ import {
   listTrendingTags,
   searchTags,
 } from "../../db/tables/tags.ts";
-import { authenticateMisskey } from "../../lib/auth.ts";
+import { authenticateMisskey } from "../../lib/token-auth.ts";
 
 import type { AppEnv } from "../../types.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";

@@ -95,34 +95,6 @@ export const actor_keys = sqliteTable(
 );
 
 /**
- * Pre-generated actor key pairs.
- *
- * RSA key generation does not fit the Workers Free CPU budget, so the
- * operator fills this pool ahead of time (see `scripts/fill-key-pool.ts`).
- * Registration claims one row with a single `UPDATE ... RETURNING` and copies
- * the encrypted JWKs to `actor_keys`.
- */
-export const actor_key_pool = sqliteTable(
-  "actor_key_pool",
-  {
-    id: text("id").primaryKey(),
-    rsa_public_jwk: text("rsa_public_jwk").notNull(),
-    rsa_private_jwk: text("rsa_private_jwk").notNull(),
-    ed25519_public_jwk: text("ed25519_public_jwk").notNull(),
-    ed25519_private_jwk: text("ed25519_private_jwk").notNull(),
-    created_at: text("created_at").notNull(),
-    claimed_at: text("claimed_at"),
-    claimed_user_id: text("claimed_user_id"),
-  },
-  (table) => [
-    index("idx_actor_key_pool_unclaimed").on(
-      table.claimed_at,
-      table.created_at,
-    ),
-  ],
-);
-
-/**
  * Fedify's `WorkersD1KvStore` schema. Fedify reads and writes these tables
  * directly, so they stay part of the same migration stream.
  */
@@ -619,16 +591,10 @@ export const tokens = sqliteTable(
     user_id: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    app_id: text("app_id").references(() => apps.id, {
-      onDelete: "set null",
-    }),
-    kind: text("kind").notNull(),
     token_hash: text("token_hash").notNull().unique(),
     token_prefix: text("token_prefix").notNull(),
     scopes: text("scopes").notNull(),
-    expires_at: integer("expires_at"),
     last_used_at: text("last_used_at"),
-    revoked_at: text("revoked_at"),
     created_at: text("created_at").notNull(),
   },
   (table) => [index("idx_tokens_user").on(table.user_id)],
@@ -699,6 +665,8 @@ export const webauthn_challenges = sqliteTable(
     }),
     /** `registration` or `authentication`. */
     kind: text("kind").notNull(),
+    /** Pending username for a registration challenge. */
+    username: text("username"),
     /** Relative path for the login flow. */
     return_to: text("return_to"),
     expires_at: integer("expires_at").notNull(),

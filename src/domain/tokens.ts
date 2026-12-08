@@ -21,14 +21,10 @@ export async function issueAccessToken(
   await insertToken(db, {
     id: ulid(),
     user_id: userId,
-    app_id: null,
-    kind: "access",
     token_hash: await hashToken(token),
     token_prefix: tokenPrefix(token),
     scopes: scopes.join(" "),
-    expires_at: null,
     last_used_at: null,
-    revoked_at: null,
     created_at: new Date(now).toISOString(),
   });
   return token;

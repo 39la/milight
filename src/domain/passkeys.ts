@@ -13,13 +13,15 @@ import {
   touchCredential,
 } from "../db/tables/passkeys.ts";
 import { findUserById, type UserRecord } from "../db/tables/users.ts";
+import type { ActorKeyInput } from "../ap/keys.ts";
 import type { Env } from "../env.ts";
 import {
   joinTransports,
   verifyAuthentication,
   verifyRegistration,
-} from "../lib/auth.ts";
+} from "../lib/webauthn.ts";
 import { generateToken } from "../lib/crypto.ts";
+import { createLocalAccount } from "./registration.ts";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
@@ -52,6 +54,7 @@ export async function startAuthenticationChallenge(
     id,
     challenge,
     user_id: null,
+    username: null,
     kind: "authentication",
     return_to: returnTo,
     expires_at: now + CHALLENGE_TTL_MS,
@@ -111,7 +114,9 @@ export async function verifyPasskeyLogin(
 
 export type PasskeyRegistrationError =
   | "expired_challenge"
-  | "user_not_found"
+  | "username_taken"
+  | "user_kek_missing"
+  | "invalid_keys"
   | "verification_failed"
   | "duplicate";
 
@@ -126,19 +131,17 @@ export async function registerPasskey(
     challengeId: string;
     response: RegistrationResponseJSON;
     name: string | null;
+    keys: ActorKeyInput;
   },
 ): Promise<PasskeyRegistrationResult> {
   const challenge = await consumeChallenge(env.DB, input.challengeId);
   if (
     challenge == null ||
     challenge.kind !== "registration" ||
-    challenge.user_id == null
+    challenge.username == null
   ) {
     return { ok: false, reason: "expired_challenge" };
   }
-
-  const user = await findUserById(env.DB, challenge.user_id);
-  if (user == null) return { ok: false, reason: "user_not_found" };
 
   let verification;
   try {
@@ -155,6 +158,17 @@ export async function registerPasskey(
   if (!verification.verified || info == null) {
     return { ok: false, reason: "verification_failed" };
   }
+
+  // The account is created only after the ceremony succeeds, so an abandoned
+  // registration cannot reserve the username.
+  const created = await createLocalAccount(
+    env.DB,
+    env.USER_KEK,
+    challenge.username,
+    input.keys,
+  );
+  if (!created.ok) return { ok: false, reason: created.reason };
+  const user = created.user;
 
   const id = ulid();
   const stored = await insertCredential(env.DB, {

@@ -2,7 +2,8 @@ import { ulid } from "ulid";
 
 import { insertApp } from "../db/tables/auth.ts";
 import type { Env } from "../env.ts";
-import { joinScopes, normalizeScopes, oauthApi } from "../lib/auth.ts";
+import { oauthApi } from "../lib/oauth.ts";
+import { joinScopes, normalizeScopes } from "../lib/scopes.ts";
 import { hashToken } from "../lib/crypto.ts";
 
 /**

@@ -20,7 +20,7 @@ import {
   type EmojiWithUrl,
 } from "../../db/tables/emojis.ts";
 import { findFileById, insertFile } from "../../db/tables/files.ts";
-import type { AuthSession } from "../../lib/auth.ts";
+import type { AuthSession } from "../../lib/token-auth.ts";
 import { fileUrl, getMedia, mediaKey, putMedia } from "../../lib/media.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";

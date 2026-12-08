@@ -21,7 +21,8 @@ import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts"
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
-import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
+import { authenticateMisskey, type AuthSession } from "../../lib/token-auth.ts";
+import { allowsWrite } from "../../lib/scopes.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import { findUserById, findUserByUsername } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
@@ -29,10 +30,10 @@ import { ensureLocalActor } from "../../domain/actors.ts";
 /** Shared Misskey helpers: actor resolution and instance stats. */
 
 /**
- * Builds the `/api/i` (and `/api/signup`) payload for a local user.
+ * Builds the `/api/i` payload for a local user.
  *
- * Split out from the route so signup can return `MeDetailed + token` without
- * a fake authenticated session.
+ * Split out from `/api/i` so other routes can return a MeDetailed payload
+ * without a fake authenticated session.
  */
 export async function mePayload(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
@@ -320,10 +321,7 @@ export function requireWriteScope(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   session: AuthSession,
 ): Response | null {
-  const allowed = session.scope.some(
-    (scope) => scope === "write" || scope.startsWith("write:"),
-  );
-  if (allowed) return null;
+  if (allowsWrite(session.scope)) return null;
   return misskeyError(c, "PERMISSION_DENIED", "Permission denied.", 403);
 }
 

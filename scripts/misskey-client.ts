@@ -16,6 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   access,
   copyFile,
@@ -84,6 +85,7 @@ const packageMode = has("--package") || has("--assemble-only");
 const viteDir = path.join(misskeyDir, "built/_frontend_vite_");
 const distDir = path.join(misskeyDir, "built/_frontend_dist_");
 const swDir = path.join(misskeyDir, "built/_sw_dist_");
+const patchMarker = path.join(misskeyDir, ".fedifaas-patches");
 
 const log = (m: string) => console.log(`[misskey-client] ${m}`);
 const exists = (p: string) =>
@@ -129,6 +131,16 @@ async function patchFiles(): Promise<string[]> {
     .map((file) => path.join(patchesDir, file));
 }
 
+/** Fingerprint of the applied patch set, stored inside the checkout. */
+async function patchFingerprint(): Promise<string> {
+  const hash = createHash("sha256");
+  for (const file of await patchFiles()) {
+    hash.update(path.basename(file));
+    hash.update(await readFile(file));
+  }
+  return hash.digest("hex");
+}
+
 /** Existing MISSKEY_DIR, or the pinned commit in .saqula. */
 async function ensureSource(): Promise<void> {
   if (process.env.MISSKEY_DIR) {
@@ -139,17 +151,22 @@ async function ensureSource(): Promise<void> {
     return;
   }
 
+  const fingerprint = await patchFingerprint();
   const head = await capture("git", ["rev-parse", "HEAD"], misskeyDir);
   if (!has("--fetch") && head === lock.commit) {
-    log(`reusing Misskey ${lock.version} (${lock.commit.slice(0, 10)})`);
-    if (!(await exists(path.join(misskeyDir, "node_modules")))) {
-      await run("pnpm", ["install", "--no-frozen-lockfile"], misskeyDir);
+    const applied = await readFile(patchMarker, "utf8").catch(() => null);
+    if (applied === fingerprint) {
+      log(`reusing Misskey ${lock.version} (${lock.commit.slice(0, 10)})`);
+      if (!(await exists(path.join(misskeyDir, "node_modules")))) {
+        await run("pnpm", ["install", "--no-frozen-lockfile"], misskeyDir);
+      }
+      return;
     }
-    return;
+    log("Misskey patches changed; refetching the pinned source");
   }
   if (has("--no-fetch")) {
     throw new Error(
-      `Misskey source is not available at ${misskeyDir}; run with --fetch`,
+      `Misskey source at ${misskeyDir} is missing or stale; run with --fetch`,
     );
   }
 
@@ -172,6 +189,7 @@ async function ensureSource(): Promise<void> {
     log("copying local overlay");
     await cp(overlayDir, misskeyDir, { recursive: true, force: true });
   }
+  await writeFile(patchMarker, fingerprint);
   await run("pnpm", ["install", "--no-frozen-lockfile"], misskeyDir);
 }
 

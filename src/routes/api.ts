@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { misskeyUnknownEndpoint } from "../api/misskey/errors.ts";
 import type { AppEnv } from "../types.ts";
 import { mastodonV1Routes, mastodonV2Routes } from "./mastodon/index.ts";
-import { miauthApiRoutes } from "./miauth.ts";
+import { miauthApiRoutes } from "./auth/miauth.ts";
 import { emojiAdminV2Routes } from "./misskey/emojis.ts";
 import { misskeyRoutes } from "./misskey/index.ts";
 

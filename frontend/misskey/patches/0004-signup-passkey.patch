@@ -1,5 +1,5 @@
 diff --git a/packages/frontend/src/components/MkSignupDialog.form.vue b/packages/frontend/src/components/MkSignupDialog.form.vue
-index 66b4f39..61bd4e9 100644
+index 66b4f39..54bcd22 100644
 --- a/packages/frontend/src/components/MkSignupDialog.form.vue
 +++ b/packages/frontend/src/components/MkSignupDialog.form.vue
 @@ -45,23 +45,6 @@ SPDX-License-Identifier: AGPL-3.0-only
@@ -85,7 +85,7 @@ index 66b4f39..61bd4e9 100644
  function onChangeUsername(): void {
  	// 前の値の問い合わせの結果で状態を上書きしないよう中断する
  	usernameAbortController?.abort();
-@@ -256,76 +211,63 @@ function onChangeEmail(): void {
+@@ -256,23 +211,26 @@ function onChangeEmail(): void {
  	});
  }
  
@@ -106,10 +106,30 @@ index 66b4f39..61bd4e9 100644
 -	}
 -
 -	passwordRetypeState.value = password.value === retypedPassword.value ? 'match' : 'not-match';
--}
--
++async function generateActorKeys(): Promise<{ rsa: JsonWebKey; ed25519: JsonWebKey }> {
++	const rsa = await crypto.subtle.generateKey(
++		{
++			name: 'RSASSA-PKCS1-v1_5',
++			modulusLength: 2048,
++			publicExponent: new Uint8Array([1, 0, 1]),
++			hash: 'SHA-256',
++		},
++		true,
++		['sign', 'verify'],
++	);
++	const ed25519 = await crypto.subtle.generateKey(
++		{ name: 'Ed25519' },
++		true,
++		['sign', 'verify'],
++	);
++	return {
++		rsa: await crypto.subtle.exportKey('jwk', rsa.privateKey) as JsonWebKey,
++		ed25519: await crypto.subtle.exportKey('jwk', ed25519.privateKey) as JsonWebKey,
++	};
+ }
+ 
  async function onSubmit(): Promise<void> {
- 	if (submitting.value) return;
+@@ -280,52 +238,59 @@ async function onSubmit(): Promise<void> {
  	if (instance.emailRequiredForSignup && emailState.value !== 'ok') return;
  	submitting.value = true;
  
@@ -168,6 +188,7 @@ index 66b4f39..61bd4e9 100644
 +		const { id, options } = await optionsRes.json();
 +
 +		const credential = await startRegistration({ optionsJSON: options });
++		const keys = await generateActorKeys();
 +
 +		const verifyRes = await window.fetch('/login/register/verify', {
 +			method: 'POST',
@@ -175,7 +196,7 @@ index 66b4f39..61bd4e9 100644
 +			headers: {
 +				'Content-Type': 'application/json',
 +			},
-+			body: JSON.stringify({ id, response: credential }),
++			body: JSON.stringify({ id, response: credential, keys }),
 +		});
 +		if (!verifyRes.ok) {
 +			onSignupApiError();

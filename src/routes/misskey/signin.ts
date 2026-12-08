@@ -7,7 +7,8 @@ import {
   verifyPasskeyLogin,
 } from "../../domain/passkeys.ts";
 import { issueAccessToken } from "../../domain/tokens.ts";
-import { createAuthenticationOptions } from "../../lib/auth.ts";
+import { MISSKEY_CLIENT_SCOPES } from "../../lib/scopes.ts";
+import { createAuthenticationOptions } from "../../lib/webauthn.ts";
 import { isRecord, readJsonObject, stringValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 
@@ -24,8 +25,6 @@ import type { AppEnv } from "../../types.ts";
  * first-party client and needs read, write, follow, and the streaming push
  * scope. There is no password path; passkeys are the only credential.
  */
-
-const SIGNIN_SCOPES = ["read", "write", "follow", "push"] as const;
 
 export const signinRoutes = new Hono<AppEnv>();
 
@@ -61,7 +60,11 @@ signinRoutes.post("/signin-with-passkey", async (c) => {
     );
   }
 
-  const token = await issueAccessToken(c.env.DB, result.user.id, SIGNIN_SCOPES);
+  const token = await issueAccessToken(
+    c.env.DB,
+    result.user.id,
+    MISSKEY_CLIENT_SCOPES,
+  );
   return c.json({
     signinResponse: {
       finished: true,

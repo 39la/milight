@@ -12,7 +12,6 @@ import { metaRoutes } from "./meta.ts";
 import { noteRoutes } from "./notes.ts";
 import { registryRoutes } from "./registry.ts";
 import { signinRoutes } from "./signin.ts";
-import { signupRoutes } from "./signup.ts";
 import { socialRoutes } from "./social.ts";
 import { userRoutes } from "./users.ts";
 
@@ -30,7 +29,6 @@ misskeyRoutes.route("/", driveRoutes);
 misskeyRoutes.route("/", chartRoutes);
 misskeyRoutes.route("/", federationRoutes);
 misskeyRoutes.route("/", signinRoutes);
-misskeyRoutes.route("/", signupRoutes);
 misskeyRoutes.route("/", userRoutes);
 misskeyRoutes.route("/", registryRoutes);
 misskeyRoutes.route("/", achievementRoutes);

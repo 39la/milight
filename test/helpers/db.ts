@@ -1,8 +1,11 @@
 import { ulid } from "ulid";
 
 import { orm } from "../../src/db/client.ts";
-import { upsertRemoteActor, type ActorRecord } from "../../src/db/actors.ts";
-import { insertPost, type PostRecord } from "../../src/db/posts.ts";
+import {
+  upsertRemoteActor,
+  type ActorRecord,
+} from "../../src/db/tables/actors.ts";
+import { insertPost, type PostRecord } from "../../src/db/tables/posts.ts";
 import {
   activities,
   actor_keys,
@@ -29,12 +32,13 @@ import {
   webauthn_credentials,
 } from "../../src/db/schema.ts";
 import { ensureLocalActor } from "../../src/domain/actors.ts";
+import { clearInstanceStatsCache } from "../../src/db/read-models/instance-stats.ts";
 import {
   findUserById,
-  insertUserWithKeys,
   type NewUser,
   type UserRecord,
-} from "../../src/db/users.ts";
+} from "../../src/db/tables/users.ts";
+import { insertUserWithKeys } from "../../src/db/writes/registration.ts";
 
 export const TEST_ORIGIN = "http://localhost:8787";
 
@@ -72,6 +76,7 @@ const TABLES = [
  * each test that writes must start from a clean slate.
  */
 export async function resetDb(db: D1Database): Promise<void> {
+  clearInstanceStatsCache();
   const client = orm(db);
   const statements = TABLES.map((table) => client.delete(table));
   await client.batch(
@@ -200,14 +205,10 @@ export async function seedAccessToken(
     .values({
       id: ulid(),
       user_id: userId,
-      app_id: null,
-      kind: "access",
       token_hash: await hashToken(raw),
       token_prefix: raw.slice(0, 8),
       scopes,
-      expires_at: null,
       last_used_at: null,
-      revoked_at: null,
       created_at: new Date().toISOString(),
     });
   return raw;

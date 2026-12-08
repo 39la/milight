@@ -1,11 +1,62 @@
-import { exportJwk, generateCryptoKeyPair, importJwk } from "@fedify/fedify";
-
+import { base64UrlDecode } from "../lib/crypto.ts";
 import type { ActorKeyRecord, NewActorKey } from "../db/tables/keys.ts";
 
-const KEY_SPECS = [
-  { keyType: "rsa", algorithm: "RSASSA-PKCS1-v1_5" },
-  { keyType: "ed25519", algorithm: "Ed25519" },
-] as const;
+/**
+ * Imports a JWK without pulling Fedify's JSON-LD/RDF bundle into startup.
+ *
+ * This mirrors Fedify's `importJwk` for the two key types the actor uses.
+ * `ap/keys.ts` is on the signup path, so a static Fedify import would make
+ * every cold start initialize the federation bundle.
+ */
+async function importJwk(
+  jwk: JsonWebKey,
+  type: "private" | "public",
+): Promise<CryptoKey> {
+  if (jwk.kty === "RSA" && jwk.alg === "RS256") {
+    return await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      true,
+      type === "public" ? ["verify"] : ["sign"],
+    );
+  }
+  if (jwk.kty === "OKP" && jwk.crv === "Ed25519") {
+    const clean = { ...jwk };
+    // Fedify strips `alg` for Ed25519 on Workers; Web Crypto rejects it there.
+    if (navigator?.userAgent === "Cloudflare-Workers") delete clean.alg;
+    return await crypto.subtle.importKey(
+      "jwk",
+      clean,
+      "Ed25519",
+      true,
+      type === "public" ? ["verify"] : ["sign"],
+    );
+  }
+  throw new TypeError("Unsupported JWK format.");
+}
+
+/**
+ * Actor signing keys.
+ *
+ * The browser generates the RSA and Ed25519 key pairs as part of signup and
+ * posts the private JWKs once. The server validates them, derives the public
+ * JWKs, and encrypts the private material with `USER_KEK` before it reaches D1.
+ * Generating keys on the client keeps RSA generation out of the Worker's CPU
+ * budget.
+ */
+
+export interface ActorKeyInput {
+  rsa: JsonWebKey;
+  ed25519: JsonWebKey;
+}
+
+export class InvalidActorKeyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidActorKeyError";
+  }
+}
 
 function decodeBase64(value: string): Uint8Array {
   const binary = atob(value);
@@ -64,26 +115,104 @@ async function decryptJwk(
 }
 
 /**
- * Generates the RSA and Ed25519 key pairs Fedify expects, with private keys
- * encrypted by {@link USER_KEK} before they reach D1.
+ * Normalizes a client-supplied private JWK and rejects keys Fedify cannot use.
+ *
+ * RSA is pinned to RS256 and at least 2048 bits; Ed25519 must be a raw OKP
+ * key. The public half is derived here instead of being trusted from the
+ * request, so the stored pair is always consistent.
  */
-export async function generateEncryptedActorKeys(
+async function normalizePrivateJwk(
+  keyType: "rsa" | "ed25519",
+  jwk: JsonWebKey,
+): Promise<JsonWebKey> {
+  if (jwk == null || typeof jwk !== "object") {
+    throw new InvalidActorKeyError(`missing ${keyType} key`);
+  }
+
+  if (keyType === "rsa") {
+    if (
+      jwk.kty !== "RSA" ||
+      typeof jwk.n !== "string" ||
+      typeof jwk.e !== "string" ||
+      typeof jwk.d !== "string" ||
+      jwk.e !== "AQAB"
+    ) {
+      throw new InvalidActorKeyError("invalid RSA key");
+    }
+    let modulusBytes: number;
+    try {
+      modulusBytes = base64UrlDecode(jwk.n).byteLength;
+    } catch {
+      throw new InvalidActorKeyError("invalid RSA modulus");
+    }
+    if (modulusBytes < 256) {
+      throw new InvalidActorKeyError("RSA key must be at least 2048 bits");
+    }
+    return { ...jwk, alg: "RS256", key_ops: ["sign"], ext: true };
+  }
+
+  if (
+    jwk.kty !== "OKP" ||
+    jwk.crv !== "Ed25519" ||
+    typeof jwk.x !== "string" ||
+    typeof jwk.d !== "string"
+  ) {
+    throw new InvalidActorKeyError("invalid Ed25519 key");
+  }
+  return { ...jwk, alg: "Ed25519", key_ops: ["sign"], ext: true };
+}
+
+function publicJwk(
+  keyType: "rsa" | "ed25519",
+  privateJwk: JsonWebKey,
+): JsonWebKey {
+  if (keyType === "rsa") {
+    return {
+      kty: "RSA",
+      n: privateJwk.n,
+      e: privateJwk.e,
+      alg: "RS256",
+      key_ops: ["verify"],
+      ext: true,
+    };
+  }
+  return {
+    kty: "OKP",
+    crv: "Ed25519",
+    x: privateJwk.x,
+    alg: "Ed25519",
+    key_ops: ["verify"],
+    ext: true,
+  };
+}
+
+/**
+ * Validates client-generated key pairs and encrypts the private halves for
+ * storage in `actor_keys`.
+ */
+export async function encryptActorKeys(
   kekBase64: string,
+  input: ActorKeyInput,
   createdAt: string,
 ): Promise<NewActorKey[]> {
   const kek = await importKek(kekBase64);
   const keys: NewActorKey[] = [];
-  for (const spec of KEY_SPECS) {
-    const pair = await generateCryptoKeyPair(spec.algorithm);
-    const publicJwk = await exportJwk(pair.publicKey);
-    const privateJwk = await exportJwk(pair.privateKey);
+
+  for (const keyType of ["rsa", "ed25519"] as const) {
+    const privateJwk = await normalizePrivateJwk(keyType, input[keyType]);
+    try {
+      await importJwk(privateJwk, "private");
+    } catch {
+      throw new InvalidActorKeyError(`invalid ${keyType} key`);
+    }
     keys.push({
-      key_type: spec.keyType,
-      public_jwk: JSON.stringify(publicJwk),
+      key_type: keyType,
+      public_jwk: JSON.stringify(publicJwk(keyType, privateJwk)),
       private_jwk: await encryptJwk(privateJwk, kek),
       created_at: createdAt,
     });
   }
+
   return keys;
 }
 

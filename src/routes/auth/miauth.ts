@@ -1,31 +1,37 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { loadMisskeyCounts } from "../domain/accounts.ts";
+import { loadMisskeyCounts } from "../../domain/accounts.ts";
 import {
   isValidSessionId,
   parseMiauthSessionInput,
-} from "../api/miauth/params.ts";
-import { misskeyError, misskeyUnknownEndpoint } from "../api/misskey/errors.ts";
-import { serializeUser } from "../api/misskey/serializers.ts";
+} from "../../api/miauth/params.ts";
+import {
+  misskeyError,
+  misskeyUnknownEndpoint,
+} from "../../api/misskey/errors.ts";
+import { serializeUser } from "../../api/misskey/serializers.ts";
 import {
   approveMiauthSession,
   deleteMiauthSession,
   findMiauthSession,
   insertMiauthSession,
   type MiauthSessionRecord,
-} from "../db/tables/auth.ts";
-import { ensureLocalActor } from "../domain/actors.ts";
-import { consumeMiauthCheck, type MiauthCheckError } from "../domain/miauth.ts";
-import { issueAccessToken } from "../domain/tokens.ts";
-import { currentLoginUser } from "../lib/auth.ts";
-import { parseConsentAction } from "../lib/consent.ts";
-import { readRequestObject } from "../lib/http.ts";
-import { resolveOrigin } from "../lib/origin.ts";
-import { assertNever } from "../lib/errors.ts";
-import type { AppEnv } from "../types.ts";
-import { renderMessage, renderMiAuthConsent } from "../ui/consent.ts";
-import { renderSignInPage } from "../ui/passkey.ts";
+} from "../../db/tables/auth.ts";
+import { ensureLocalActor } from "../../domain/actors.ts";
+import {
+  consumeMiauthCheck,
+  type MiauthCheckError,
+} from "../../domain/miauth.ts";
+import { issueAccessToken } from "../../domain/tokens.ts";
+import { currentLoginUser } from "../../lib/session.ts";
+import { parseConsentAction } from "../../lib/consent.ts";
+import { readRequestObject } from "../../lib/http.ts";
+import { resolveOrigin } from "../../lib/origin.ts";
+import { assertNever } from "../../lib/errors.ts";
+import type { AppEnv } from "../../types.ts";
+import { renderMessage, renderMiAuthConsent } from "../../ui/consent.ts";
+import { renderSignInPage } from "../../ui/passkey.ts";
 
 /**
  * MiAuth.

@@ -13,8 +13,8 @@ import {
   serializeNote,
   serializeUser,
 } from "../../src/api/misskey/serializers.ts";
-import type { ActorRecord } from "../../src/db/actors.ts";
-import type { PostRecord } from "../../src/db/posts.ts";
+import type { ActorRecord } from "../../src/db/tables/actors.ts";
+import type { PostRecord } from "../../src/db/tables/posts.ts";
 import type { Env } from "../../src/env.ts";
 import { htmlToText } from "../../src/lib/html.ts";
 

@@ -6,7 +6,7 @@ import { mastodonStreamSchema } from "../api/mastodon/schemas.ts";
 import { misskeyError } from "../api/misskey/errors.ts";
 import { validate } from "../api/validation.ts";
 import { ensureLocalActor } from "../domain/actors.ts";
-import { authenticateToken, authorizationBearer } from "../lib/auth.ts";
+import { authenticateToken, authorizationBearer } from "../lib/token-auth.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import type { AppEnv } from "../types.ts";
 

@@ -1,84 +1,68 @@
 import { ulid } from "ulid";
 
-import type { NewActorKey } from "../db/tables/keys.ts";
 import {
-  claimActorKeyPair,
-  releaseActorKeyPair,
-} from "../db/tables/key-pool.ts";
+  encryptActorKeys,
+  InvalidActorKeyError,
+  type ActorKeyInput,
+} from "../ap/keys.ts";
+import type { NewActorKey } from "../db/tables/keys.ts";
 import type { UserRecord } from "../db/tables/users.ts";
 import { insertUserWithKeys } from "../db/writes/registration.ts";
 
 export type CreateLocalAccountResult =
   | { ok: true; user: UserRecord }
-  | { ok: false; reason: "username_taken" | "user_kek_missing" };
+  | {
+      ok: false;
+      reason: "username_taken" | "user_kek_missing" | "invalid_keys";
+    };
 
 /**
- * Creates a local account with actor keys.
+ * Creates a local account with client-generated actor keys.
  *
- * Keys come from the pre-generated pool when available, so registration does
- * not pay for RSA generation in the request. Shared by the passkey signup page
- * and the Misskey `/api/signup` endpoint.
+ * The browser generates RSA and Ed25519 key pairs during signup, so
+ * registration never pays for key generation in the Worker. Keys are validated
+ * and encrypted with `USER_KEK` before the user row is written.
  */
 export async function createLocalAccount(
   db: D1Database,
   userKek: string | undefined,
   username: string,
+  keys: ActorKeyInput,
   now = new Date().toISOString(),
 ): Promise<CreateLocalAccountResult> {
   if (userKek == null) return { ok: false, reason: "user_kek_missing" };
 
-  const id = ulid();
-  const pooled = await claimActorKeyPair(db, id, now);
-  let keys: NewActorKey[];
-  if (pooled != null) {
-    keys = [
-      {
-        key_type: "rsa",
-        public_jwk: pooled.rsa_public_jwk,
-        private_jwk: pooled.rsa_private_jwk,
-        created_at: now,
-      },
-      {
-        key_type: "ed25519",
-        public_jwk: pooled.ed25519_public_jwk,
-        private_jwk: pooled.ed25519_private_jwk,
-        created_at: now,
-      },
-    ];
-  } else {
-    console.warn(
-      "actor key pool is empty; generating actor keys in the request",
-    );
-    // Fedify's JWK helpers live in the AP layer. Import lazily so the route tree
-    // does not pull in `@fedify/fedify` during normal registration.
-    const { generateEncryptedActorKeys } = await import("../ap/keys.ts");
-    keys = await generateEncryptedActorKeys(userKek, now);
-  }
-
-  let user: UserRecord;
+  let actorKeys: NewActorKey[];
   try {
-    user = await insertUserWithKeys(
-      db,
-      {
-        id,
-        username,
-        display_name: username,
-        bio: "",
-        created_at: now,
-        updated_at: now,
-      },
-      keys,
-    );
+    actorKeys = await encryptActorKeys(userKek, keys, now);
   } catch (error) {
-    if (pooled != null) await releaseActorKeyPair(db, pooled.id);
-    if (
-      error instanceof Error &&
-      error.message.includes("UNIQUE constraint failed")
-    ) {
-      return { ok: false, reason: "username_taken" };
+    if (error instanceof InvalidActorKeyError) {
+      return { ok: false, reason: "invalid_keys" };
     }
     throw error;
   }
 
+  const user = await insertUserWithKeys(
+    db,
+    {
+      id: ulid(),
+      username,
+      display_name: username,
+      bio: "",
+      created_at: now,
+      updated_at: now,
+    },
+    actorKeys,
+  ).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      error.message.includes("UNIQUE constraint failed")
+    ) {
+      return null;
+    }
+    throw error;
+  });
+
+  if (user == null) return { ok: false, reason: "username_taken" };
   return { ok: true, user };
 }

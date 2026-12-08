@@ -2,10 +2,10 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
-import type { UserRecord } from "../../src/db/users.ts";
 import type { Env } from "../../src/env.ts";
 import { base64UrlEncode, sha256Bytes } from "../../src/lib/crypto.ts";
-import { resetDb, resetOAuthKv, seedUser, TEST_ORIGIN } from "../helpers/db.ts";
+import { resetDb, resetOAuthKv, TEST_ORIGIN } from "../helpers/db.ts";
+import { createActorKeyJwks } from "../helpers/actor-keys.ts";
 import {
   assertionResponse,
   createTestPasskey,
@@ -112,10 +112,18 @@ async function registerPasskey(
     challenge: options.challenge,
     origin: TEST_ORIGIN,
   });
-  return await request(
+  const keys = await createActorKeyJwks();
+  const verify = await request(
     "/login/register/verify",
-    jsonInit({ id, response, name }),
+    jsonInit({ id, response, name, keys }),
   );
+  if (verify.ok) {
+    const body = (await verify.clone().json()) as {
+      user: { id: string; username: string };
+    };
+    alice = { id: body.user.id, username: body.user.username };
+  }
+  return verify;
 }
 
 /** Runs the passkey sign-in flow and returns the session cookie. */
@@ -263,13 +271,12 @@ function bearer(token: string): HeadersInit {
   return { authorization: `Bearer ${token}` };
 }
 
-let alice: UserRecord;
+let alice: { id: string; username: string };
 let passkey: TestPasskey;
 
 beforeEach(async () => {
   await resetDb(env.DB);
   await resetOAuthKv(env.OAUTH_KV);
-  alice = await seedUser(env.DB, { username: "alice", displayName: "Alice" });
   passkey = await createTestPasskey(RP_ID);
 });
 
@@ -559,6 +566,69 @@ describe("passkey registration", () => {
       jsonInit({ username: "alice" }),
     );
     expect(duplicate.status).toBe(409);
+  });
+
+  it("creates the account only after verification", async () => {
+    const optionsResponse = await request(
+      "/login/register/options",
+      jsonInit({ username: "alice" }),
+    );
+    expect(optionsResponse.status).toBe(200);
+
+    const available = await request(
+      "/api/username/available",
+      jsonInit({ username: "alice" }),
+    );
+    expect(await json(available)).toEqual({ available: true });
+  });
+
+  it("rejects invalid actor keys without creating the account", async () => {
+    const optionsResponse = await request(
+      "/login/register/options",
+      jsonInit({ username: "alice" }),
+    );
+    const { id, options } = await json<OptionId>(optionsResponse);
+    const response = await registrationResponse(passkey, {
+      challenge: options.challenge,
+      origin: TEST_ORIGIN,
+    });
+    const verify = await request(
+      "/login/register/verify",
+      jsonInit({ id, response, keys: { rsa: {}, ed25519: {} } }),
+    );
+    expect(verify.status).toBe(400);
+
+    const available = await request(
+      "/api/username/available",
+      jsonInit({ username: "alice" }),
+    );
+    expect(await json(available)).toEqual({ available: true });
+  });
+
+  it("reports a missing USER_KEK without creating the account", async () => {
+    const optionsResponse = await request(
+      "/login/register/options",
+      jsonInit({ username: "alice" }),
+    );
+    const { id, options } = await json<OptionId>(optionsResponse);
+    const response = await registrationResponse(passkey, {
+      challenge: options.challenge,
+      origin: TEST_ORIGIN,
+    });
+    const keys = await createActorKeyJwks();
+    const noKek: Env = { ...env, USER_KEK: undefined };
+    const verify = await request(
+      "/login/register/verify",
+      jsonInit({ id, response, keys }),
+      noKek,
+    );
+    expect(verify.status).toBe(503);
+
+    const available = await request(
+      "/api/username/available",
+      jsonInit({ username: "alice" }),
+    );
+    expect(await json(available)).toEqual({ available: true });
   });
 });
 

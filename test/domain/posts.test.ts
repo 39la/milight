@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import type { UserRecord } from "../../src/db/users.ts";
+import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   createLocalPost,
   PUBLIC_COLLECTION_URI,

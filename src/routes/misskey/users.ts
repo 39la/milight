@@ -8,7 +8,9 @@ import {
   notificationsQuerySchema,
   userIdBodySchema,
 } from "../../api/misskey/schemas.ts";
+import { usernameSchema } from "../../lib/username.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
+import { validate } from "../../api/validation.ts";
 import { numberValue } from "../../lib/http.ts";
 import {
   parsePagination,
@@ -34,12 +36,13 @@ import { findPostsByIds } from "../../db/tables/posts.ts";
 import { listReactedPostIds } from "../../db/tables/emoji-reactions.ts";
 import {
   findUserById,
+  findUserByUsername,
   listUsers,
   updateUserProfile,
 } from "../../db/tables/users.ts";
 import { findFileById } from "../../db/tables/files.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
-import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
+import { authenticateMisskey, type AuthSession } from "../../lib/token-auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
@@ -75,6 +78,14 @@ userRoutes.post("/i", async (c) => {
     );
   }
   return c.json(await iPayload(c, session));
+});
+
+userRoutes.post("/username/available", async (c) => {
+  const params = await readParams(c);
+  const parsed = validate(usernameSchema, params.username);
+  if (!parsed.ok) return c.json({ available: false });
+  const user = await findUserByUsername(c.env.DB, parsed.value);
+  return c.json({ available: user == null });
 });
 
 userRoutes.post("/users/show", async (c) => {

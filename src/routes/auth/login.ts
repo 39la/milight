@@ -11,34 +11,36 @@ import {
   passkeyRegistrationSchema,
   signInOptionsSchema,
   signInVerifySchema,
-} from "../api/login/params.ts";
-import { findUserByUsername } from "../db/tables/users.ts";
+} from "../../api/login/params.ts";
 import {
   countCredentials,
   deleteExpiredChallenges,
   insertChallenge,
-  listCredentials,
-} from "../db/tables/passkeys.ts";
+} from "../../db/tables/passkeys.ts";
+import { findUserByUsername } from "../../db/tables/users.ts";
 import {
   registerPasskey,
   startAuthenticationChallenge,
   verifyPasskeyLogin,
   type PasskeyLoginError,
   type PasskeyRegistrationError,
-} from "../domain/passkeys.ts";
-import { createLocalAccount } from "../domain/registration.ts";
-import { issueAccessToken } from "../domain/tokens.ts";
+} from "../../domain/passkeys.ts";
+import { issueAccessToken } from "../../domain/tokens.ts";
+import { generateToken } from "../../lib/crypto.ts";
+import { assertNever } from "../../lib/errors.ts";
+import { MISSKEY_CLIENT_SCOPES } from "../../lib/scopes.ts";
+import { createLoginSession } from "../../lib/session.ts";
 import {
   createAuthenticationOptions,
-  createLoginSession,
   createRegistrationOptions,
   relyingParty,
-} from "../lib/auth.ts";
-import { generateToken } from "../lib/crypto.ts";
-import { assertNever } from "../lib/errors.ts";
-import type { AppEnv } from "../types.ts";
-import { renderPasskeyRegistrationPage, safeReturnTo } from "../ui/passkey.ts";
-import { mePayload } from "./misskey/shared.ts";
+} from "../../lib/webauthn.ts";
+import type { AppEnv } from "../../types.ts";
+import {
+  renderPasskeyRegistrationPage,
+  safeReturnTo,
+} from "../../ui/passkey.ts";
+import { mePayload } from "../misskey/shared.ts";
 
 /**
  * Browser-facing passkey endpoints.
@@ -47,12 +49,13 @@ import { mePayload } from "./misskey/shared.ts";
  * signup: it creates the account and binds the passkey in one flow, then signs
  * the new user in.
  *
- * Signup is either open or closed per instance (`OPEN_REGISTRATIONS`). There is
- * no per-user registration token yet; an operator-issued one-time token can be
- * added later without changing the flow.
+ * The account row is written only after the WebAuthn ceremony succeeds, so an
+ * abandoned or unverified registration never leaves a claimable username
+ * behind.
+ *
+ * Signup is open or closed per instance (`OPEN_REGISTRATIONS`).
  */
 
-const USERNAME_PATTERN = /^[a-z0-9_]{1,30}$/;
 const REGISTRATION_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 function loginError(c: Context<AppEnv>, error: PasskeyLoginError): Response {
@@ -74,8 +77,12 @@ function registrationError(
   switch (error) {
     case "expired_challenge":
       return c.json({ error: "This registration attempt has expired." }, 400);
-    case "user_not_found":
-      return c.json({ error: "user not found" }, 404);
+    case "username_taken":
+      return c.json({ error: "username is already taken" }, 409);
+    case "user_kek_missing":
+      return c.json({ error: "USER_KEK is not configured" }, 503);
+    case "invalid_keys":
+      return c.json({ error: "Invalid actor keys." }, 400);
     case "verification_failed":
       return c.json({ error: "Passkey registration failed." }, 400);
     case "duplicate":
@@ -103,48 +110,15 @@ loginRoutes.post(
     if (closed != null) return closed;
 
     const { username, name } = c.req.valid("json");
-    if (!USERNAME_PATTERN.test(username)) {
-      return c.json(
-        {
-          error:
-            "username must be 1-30 characters of lowercase letters, digits, or underscores",
-        },
-        400,
-      );
-    }
-
-    let user = await findUserByUsername(c.env.DB, username);
-    if (user == null) {
-      const created = await createLocalAccount(
-        c.env.DB,
-        c.env.USER_KEK,
-        username,
-      );
-      if (!created.ok) {
-        if (created.reason === "user_kek_missing") {
-          return c.json({ error: "USER_KEK is not configured" }, 503);
-        }
-        user = await findUserByUsername(c.env.DB, username);
-        if (user == null) {
-          return c.json({ error: "username is already taken" }, 409);
-        }
-      } else {
-        user = created.user;
-      }
-    }
-
-    const existing = await listCredentials(c.env.DB, user.id);
-    if (existing.length > 0) {
-      // The account is already usable. Adding another passkey is an authenticated
-      // action, not part of signup.
+    if ((await findUserByUsername(c.env.DB, username)) != null) {
       return c.json({ error: "username is already taken" }, 409);
     }
 
     const options = await createRegistrationOptions(
       c.env,
       c.req.raw,
-      user,
-      existing,
+      username,
+      username,
     );
 
     const now = Date.now();
@@ -152,7 +126,8 @@ loginRoutes.post(
     await insertChallenge(c.env.DB, {
       id,
       challenge: options.challenge,
-      user_id: user.id,
+      user_id: null,
+      username,
       kind: "registration",
       return_to: null,
       expires_at: now + REGISTRATION_CHALLENGE_TTL_MS,
@@ -176,6 +151,7 @@ loginRoutes.post(
       challengeId: input.id,
       response: input.response as unknown as RegistrationResponseJSON,
       name: input.name ?? null,
+      keys: input.keys,
     });
     if (!result.ok) return registrationError(c, result.reason);
 
@@ -183,12 +159,11 @@ loginRoutes.post(
     await createLoginSession(c, result.user.id, rp.origin);
     // Also mint a Misskey token: the official signup dialog runs this passkey
     // ceremony and then hands the token to `login()`.
-    const token = await issueAccessToken(c.env.DB, result.user.id, [
-      "read",
-      "write",
-      "follow",
-      "push",
-    ]);
+    const token = await issueAccessToken(
+      c.env.DB,
+      result.user.id,
+      MISSKEY_CLIENT_SCOPES,
+    );
     return c.json({
       ok: true,
       redirect: "/",

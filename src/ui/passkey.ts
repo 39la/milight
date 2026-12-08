@@ -114,6 +114,28 @@ const REGISTER_SCRIPT = `${CLIENT_HELPERS}
 const form = document.getElementById("register");
 const status = document.getElementById("status");
 
+async function generateActorKeys() {
+  const rsa = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const ed25519 = await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  );
+  return {
+    rsa: await crypto.subtle.exportKey("jwk", rsa.privateKey),
+    ed25519: await crypto.subtle.exportKey("jwk", ed25519.privateKey),
+  };
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = form.querySelector("button");
@@ -142,6 +164,7 @@ form.addEventListener("submit", async (event) => {
     );
     const credential = await navigator.credentials.create({ publicKey: options });
     if (credential == null) throw new Error("Registration was cancelled.");
+    const keys = await generateActorKeys();
     const response = {
       id: credential.id,
       rawId: bytesToB64url(new Uint8Array(credential.rawId)),
@@ -163,7 +186,7 @@ form.addEventListener("submit", async (event) => {
     const registerResponse = await fetch("/login/register/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: optionsBody.id, response, name }),
+      body: JSON.stringify({ id: optionsBody.id, response, name, keys }),
     });
     const registerBody = await registerResponse.json().catch(() => ({}));
     if (!registerResponse.ok || !registerBody.ok) {
@@ -220,9 +243,7 @@ export function renderPasskeyRegistrationPage(c: Context<AppEnv>) {
     layout(
       "Register a passkey",
       html`<h1>Register a passkey</h1>
-        <p>
-          Creates the account if it does not exist, then adds a passkey to it.
-        </p>
+        <p>Creates a new account and adds its first passkey.</p>
         <form id="register">
           <p>
             <label for="username">Account</label><br />

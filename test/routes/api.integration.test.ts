@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
-import type { UserRecord } from "../../src/db/users.ts";
+import type { UserRecord } from "../../src/db/tables/users.ts";
 import { createLocalPost, type Visibility } from "../../src/domain/posts.ts";
 import type { Env } from "../../src/env.ts";
 import {
@@ -93,28 +93,6 @@ describe("L2-01 passkey registration", () => {
       closed,
     );
     expect(response.status).toBe(403);
-  });
-
-  it("reports a missing USER_KEK when creating an account", async () => {
-    const noKek: Env = {
-      DB: env.DB,
-      OAUTH_KV: env.OAUTH_KV,
-      QUEUE: env.QUEUE,
-      STREAMING: env.STREAMING,
-      MEDIA: env.MEDIA,
-      INSTANCE_ORIGIN: env.INSTANCE_ORIGIN,
-      OPEN_REGISTRATIONS: "true",
-    };
-    const response = await request(
-      "/login/register/options",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "bob" }),
-      },
-      noKek,
-    );
-    expect(response.status).toBe(503);
   });
 });
 

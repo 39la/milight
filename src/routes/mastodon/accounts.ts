@@ -27,7 +27,7 @@ import {
 } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
-import { authenticateRequest } from "../../lib/auth.ts";
+import { authenticateRequest } from "../../lib/token-auth.ts";
 import { readRequestObject } from "../../lib/http.ts";
 import { mastodonAccountUpdateSchema } from "../../api/mastodon/schemas.ts";
 import { validate } from "../../api/validation.ts";

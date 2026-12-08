@@ -2,23 +2,22 @@ import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { findAppByClientId } from "../db/tables/auth.ts";
-import type { UserRecord } from "../db/tables/users.ts";
+import { findAppByClientId } from "../../db/tables/auth.ts";
+import type { UserRecord } from "../../db/tables/users.ts";
 import {
-  authenticateRequest,
-  currentLoginUser,
-  normalizeScopes,
+  getOAuthAuthorizationError,
   oauthApi,
   oauthServer,
-  getOAuthAuthorizationError,
-  splitScopes,
-} from "../lib/auth.ts";
-import { parseConsentAction } from "../lib/consent.ts";
-import { readRequestObject, stringValue } from "../lib/http.ts";
-import { resolveOrigin } from "../lib/origin.ts";
-import type { AppEnv } from "../types.ts";
-import { renderMessage, renderOAuthConsent } from "../ui/consent.ts";
-import { renderSignInPage } from "../ui/passkey.ts";
+} from "../../lib/oauth.ts";
+import { normalizeScopes, splitScopes } from "../../lib/scopes.ts";
+import { currentLoginUser } from "../../lib/session.ts";
+import { authenticateRequest } from "../../lib/token-auth.ts";
+import { parseConsentAction } from "../../lib/consent.ts";
+import { readRequestObject, stringValue } from "../../lib/http.ts";
+import { resolveOrigin } from "../../lib/origin.ts";
+import type { AppEnv } from "../../types.ts";
+import { renderMessage, renderOAuthConsent } from "../../ui/consent.ts";
+import { renderSignInPage } from "../../ui/passkey.ts";
 
 /**
  * OAuth 2.1 Authorization Code + PKCE endpoints.

@@ -1,5 +1,5 @@
 {
-  "siteName": "FedifaaS",
+  "siteName": "Fedifaas",
   "languages": ["ja-JP", "en-US"],
   "instanceUrl": "",
   "description": "",
@@ -7,8 +7,8 @@
   "backgroundColor": "#313a42",
   "noindex": true,
   "manifest": {
-    "shortName": "FedifaaS",
-    "name": "FedifaaS",
+    "shortName": "Fedifaas",
+    "name": "Fedifaas",
     "shareTarget": true
   },
   "features": {
