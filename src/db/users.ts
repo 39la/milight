@@ -3,18 +3,10 @@ import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { orm } from "./client.ts";
 import type { NewActorKey } from "./keys.ts";
 import { actor_keys, users, type ProfileField } from "./schema.ts";
-import { insertSchemas, parseRow } from "./validation.ts";
 
 export type UserRecord = typeof users.$inferSelect;
 
-export interface NewUser {
-  id: string;
-  username: string;
-  display_name: string;
-  bio: string;
-  created_at: string;
-  updated_at: string;
-}
+export type NewUser = typeof users.$inferInsert;
 
 export async function findUserByUsername(
   db: D1Database,
@@ -84,17 +76,15 @@ export async function insertUserWithKeys(
 ): Promise<UserRecord> {
   const client = orm(db);
   const statements = [
-    client.insert(users).values(parseRow(insertSchemas.user, user)).returning(),
+    client.insert(users).values(user).returning(),
     ...keys.map((key) =>
-      client.insert(actor_keys).values(
-        parseRow(insertSchemas.actorKey, {
-          user_id: user.id,
-          key_type: key.key_type,
-          public_jwk: key.public_jwk,
-          private_jwk: key.private_jwk,
-          created_at: key.created_at,
-        }),
-      ),
+      client.insert(actor_keys).values({
+        user_id: user.id,
+        key_type: key.key_type,
+        public_jwk: key.public_jwk,
+        private_jwk: key.private_jwk,
+        created_at: key.created_at,
+      }),
     ),
   ];
   const results = (await client.batch(

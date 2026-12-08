@@ -18,27 +18,7 @@ import { actors, note_files, post_tags, posts } from "./schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
 
-export interface NewPost {
-  id: string;
-  actor_id: string;
-  uri: string;
-  url: string | null;
-  type: string;
-  content_html: string;
-  content_source: string | null;
-  summary: string | null;
-  sensitive: number;
-  visibility: string;
-  language: string | null;
-  published_at: string;
-  in_reply_to_id?: string | null;
-  in_reply_to_uri: string | null;
-  renote_id?: string | null;
-  raw_json: string | null;
-  is_local: number;
-  created_at: string;
-  updated_at: string;
-}
+export type NewPost = typeof posts.$inferInsert;
 
 export type PostPageOptions = PageIds;
 

@@ -2,7 +2,6 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { markers } from "./schema.ts";
-import { insertSchemas, parseRow } from "./validation.ts";
 
 export type MarkerRecord = typeof markers.$inferSelect;
 
@@ -15,30 +14,21 @@ export async function upsertMarker(
     updatedAt: string;
   },
 ): Promise<MarkerRecord> {
-  await orm(db)
+  const [row] = await orm(db)
     .insert(markers)
-    .values(
-      parseRow(insertSchemas.marker, {
-        user_id: input.userId,
-        timeline: input.timeline,
-        last_read_id: input.lastReadId,
-        updated_at: input.updatedAt,
-      }),
-    )
+    .values({
+      user_id: input.userId,
+      timeline: input.timeline,
+      last_read_id: input.lastReadId,
+      updated_at: input.updatedAt,
+    })
     .onConflictDoUpdate({
       target: [markers.user_id, markers.timeline],
       set: { last_read_id: input.lastReadId, updated_at: input.updatedAt },
-    });
-  return (await orm(db)
-    .select()
-    .from(markers)
-    .where(
-      and(
-        eq(markers.user_id, input.userId),
-        eq(markers.timeline, input.timeline),
-      ),
-    )
-    .get()) as MarkerRecord;
+    })
+    .returning();
+  if (row == null) throw new Error("failed to upsert marker");
+  return row;
 }
 
 export async function listMarkers(

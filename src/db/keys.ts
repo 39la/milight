@@ -9,12 +9,7 @@ export interface ActorKeyRecord {
   private_jwk: string;
 }
 
-export interface NewActorKey {
-  key_type: string;
-  public_jwk: string;
-  private_jwk: string;
-  created_at: string;
-}
+export type NewActorKey = Omit<typeof actor_keys.$inferInsert, "user_id">;
 
 export async function findActorKeys(
   db: D1Database,

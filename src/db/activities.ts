@@ -3,19 +3,7 @@ import { eq } from "drizzle-orm";
 import { orm } from "./client.ts";
 import { activities } from "./schema.ts";
 
-export interface NewActivity {
-  id: string;
-  uri: string;
-  actor_id: string | null;
-  type: string;
-  object_uri: string | null;
-  target_uri: string | null;
-  direction: "in" | "out";
-  raw_json: string | null;
-  received_at: string;
-  status: "received" | "processed" | "failed" | "ignored";
-  error: string | null;
-}
+export type NewActivity = typeof activities.$inferInsert;
 
 /**
  * Records an activity. Duplicate deliveries are ignored because the URI is

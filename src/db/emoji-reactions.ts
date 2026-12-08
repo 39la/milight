@@ -10,13 +10,16 @@ import { reactions } from "./schema.ts";
 
 export type ReactionRecord = typeof reactions.$inferSelect;
 
-export interface NewReaction {
-  id: string;
+type ReactionInsert = typeof reactions.$inferInsert;
+
+export type NewReaction = Omit<
+  ReactionInsert,
+  "post_id" | "actor_id" | "created_at"
+> & {
   postId: string;
   actorId: string;
-  reaction: string;
   createdAt: string;
-}
+};
 
 export async function setReaction(
   db: D1Database,

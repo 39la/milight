@@ -1,9 +1,7 @@
-import type { CredentialDeviceType } from "@simplewebauthn/server";
 import { and, asc, count, eq, gt, lte } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { webauthn_challenges, webauthn_credentials } from "./schema.ts";
-import { insertSchemas, parseRow } from "./validation.ts";
 
 /**
  * Passkey credentials and the short-lived challenges used to register or
@@ -15,32 +13,17 @@ import { insertSchemas, parseRow } from "./validation.ts";
 
 export type CredentialRecord = typeof webauthn_credentials.$inferSelect;
 
-export interface NewCredential {
-  id: string;
-  user_id: string;
-  credential_id: string;
-  public_key: Uint8Array;
-  counter: number;
-  transports: string | null;
-  device_type: CredentialDeviceType;
+type CredentialInsert = typeof webauthn_credentials.$inferInsert;
+
+export type NewCredential = Omit<CredentialInsert, "backed_up"> & {
   backed_up: boolean;
-  name: string | null;
-  created_at: string;
-}
+};
 
 export type ChallengeKind = "registration" | "authentication";
 
 export type ChallengeRecord = typeof webauthn_challenges.$inferSelect;
 
-export interface NewChallenge {
-  id: string;
-  challenge: string;
-  user_id: string | null;
-  kind: ChallengeKind;
-  return_to: string | null;
-  expires_at: number;
-  created_at: string;
-}
+export type NewChallenge = typeof webauthn_challenges.$inferInsert;
 
 export async function insertCredential(
   db: D1Database,
@@ -48,20 +31,10 @@ export async function insertCredential(
 ): Promise<boolean> {
   const inserted = await orm(db)
     .insert(webauthn_credentials)
-    .values(
-      parseRow(insertSchemas.credential, {
-        id: credential.id,
-        user_id: credential.user_id,
-        credential_id: credential.credential_id,
-        public_key: credential.public_key,
-        counter: credential.counter,
-        transports: credential.transports,
-        device_type: credential.device_type,
-        backed_up: credential.backed_up ? 1 : 0,
-        name: credential.name,
-        created_at: credential.created_at,
-      }),
-    )
+    .values({
+      ...credential,
+      backed_up: credential.backed_up ? 1 : 0,
+    })
     .onConflictDoNothing({ target: webauthn_credentials.credential_id })
     .returning({ id: webauthn_credentials.id });
   return inserted.length === 1;
@@ -126,9 +99,7 @@ export async function insertChallenge(
   db: D1Database,
   challenge: NewChallenge,
 ): Promise<void> {
-  await orm(db)
-    .insert(webauthn_challenges)
-    .values(parseRow(insertSchemas.challenge, challenge));
+  await orm(db).insert(webauthn_challenges).values(challenge);
 }
 
 /**

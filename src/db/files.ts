@@ -2,24 +2,19 @@ import { desc, eq, inArray } from "drizzle-orm";
 
 import { orm, type Database } from "./client.ts";
 import { files, note_files } from "./schema.ts";
-import { insertSchemas, parseRow } from "./validation.ts";
 
 export type FileRecord = typeof files.$inferSelect;
 
-export interface NewFile {
-  id: string;
+type FileInsert = typeof files.$inferInsert;
+
+export type NewFile = Omit<
+  FileInsert,
+  "user_id" | "is_sensitive" | "created_at"
+> & {
   userId: string;
-  name: string;
-  type: string;
-  size: number;
-  key: string;
-  url: string;
   isSensitive: boolean;
-  caption?: string | null;
-  width?: number | null;
-  height?: number | null;
   createdAt: string;
-}
+};
 
 export async function insertFile(
   db: D1Database,
@@ -39,7 +34,7 @@ export async function insertFile(
     height: input.height ?? null,
     created_at: input.createdAt,
   };
-  await orm(db).insert(files).values(parseRow(insertSchemas.file, row));
+  await orm(db).insert(files).values(row);
   const stored = await findFileById(db, input.id);
   if (stored == null) throw new Error(`failed to store file ${input.id}`);
   return stored;

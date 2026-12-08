@@ -5,15 +5,7 @@ import { actors, follows } from "./schema.ts";
 
 export type FollowRecord = typeof follows.$inferSelect;
 
-export interface NewFollow {
-  id: string;
-  follower_id: string;
-  followee_id: string;
-  state: "pending" | "accepted" | "rejected";
-  uri: string | null;
-  created_at: string;
-  accepted_at: string | null;
-}
+export type NewFollow = typeof follows.$inferInsert;
 
 export async function findFollowByUri(
   db: D1Database,
