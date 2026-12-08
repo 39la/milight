@@ -51,6 +51,13 @@ export default defineConfig(({ mode }) => {
     test: {
       include: ["test/**/*.test.ts"],
       setupFiles: ["./test/setup.ts"],
+      coverage: {
+        provider: "istanbul",
+        include: ["src/**/*.ts"],
+        exclude: ["src/**/*.d.ts"],
+        reporter: ["text", "html", "lcov"],
+        reportsDirectory: "coverage",
+      },
     },
     fmt: {
       useTabs: false,
