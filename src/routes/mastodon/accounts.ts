@@ -25,7 +25,9 @@ import { findUserByUsername, updateUserProfile } from "../../db/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
 import { authenticateRequest } from "../../lib/auth.ts";
-import { readRequestObject, stringValue } from "../../lib/http.ts";
+import { readRequestObject } from "../../lib/http.ts";
+import { mastodonAccountUpdateSchema } from "../../api/mastodon/schemas.ts";
+import { validate } from "../../api/validation.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
@@ -143,8 +145,12 @@ accountsRoutes.patch("/update_credentials", async (c) => {
   // TODO: only display_name and note are applied; avatar, header, bot,
   // locked, and fields are ignored.
   const values = await readRequestObject(c);
-  const displayName = stringValue(values, "display_name");
-  const note = stringValue(values, "note");
+  const parsed = validate(mastodonAccountUpdateSchema, values);
+  if (!parsed.ok) {
+    return mastodonError(c, "invalid_request", parsed.message, 422);
+  }
+  const displayName = parsed.value.display_name?.trim() || undefined;
+  const note = parsed.value.note?.trim() || undefined;
   const now = new Date().toISOString();
 
   const user = await updateUserProfile(c.env.DB, auth.user.id, {

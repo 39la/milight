@@ -3,6 +3,7 @@ import { and, asc, count, eq, gt, lte } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { webauthn_challenges, webauthn_credentials } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 /**
  * Passkey credentials and the short-lived challenges used to register or
@@ -47,18 +48,20 @@ export async function insertCredential(
 ): Promise<boolean> {
   const inserted = await orm(db)
     .insert(webauthn_credentials)
-    .values({
-      id: credential.id,
-      user_id: credential.user_id,
-      credential_id: credential.credential_id,
-      public_key: credential.public_key,
-      counter: credential.counter,
-      transports: credential.transports,
-      device_type: credential.device_type,
-      backed_up: credential.backed_up ? 1 : 0,
-      name: credential.name,
-      created_at: credential.created_at,
-    })
+    .values(
+      parseRow(insertSchemas.credential, {
+        id: credential.id,
+        user_id: credential.user_id,
+        credential_id: credential.credential_id,
+        public_key: credential.public_key,
+        counter: credential.counter,
+        transports: credential.transports,
+        device_type: credential.device_type,
+        backed_up: credential.backed_up ? 1 : 0,
+        name: credential.name,
+        created_at: credential.created_at,
+      }),
+    )
     .onConflictDoNothing({ target: webauthn_credentials.credential_id })
     .returning({ id: webauthn_credentials.id });
   return inserted.length === 1;
@@ -123,7 +126,9 @@ export async function insertChallenge(
   db: D1Database,
   challenge: NewChallenge,
 ): Promise<void> {
-  await orm(db).insert(webauthn_challenges).values(challenge);
+  await orm(db)
+    .insert(webauthn_challenges)
+    .values(parseRow(insertSchemas.challenge, challenge));
 }
 
 /**

@@ -26,6 +26,7 @@
     "@fedify/vocab-runtime": "2.5.0-dev.2884",
     "@simplewebauthn/server": "14.1.0",
     "drizzle-orm": "0.45.4",
+    "drizzle-valibot": "^0.4.2",
     "hono": "4.13.23",
     "ulid": "3.0.2",
     "valibot": "1.6.0"

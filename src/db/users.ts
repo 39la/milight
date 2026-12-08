@@ -3,6 +3,7 @@ import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { orm } from "./client.ts";
 import type { NewActorKey } from "./keys.ts";
 import { actor_keys, users, type ProfileField } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 export type UserRecord = typeof users.$inferSelect;
 
@@ -83,15 +84,17 @@ export async function insertUserWithKeys(
 ): Promise<void> {
   const client = orm(db);
   const statements = [
-    client.insert(users).values(user),
+    client.insert(users).values(parseRow(insertSchemas.user, user)),
     ...keys.map((key) =>
-      client.insert(actor_keys).values({
-        user_id: user.id,
-        key_type: key.key_type,
-        public_jwk: key.public_jwk,
-        private_jwk: key.private_jwk,
-        created_at: key.created_at,
-      }),
+      client.insert(actor_keys).values(
+        parseRow(insertSchemas.actorKey, {
+          user_id: user.id,
+          key_type: key.key_type,
+          public_jwk: key.public_jwk,
+          private_jwk: key.private_jwk,
+          created_at: key.created_at,
+        }),
+      ),
     ),
   ];
   await client.batch(

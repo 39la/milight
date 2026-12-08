@@ -12,7 +12,6 @@ import {
   readParams,
 } from "../../api/misskey/params.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
-import { stringArrayParam, stringValue } from "../../lib/http.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import {
   clearNotifications,
@@ -29,6 +28,14 @@ import {
   searchTags,
 } from "../../db/tags.ts";
 import { authenticateMisskey } from "../../lib/auth.ts";
+import { stringValue } from "../../lib/http.ts";
+import {
+  followingSchema,
+  hashtagSearchSchema,
+  hashtagShowSchema,
+  notificationsQuerySchema,
+} from "../../api/misskey/schemas.ts";
+import { validate } from "../../api/validation.ts";
 
 import type { AppEnv } from "../../types.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
@@ -51,12 +58,16 @@ socialRoutes.post("/following/create", async (c) => {
   if (session instanceof Response) return session;
   const denied = requireWriteScope(c, session);
   if (denied != null) return denied;
-  const targetId = stringValue(params, "userId");
-  if (targetId == null) {
-    return misskeyError(c, "INVALID_PARAM", "userId is required.");
+  const parsedTarget = validate(followingSchema, params);
+  if (!parsedTarget.ok) {
+    return misskeyError(c, "INVALID_PARAM", parsedTarget.message);
   }
   const origin = resolveOrigin(c.env, c.req.raw);
-  const target = await resolveActorById(c.env.DB, origin, targetId);
+  const target = await resolveActorById(
+    c.env.DB,
+    origin,
+    parsedTarget.value.userId,
+  );
   if (target == null)
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
 
@@ -78,12 +89,16 @@ socialRoutes.post("/following/delete", async (c) => {
   if (session instanceof Response) return session;
   const denied = requireWriteScope(c, session);
   if (denied != null) return denied;
-  const targetId = stringValue(params, "userId");
-  if (targetId == null) {
-    return misskeyError(c, "INVALID_PARAM", "userId is required.");
+  const parsedTarget = validate(followingSchema, params);
+  if (!parsedTarget.ok) {
+    return misskeyError(c, "INVALID_PARAM", parsedTarget.message);
   }
   const origin = resolveOrigin(c.env, c.req.raw);
-  const target = await resolveActorById(c.env.DB, origin, targetId);
+  const target = await resolveActorById(
+    c.env.DB,
+    origin,
+    parsedTarget.value.userId,
+  );
   if (target == null)
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
 
@@ -125,17 +140,19 @@ socialRoutes.post("/notifications", async (c) => {
   const params = await readParams(c);
   const session = await requireAuth(c, params);
   if (session instanceof Response) return session;
+  const parsedQuery = validate(notificationsQuerySchema, params);
+  if (!parsedQuery.ok) {
+    return misskeyError(c, "INVALID_PARAM", parsedQuery.message);
+  }
   const pagination = parsePagination(params, 20, 100);
   const rows = await listNotifications(c.env.DB, session.user.id, {
     limit: pagination.limit,
     maxId: pagination.maxId,
     sinceId: pagination.sinceId,
-    types: notificationTypesForClient(stringArrayParam(params, "includeTypes")),
-    excludeTypes: notificationTypesForClient(
-      stringArrayParam(params, "excludeTypes"),
-    ),
+    types: notificationTypesForClient(parsedQuery.value.includeTypes),
+    excludeTypes: notificationTypesForClient(parsedQuery.value.excludeTypes),
   });
-  if (params.markAsRead !== false) {
+  if (parsedQuery.value.markAsRead !== false) {
     await markAllNotificationsRead(
       c.env.DB,
       session.user.id,
@@ -208,15 +225,17 @@ socialRoutes.get("/hashtags/trend", hashtagsTrend);
 
 socialRoutes.post("/hashtags/search", async (c) => {
   const params = await readParams(c);
-  const query = stringValue(params, "query") ?? "";
+  const parsed = validate(hashtagSearchSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
   const { limit } = parsePagination(params, 10, 100);
-  return c.json(await searchTags(c.env.DB, query, limit));
+  return c.json(await searchTags(c.env.DB, parsed.value.query ?? "", limit));
 });
 
 socialRoutes.post("/hashtags/show", async (c) => {
   const params = await readParams(c);
-  const tag = stringValue(params, "tag");
-  if (tag == null) return misskeyError(c, "INVALID_PARAM", "tag is required.");
+  const parsed = validate(hashtagShowSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const tag = parsed.value.tag;
   const [count, users] = await Promise.all([
     countTag(c.env.DB, tag),
     countTagUsers(c.env.DB, tag),

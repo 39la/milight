@@ -4,7 +4,7 @@ import * as v from "valibot";
 import type { Visibility } from "../../domain/posts.ts";
 
 import type { AppEnv } from "../../types.ts";
-import { isRecord, stringValue } from "../../lib/http.ts";
+import { isRecord } from "../../lib/http.ts";
 import { integerParamSchema, misskeyIdSchema } from "./schemas.ts";
 
 /**
@@ -58,36 +58,47 @@ export type UserRef =
   | { userId: string }
   | { username: string; host: string | null };
 
-export function parseUserRef(params: Params): UserRef | null {
-  const userId = stringValue(params, "userId");
-  if (userId != null) return { userId };
+export const userRefSchema = v.union([
+  v.object({ userId: misskeyIdSchema }),
+  v.object({
+    username: v.pipe(v.string(), v.minLength(1)),
+    host: v.optional(v.nullable(v.string())),
+  }),
+]);
 
-  const username = stringValue(params, "username");
-  if (username == null) return null;
-  return { username, host: stringValue(params, "host") };
+export function parseUserRef(params: Params): UserRef | null {
+  const parsed = v.safeParse(userRefSchema, params);
+  if (!parsed.success) return null;
+  if ("userId" in parsed.output) return { userId: parsed.output.userId };
+  return {
+    username: parsed.output.username,
+    host: parsed.output.host ?? null,
+  };
 }
 
 export function parseNoteId(params: Params): string | null {
-  return stringValue(params, "noteId");
+  const parsed = v.safeParse(misskeyIdSchema, params.noteId);
+  return parsed.success ? parsed.output : null;
 }
+
+const MISSKEY_VISIBILITY = {
+  public: "public",
+  home: "unlisted",
+  followers: "followers",
+  specified: "direct",
+} as const satisfies Record<string, Visibility>;
+
+const misskeyVisibilitySchema = v.picklist(
+  Object.keys(MISSKEY_VISIBILITY) as Array<keyof typeof MISSKEY_VISIBILITY>,
+);
 
 /** Misskey visibility → the server's vocabulary. */
 export function parseVisibility(
   value: string | null,
 ): Visibility | undefined | "invalid" {
   if (value == null || value === "") return undefined;
-  switch (value) {
-    case "public":
-      return "public";
-    case "home":
-      return "unlisted";
-    case "followers":
-      return "followers";
-    case "specified":
-      return "direct";
-    default:
-      return "invalid";
-  }
+  const parsed = v.safeParse(misskeyVisibilitySchema, value);
+  return parsed.success ? MISSKEY_VISIBILITY[parsed.output] : "invalid";
 }
 
 const REACTION_SHORTCODE = /^:[a-zA-Z0-9_+-]+:$/;

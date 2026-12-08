@@ -4,7 +4,11 @@ import { ulid } from "ulid";
 
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { readParams } from "../../api/misskey/params.ts";
-import { emojiAddSchema, emojiNameSchema } from "../../api/misskey/schemas.ts";
+import {
+  emojiAddSchema,
+  emojiNameSchema,
+  emojiUpdateSchema,
+} from "../../api/misskey/schemas.ts";
 import { validate } from "../../api/validation.ts";
 import {
   deleteCustomEmoji,
@@ -16,7 +20,7 @@ import {
 } from "../../db/emojis.ts";
 import { findFileById, insertFile } from "../../db/files.ts";
 import type { AuthSession } from "../../lib/auth.ts";
-import { stringValue, booleanValue } from "../../lib/http.ts";
+import { stringValue } from "../../lib/http.ts";
 import { fileUrl, getMedia, mediaKey, putMedia } from "../../lib/media.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
@@ -133,27 +137,15 @@ emojiRoutes.post("/admin/emoji/update", async (c) => {
   const session = await requireAdmin(c, params);
   if (session instanceof Response) return session;
 
-  const currentName = stringValue(params, "id") ?? stringValue(params, "name");
+  const parsed = validate(emojiUpdateSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const currentName = parsed.value.id ?? parsed.value.name;
   if (currentName == null) {
     return misskeyError(c, "INVALID_PARAM", "id or name is required.");
   }
-  const parsedCurrent = validate(
-    emojiNameSchema,
-    currentName.replaceAll(":", ""),
-  );
-  if (!parsedCurrent.ok) {
-    return misskeyError(c, "INVALID_PARAM", parsedCurrent.message);
-  }
-  const requestedName = stringValue(params, "name");
-  const nextName =
-    requestedName == null
-      ? undefined
-      : validate(emojiNameSchema, requestedName.replaceAll(":", ""));
-  if (nextName != null && !nextName.ok) {
-    return misskeyError(c, "INVALID_PARAM", nextName.message);
-  }
+  const nextName = parsed.value.id == null ? undefined : parsed.value.name;
 
-  const fileId = stringValue(params, "fileId");
+  const fileId = parsed.value.fileId;
   if (fileId != null) {
     const file = await findFileById(c.env.DB, fileId);
     if (file == null) {
@@ -161,45 +153,18 @@ emojiRoutes.post("/admin/emoji/update", async (c) => {
     }
   }
 
-  const rawCategory = params.category;
-  const category =
-    rawCategory === undefined
-      ? undefined
-      : rawCategory == null
-        ? null
-        : typeof rawCategory === "string"
-          ? rawCategory
-          : undefined;
-  const aliases =
-    params.aliases === undefined ? undefined : normalizeAliases(params.aliases);
-  const license =
-    params.license === undefined
-      ? undefined
-      : params.license == null
-        ? null
-        : typeof params.license === "string"
-          ? params.license
-          : undefined;
-  const isSensitive =
-    params.isSensitive === undefined
-      ? undefined
-      : booleanValue(params.isSensitive);
-  const localOnly =
-    params.localOnly === undefined ? undefined : booleanValue(params.localOnly);
-  const roleIds = Array.isArray(params.roleIdsThatCanBeUsedThisEmojiAsReaction)
-    ? params.roleIdsThatCanBeUsedThisEmojiAsReaction.filter(
-        (id): id is string => typeof id === "string",
-      )
-    : undefined;
-  const result = await updateCustomEmoji(c.env.DB, parsedCurrent.value, {
-    name: nextName?.ok ? nextName.value : undefined,
-    fileId: fileId ?? undefined,
-    category,
-    aliases,
-    license,
-    isSensitive,
-    localOnly,
-    roleIds,
+  const result = await updateCustomEmoji(c.env.DB, currentName, {
+    name: nextName,
+    fileId,
+    category: parsed.value.category,
+    aliases:
+      parsed.value.aliases === undefined
+        ? undefined
+        : normalizeAliases(parsed.value.aliases),
+    license: parsed.value.license,
+    isSensitive: parsed.value.isSensitive,
+    localOnly: parsed.value.localOnly,
+    roleIds: parsed.value.roleIdsThatCanBeUsedThisEmojiAsReaction,
   });
   if (!result.ok) {
     if (result.reason === "duplicate_name") {

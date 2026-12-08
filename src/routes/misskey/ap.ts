@@ -7,7 +7,8 @@ import { presentApObject } from "../../api/misskey/present.ts";
 import { serializeUser } from "../../api/misskey/serializers.ts";
 import { findActorByUri, findActorById } from "../../db/actors.ts";
 import { findPostByUri } from "../../db/posts.ts";
-import { stringValue } from "../../lib/http.ts";
+import { apUriSchema } from "../../api/misskey/schemas.ts";
+import { validate } from "../../api/validation.ts";
 import type { AppEnv } from "../../types.ts";
 import { optionalActorId, renderNote } from "./shared.ts";
 
@@ -16,13 +17,13 @@ export const apRoutes = new Hono<AppEnv>();
 
 async function resolveUri(c: import("hono").Context<AppEnv>) {
   const params = await readParams(c);
-  const uri = stringValue(params, "uri");
-  if (uri == null) {
+  const parsed = validate(apUriSchema, params);
+  if (!parsed.ok) {
     return {
-      error: misskeyError(c, "INVALID_PARAM", "uri is required."),
+      error: misskeyError(c, "INVALID_PARAM", parsed.message),
     } as const;
   }
-  return { uri } as const;
+  return { uri: parsed.value.uri } as const;
 }
 
 apRoutes.post("/ap/get", async (c) => {

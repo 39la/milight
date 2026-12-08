@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 
-import { parseNotificationTypes } from "../../api/mastodon/params.ts";
+import {
+  parseNotificationTypes,
+  parsePagination,
+} from "../../api/mastodon/params.ts";
 import { presentNotifications } from "../../api/mastodon/present.ts";
 import {
   clearNotifications,
@@ -32,15 +35,11 @@ notificationsRoutes.get("/", async (c) => {
       ? [...requested, "reaction" as const]
       : requested;
 
-  const requestedLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(Math.max(requestedLimit, 1), 80)
-    : 20;
-
+  const pagination = parsePagination(c.req.query(), 20, 80);
   const rows = await listNotifications(c.env.DB, auth.user.id, {
-    limit,
-    maxId: c.req.query("max_id") ?? undefined,
-    sinceId: c.req.query("min_id") ?? c.req.query("since_id") ?? undefined,
+    limit: pagination.limit,
+    maxId: pagination.maxId,
+    sinceId: pagination.sinceId,
     types,
   });
 

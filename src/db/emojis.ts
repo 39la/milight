@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { custom_emojis, files } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 export interface EmojiRecord {
   name: string;
@@ -90,7 +91,7 @@ export async function upsertCustomEmoji(
   };
   await orm(db)
     .insert(custom_emojis)
-    .values(values)
+    .values(parseRow(insertSchemas.customEmoji, values))
     .onConflictDoUpdate({
       target: custom_emojis.name,
       set: {

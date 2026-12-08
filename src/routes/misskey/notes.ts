@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import {
   noteCreateSchema,
+  notesSearchSchema,
   notePartialBulkSchema,
   notesByTagSchema,
   noteStateSchema,
@@ -68,7 +69,7 @@ import {
   findVisiblePost,
 } from "../../domain/visibility.ts";
 import { assertNever } from "../../lib/errors.ts";
-import { booleanValue, stringValue } from "../../lib/http.ts";
+import { stringValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   optionalActorId,
@@ -272,24 +273,20 @@ noteRoutes.post("/notes/state", async (c) => {
 noteRoutes.post("/notes", async (c) => {
   const params = await readParams(c);
   const viewer = await optionalActorId(c, params);
-  const localOnly =
-    booleanValue(params.localOnly) || booleanValue(params.local);
-  const host = stringValue(params, "host");
-  const reply = "reply" in params ? booleanValue(params.reply) : undefined;
-  const renote = "renote" in params ? booleanValue(params.renote) : undefined;
-  const withFiles =
-    "withFiles" in params ? booleanValue(params.withFiles) : undefined;
-  const poll = "poll" in params ? booleanValue(params.poll) : undefined;
+  const parsed = validate(notesSearchSchema, params);
+  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+  const input = parsed.value;
+  const localOnly = input.localOnly === true || input.local === true;
 
   // Media and polls are not implemented: only the "none" side is meaningful.
-  if (withFiles === true || poll === true) return c.json([]);
+  if (input.withFiles === true || input.poll === true) return c.json([]);
 
   const posts = await listPublicNotes(c.env.DB, {
     ...parsePagination(params, 20, 100),
-    localOnly: host == null && localOnly,
-    host: host ?? undefined,
-    reply,
-    renote,
+    localOnly: input.host == null && localOnly,
+    host: input.host,
+    reply: input.reply,
+    renote: input.renote,
   });
   return c.json(await renderNotes(c, posts, viewer));
 });

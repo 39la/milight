@@ -1,11 +1,18 @@
-import { isRecord, stringValue } from "../../lib/http.ts";
+import * as v from "valibot";
+
+import { isRecord } from "../../lib/http.ts";
 
 /**
  * Registration request parameters.
  *
- * These functions extract the shape of passkey requests. Username rules and
- * conflict checks stay in the route/domain.
+ * These functions only extract shape. Username rules and conflict checks stay
+ * in the route/domain.
  */
+
+const passkeyOptionsSchema = v.object({
+  username: v.optional(v.string(), ""),
+  name: v.optional(v.nullable(v.string())),
+});
 
 export interface PasskeyOptionsInput {
   username: string;
@@ -15,11 +22,11 @@ export interface PasskeyOptionsInput {
 export function parsePasskeyOptionsInput(
   values: Record<string, unknown>,
 ): PasskeyOptionsInput {
+  const parsed = v.safeParse(passkeyOptionsSchema, values);
+  const input = parsed.success ? parsed.output : { username: "", name: null };
   return {
-    username: (stringValue(values, "username") ?? "")
-      .replace(/^@/, "")
-      .toLowerCase(),
-    name: stringValue(values, "name")?.slice(0, 100) ?? null,
+    username: input.username.replace(/^@/, "").toLowerCase(),
+    name: input.name == null ? null : input.name.slice(0, 100),
   };
 }
 
@@ -36,23 +43,27 @@ export type PasskeyRegistrationInput =
     }
   | { ok: false; reason: PasskeyRegistrationInputError };
 
+const passkeyRegistrationSchema = v.object({
+  id: v.optional(v.string()),
+  response: v.optional(v.unknown()),
+  name: v.optional(v.nullable(v.string())),
+});
+
 export function parsePasskeyRegistrationInput(
   values: Record<string, unknown>,
 ): PasskeyRegistrationInput {
-  const challengeId = stringValue(values, "id");
-  if (challengeId == null) {
+  const parsed = v.safeParse(passkeyRegistrationSchema, values);
+  const input = parsed.success ? parsed.output : {};
+  if (input.id == null || input.id === "") {
     return { ok: false, reason: "missing_challenge_id" };
   }
-
-  const response = values.response;
-  if (!isRecord(response)) {
+  if (!isRecord(input.response)) {
     return { ok: false, reason: "missing_response" };
   }
-
   return {
     ok: true,
-    challengeId,
-    response,
-    name: stringValue(values, "name")?.slice(0, 100) ?? null,
+    challengeId: input.id,
+    response: input.response,
+    name: input.name == null ? null : input.name.slice(0, 100),
   };
 }

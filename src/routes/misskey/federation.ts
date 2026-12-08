@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
-import { numberValue, stringValue } from "../../lib/http.ts";
+import { validate } from "../../api/validation.ts";
+import { federationInstancesSchema } from "../../api/misskey/schemas.ts";
 import { listKnownInstances } from "../../db/instances.ts";
 import { readParams } from "../../api/misskey/params.ts";
 import type { AppEnv } from "../../types.ts";
@@ -16,10 +17,14 @@ export const federationRoutes = new Hono<AppEnv>();
 
 async function federationInstances(c: import("hono").Context<AppEnv>) {
   const params = await readParams(c);
-  const limit = Math.min(Math.max(numberValue(params, "limit") ?? 20, 1), 100);
+  const parsed = validate(federationInstancesSchema, params);
+  const limit = Math.min(
+    Math.max(parsed.ok ? (parsed.value.limit ?? 20) : 20, 1),
+    100,
+  );
   const instances = await listKnownInstances(c.env.DB, {
     limit,
-    sort: stringValue(params, "sort"),
+    sort: parsed.ok ? parsed.value.sort : undefined,
   });
 
   return c.json(

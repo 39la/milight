@@ -1,4 +1,4 @@
-import { stringValue } from "../../lib/http.ts";
+import * as v from "valibot";
 
 /**
  * MiAuth request parameters.
@@ -8,10 +8,10 @@ import { stringValue } from "../../lib/http.ts";
  * the session fields; token issuance stays in the domain/route layers.
  */
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const sessionIdSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/));
 
 export function isValidSessionId(id: string): boolean {
-  return SESSION_ID_PATTERN.test(id);
+  return v.safeParse(sessionIdSchema, id).success;
 }
 
 export interface MiauthSessionInput {
@@ -41,12 +41,20 @@ function normalizePermissions(raw: string | null): string {
   return parts.length === 0 ? "read" : [...new Set(parts)].join(" ");
 }
 
+const miauthInputSchema = v.object({
+  name: v.optional(v.nullable(v.string())),
+  callback: v.optional(v.nullable(v.string())),
+  permission: v.optional(v.nullable(v.string())),
+});
+
 export function parseMiauthSessionInput(
   values: Record<string, unknown>,
 ): MiauthSessionInput {
+  const parsed = v.safeParse(miauthInputSchema, values);
+  const input = parsed.success ? parsed.output : {};
   return {
-    appName: stringValue(values, "name")?.slice(0, 100) ?? null,
-    callback: httpUrlOrNull(stringValue(values, "callback")),
-    scopes: normalizePermissions(stringValue(values, "permission")),
+    appName: input.name == null ? null : input.name.slice(0, 100),
+    callback: httpUrlOrNull(input.callback ?? null),
+    scopes: normalizePermissions(input.permission ?? null),
   };
 }

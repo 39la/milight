@@ -1,5 +1,7 @@
+import * as v from "valibot";
+
 import type { Visibility } from "../../domain/posts.ts";
-import { splitStringValues, stringValue } from "../../lib/http.ts";
+import { splitStringValues } from "../../lib/http.ts";
 
 /**
  * Mastodon request parameters.
@@ -7,6 +9,18 @@ import { splitStringValues, stringValue } from "../../lib/http.ts";
  * These functions only extract shape. Semantic validation (redirect URI
  * policy, scopes, client registration) belongs to `domain/apps.ts`.
  */
+
+const intParam = v.pipe(
+  v.union([v.number(), v.string()]),
+  v.transform((value) => Number(value)),
+);
+
+const mastodonPaginationSchema = v.object({
+  limit: v.optional(intParam),
+  max_id: v.optional(v.string()),
+  since_id: v.optional(v.string()),
+  min_id: v.optional(v.string()),
+});
 
 export interface MastodonPagination {
   limit: number;
@@ -19,14 +33,30 @@ export function parsePagination(
   fallback = 20,
   max = 40,
 ): MastodonPagination {
-  const parsed = Number.parseInt(query.limit ?? "", 10);
+  const parsed = v.safeParse(mastodonPaginationSchema, query);
+  if (!parsed.success) {
+    return {
+      limit: fallback,
+      maxId: query.max_id,
+      sinceId: query.since_id ?? query.min_id,
+    };
+  }
+  const limit = parsed.output.limit;
   return {
     limit:
-      Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback,
-    maxId: query.max_id,
-    sinceId: query.since_id ?? query.min_id,
+      limit != null && Number.isFinite(limit) && limit > 0
+        ? Math.min(limit, max)
+        : fallback,
+    maxId: parsed.output.max_id,
+    sinceId: parsed.output.since_id ?? parsed.output.min_id,
   };
 }
+
+const appRegistrationSchema = v.object({
+  client_name: v.optional(v.pipe(v.string(), v.maxLength(100))),
+  website: v.optional(v.nullable(v.string())),
+  scopes: v.unknown(),
+});
 
 export interface AppRegistrationInput {
   name: string;
@@ -38,12 +68,13 @@ export interface AppRegistrationInput {
 export function parseAppRegistrationInput(
   values: Record<string, unknown>,
 ): AppRegistrationInput {
+  const parsed = v.safeParse(appRegistrationSchema, values);
+  const output = parsed.success
+    ? parsed.output
+    : { client_name: undefined, website: null };
   return {
-    name: (stringValue(values, "client_name") ?? "FediFaaS client").slice(
-      0,
-      100,
-    ),
-    website: stringValue(values, "website"),
+    name: (output.client_name ?? "FediFaaS client").slice(0, 100),
+    website: output.website ?? null,
     redirectUris: splitStringValues(values, [
       "redirect_uris",
       "redirect_uris[]",
@@ -75,7 +106,7 @@ export function parseBasicAuth(request: Request): BasicAuthCredentials | null {
   }
 }
 
-const VISIBILITY_INPUTS: Record<string, Visibility> = {
+const MASTODON_VISIBILITY = {
   public: "public",
   unlisted: "unlisted",
   // Mastodon's vocabulary calls followers-only "private".
@@ -83,7 +114,11 @@ const VISIBILITY_INPUTS: Record<string, Visibility> = {
   // Tolerated for internal/tooling callers.
   followers: "followers",
   direct: "direct",
-};
+} as const satisfies Record<string, Visibility>;
+
+const mastodonVisibilitySchema = v.picklist(
+  Object.keys(MASTODON_VISIBILITY) as Array<keyof typeof MASTODON_VISIBILITY>,
+);
 
 /**
  * Request visibility → the server's vocabulary.
@@ -96,24 +131,26 @@ export function parseVisibility(
   value: unknown,
 ): Visibility | undefined | "invalid" {
   if (value == null || value === "") return undefined;
-  if (typeof value !== "string") return "invalid";
-  return VISIBILITY_INPUTS[value] ?? "invalid";
+  const parsed = v.safeParse(mastodonVisibilitySchema, value);
+  return parsed.success ? MASTODON_VISIBILITY[parsed.output] : "invalid";
 }
 
+const notificationTypeSchema = v.picklist([
+  "follow",
+  "favourite",
+  "reblog",
+  "mention",
+  "reaction",
+]);
+
+type NotificationType = v.InferOutput<typeof notificationTypeSchema>;
+
 /** Parses the `types[]` filter on `/api/v1/notifications`. */
-export function parseNotificationTypes(
-  values: string[],
-): Array<"follow" | "favourite" | "reblog" | "mention" | "reaction"> {
-  return values.filter(
-    (
-      value,
-    ): value is "follow" | "favourite" | "reblog" | "mention" | "reaction" =>
-      value === "follow" ||
-      value === "favourite" ||
-      value === "reblog" ||
-      value === "mention" ||
-      value === "reaction",
-  );
+export function parseNotificationTypes(values: string[]): NotificationType[] {
+  return values.flatMap((value) => {
+    const parsed = v.safeParse(notificationTypeSchema, value);
+    return parsed.success ? [parsed.output] : [];
+  });
 }
 
 export interface MarkerEntry {

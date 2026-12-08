@@ -1,5 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import * as v from "valibot";
+import { mastodonStatusCreateSchema } from "../../api/mastodon/schemas.ts";
+import { validate } from "../../api/validation.ts";
 
 import { mastodonError } from "../../api/mastodon/errors.ts";
 import {
@@ -53,10 +56,13 @@ import {
 /** `/api/v1/statuses/*`. */
 export const statusesRoutes = new Hono<AppEnv>();
 
+const limitSchema = v.pipe(v.string(), v.regex(/^\d+$/), v.transform(Number));
+
 function parseLimit(value: string | undefined, fallback = 20): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, 40);
+  const parsed = v.safeParse(limitSchema, value);
+  return parsed.success && parsed.output > 0
+    ? Math.min(parsed.output, 40)
+    : fallback;
 }
 
 statusesRoutes.post("/", async (c) => {
@@ -67,9 +73,13 @@ statusesRoutes.post("/", async (c) => {
 
   // TODO: `media_ids` is ignored; media upload is not implemented.
   const values = await readRequestObject(c);
-  const status = stringValue(values, "status") ?? "";
+  const parsedInput = validate(mastodonStatusCreateSchema, values);
+  if (!parsedInput.ok) {
+    return mastodonError(c, "invalid_request", parsedInput.message, 422);
+  }
+  const status = parsedInput.value.status ?? "";
 
-  const replyToId = stringValue(values, "in_reply_to_id");
+  const replyToId = parsedInput.value.in_reply_to_id;
   const parent =
     replyToId == null ? null : await findLivePost(c.env.DB, replyToId);
   if (replyToId != null && parent == null) {
@@ -79,7 +89,7 @@ statusesRoutes.post("/", async (c) => {
     return mastodonError(c, "not_found", "in_reply_to_id not found", 404);
   }
 
-  const parsedVisibility = parseVisibility(values.visibility);
+  const parsedVisibility = parseVisibility(parsedInput.value.visibility);
   if (parsedVisibility === "invalid") {
     return mastodonError(c, "invalid_request", "invalid visibility", 422);
   }
@@ -96,9 +106,9 @@ statusesRoutes.post("/", async (c) => {
         | "followers"
         | "direct"
         | undefined),
-    summary: stringValue(values, "spoiler_text") ?? undefined,
-    sensitive: booleanValue(values.sensitive),
-    language: stringValue(values, "language") ?? undefined,
+    summary: parsedInput.value.spoiler_text,
+    sensitive: parsedInput.value.sensitive ?? false,
+    language: parsedInput.value.language,
     inReplyToUri: parent?.uri,
   });
   if (!created.ok) {

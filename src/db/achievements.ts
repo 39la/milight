@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { achievements } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 /**
  * Claimed achievements. Claims are idempotent: the official client may retry
@@ -34,11 +35,13 @@ export async function claimAchievement(
 ): Promise<void> {
   await orm(db)
     .insert(achievements)
-    .values({
-      user_id: userId,
-      name,
-      unlocked_at: now.toISOString(),
-    })
+    .values(
+      parseRow(insertSchemas.achievement, {
+        user_id: userId,
+        name,
+        unlocked_at: now.toISOString(),
+      }),
+    )
     .onConflictDoNothing({
       target: [achievements.user_id, achievements.name],
     });

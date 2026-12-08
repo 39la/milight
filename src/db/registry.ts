@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { registry_items } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 /**
  * Misskey's account registry (`i/registry/*`).
@@ -92,13 +93,15 @@ export async function setRegistryItem(
   const updated_at = now.toISOString();
   await orm(db)
     .insert(registry_items)
-    .values({
-      user_id: userId,
-      scope: scopeKey(scope),
-      key,
-      value,
-      updated_at,
-    })
+    .values(
+      parseRow(insertSchemas.registryItem, {
+        user_id: userId,
+        scope: scopeKey(scope),
+        key,
+        value,
+        updated_at,
+      }),
+    )
     .onConflictDoUpdate({
       target: [
         registry_items.user_id,

@@ -48,6 +48,38 @@ export const booleanParamSchema = v.pipe(
   v.transform((value) => value === true || value === "true" || value === "1"),
 );
 
+/** Query strings can carry a repeated parameter as a string or an array. */
+export const stringArrayParamSchema = v.pipe(
+  v.optional(v.union([v.string(), v.array(v.string())]), []),
+  v.transform((value) => (typeof value === "string" ? [value] : value)),
+);
+
+export const registryQuerySchema = v.object({
+  key: v.optional(v.pipe(v.string(), v.minLength(1))),
+  scope: stringArrayParamSchema,
+});
+
+export const registrySetSchema = v.object({
+  key: v.pipe(v.string(), v.minLength(1)),
+  scope: stringArrayParamSchema,
+  value: v.unknown(),
+});
+
+export const followingSchema = v.object({
+  userId: misskeyIdSchema,
+});
+
+export const notificationsQuerySchema = v.object({
+  includeTypes: stringArrayParamSchema,
+  excludeTypes: stringArrayParamSchema,
+  markAsRead: v.optional(booleanParamSchema),
+});
+
+export const federationInstancesSchema = v.object({
+  limit: v.optional(integerParamSchema),
+  sort: v.optional(v.string()),
+});
+
 export const emojiNameSchema = v.pipe(
   v.string(),
   v.trim(),
@@ -57,6 +89,18 @@ export const emojiNameSchema = v.pipe(
 export const emojiAddSchema = v.object({
   name: emojiNameSchema,
   fileId: misskeyIdSchema,
+  category: v.optional(v.nullable(v.string())),
+  aliases: v.optional(v.union([v.array(v.string()), v.string()])),
+  license: v.optional(v.nullable(v.string())),
+  isSensitive: v.optional(booleanParamSchema),
+  localOnly: v.optional(booleanParamSchema),
+  roleIdsThatCanBeUsedThisEmojiAsReaction: v.optional(v.array(v.string())),
+});
+
+export const emojiUpdateSchema = v.object({
+  id: v.optional(emojiNameSchema),
+  name: v.optional(emojiNameSchema),
+  fileId: v.optional(misskeyIdSchema),
   category: v.optional(v.nullable(v.string())),
   aliases: v.optional(v.union([v.array(v.string()), v.string()])),
   license: v.optional(v.nullable(v.string())),
@@ -158,4 +202,26 @@ export const userChartSchema = v.object({
   userId: misskeyIdSchema,
   limit: v.optional(integerParamSchema),
   span: v.optional(v.picklist(["day", "hour"])),
+});
+
+export const notesSearchSchema = v.object({
+  localOnly: v.optional(booleanParamSchema),
+  local: v.optional(booleanParamSchema),
+  host: v.optional(v.string()),
+  reply: v.optional(booleanParamSchema),
+  renote: v.optional(booleanParamSchema),
+  withFiles: v.optional(booleanParamSchema),
+  poll: v.optional(booleanParamSchema),
+});
+
+export const hashtagSearchSchema = v.object({
+  query: v.optional(v.string()),
+});
+
+export const hashtagShowSchema = v.object({
+  tag: v.pipe(v.string(), v.minLength(1)),
+});
+
+export const apUriSchema = v.object({
+  uri: v.pipe(v.string(), v.minLength(1)),
 });

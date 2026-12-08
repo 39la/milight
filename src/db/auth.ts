@@ -10,11 +10,12 @@ import { and, eq, gt, isNotNull, lte } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { apps, login_sessions, miauth_sessions, tokens } from "./schema.ts";
+import { insertSchemas, parseRow } from "./validation.ts";
 
 export type AppRecord = typeof apps.$inferSelect;
 
 export async function insertApp(db: D1Database, app: AppRecord): Promise<void> {
-  await orm(db).insert(apps).values(app);
+  await orm(db).insert(apps).values(parseRow(insertSchemas.app, app));
 }
 
 export async function findAppByClientId(
@@ -36,7 +37,7 @@ export async function insertToken(
   db: D1Database,
   token: TokenRecord,
 ): Promise<void> {
-  await orm(db).insert(tokens).values(token);
+  await orm(db).insert(tokens).values(parseRow(insertSchemas.token, token));
 }
 
 export async function findTokenByHash(
@@ -69,7 +70,9 @@ export async function insertMiauthSession(
   db: D1Database,
   session: MiauthSessionRecord,
 ): Promise<void> {
-  await orm(db).insert(miauth_sessions).values(session);
+  await orm(db)
+    .insert(miauth_sessions)
+    .values(parseRow(insertSchemas.miauthSession, session));
 }
 
 export async function findMiauthSession(
@@ -141,7 +144,9 @@ export async function insertLoginSession(
   db: D1Database,
   session: LoginSessionRecord,
 ): Promise<void> {
-  await orm(db).insert(login_sessions).values(session);
+  await orm(db)
+    .insert(login_sessions)
+    .values(parseRow(insertSchemas.loginSession, session));
 }
 
 export async function findLoginSessionByHash(

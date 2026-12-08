@@ -3,9 +3,12 @@ import type { Context } from "hono";
 
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
-import { iUpdateSchema } from "../../api/misskey/schemas.ts";
+import {
+  iUpdateSchema,
+  notificationsQuerySchema,
+} from "../../api/misskey/schemas.ts";
 import { validate } from "../../api/validation.ts";
-import { numberValue, stringArrayParam } from "../../lib/http.ts";
+import { numberValue } from "../../lib/http.ts";
 import {
   parsePagination,
   parseUserRef,
@@ -276,18 +279,23 @@ async function notificationRows(
   const session = await requireAuth(c, params);
   if (session instanceof Response) return { ok: false, response: session };
 
+  const parsedQuery = validate(notificationsQuerySchema, params);
+  if (!parsedQuery.ok) {
+    return {
+      ok: false,
+      response: misskeyError(c, "INVALID_PARAM", parsedQuery.message),
+    };
+  }
   const pagination = parsePagination(params);
   const rows = await listNotifications(c.env.DB, session.user.id, {
     limit: pagination.limit,
     maxId: pagination.maxId,
     sinceId: pagination.sinceId,
-    types: notificationTypesForClient(stringArrayParam(params, "includeTypes")),
-    excludeTypes: notificationTypesForClient(
-      stringArrayParam(params, "excludeTypes"),
-    ),
+    types: notificationTypesForClient(parsedQuery.value.includeTypes),
+    excludeTypes: notificationTypesForClient(parsedQuery.value.excludeTypes),
   });
 
-  if (params.markAsRead !== false) {
+  if (parsedQuery.value.markAsRead !== false) {
     await markAllNotificationsRead(
       c.env.DB,
       session.user.id,

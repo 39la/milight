@@ -12,18 +12,19 @@ import { authenticateRequest } from "../../lib/auth.ts";
 import { hashToken, safeEqual } from "../../lib/crypto.ts";
 import { assertNever } from "../../lib/errors.ts";
 import { readRequestObject } from "../../lib/http.ts";
+import * as v from "valibot";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 
 /** Mastodon application registration and verification. */
 export const appsRoutes = new Hono<AppEnv>();
 
+const redirectUrisSchema = v.array(v.string());
+
 function parseRedirectUris(stored: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
+    const parsed = v.safeParse(redirectUrisSchema, JSON.parse(stored));
+    return parsed.success ? parsed.output : [];
   } catch {
     return [];
   }
