@@ -1,7 +1,7 @@
-import {
+import type {
   OAuthAuthorizationServer,
-  type OAuthHelpers,
-  type ValidatedAccessToken,
+  OAuthHelpers,
+  ValidatedAccessToken,
 } from "@cloudflare/workers-oauth-provider";
 import {
   generateAuthenticationOptions,
@@ -113,6 +113,21 @@ export interface OAuthProps {
 
 const servers = new Map<string, OAuthAuthorizationServer<Env>>();
 
+type OAuthProviderModule = typeof import("@cloudflare/workers-oauth-provider");
+let providerPromise: Promise<OAuthProviderModule> | null = null;
+
+/**
+ * Loads the OAuth provider lazily.
+ *
+ * The provider imports `cloudflare:workers`, which keeps it out of Node-based
+ * tooling (Hono CLI benchmark) and lets the Worker skip it on cold starts that
+ * never touch OAuth.
+ */
+async function loadOAuthProvider(): Promise<OAuthProviderModule> {
+  providerPromise ??= import("@cloudflare/workers-oauth-provider");
+  return await providerPromise;
+}
+
 /** The protected resource that API requests authenticate against. */
 export function oauthResource(origin: string): string {
   return `${origin}/api`;
@@ -123,12 +138,15 @@ export function oauthResource(origin: string): string {
  * origin, so tests and local development can use a different host than
  * production without sharing state.
  */
-export function oauthServer(origin: string): OAuthAuthorizationServer<Env> {
+export async function oauthServer(
+  origin: string,
+): Promise<OAuthAuthorizationServer<Env>> {
   const existing = servers.get(origin);
   if (existing != null) return existing;
 
+  const { OAuthAuthorizationServer: Provider } = await loadOAuthProvider();
   const resource = oauthResource(origin);
-  const server = new OAuthAuthorizationServer<Env>({
+  const server = new Provider<Env>({
     issuer: origin,
     resources: [resource],
     scopesSupported: [...SUPPORTED_SCOPES],
@@ -145,8 +163,28 @@ export function oauthServer(origin: string): OAuthAuthorizationServer<Env> {
 }
 
 /** Helpers for the application-owned authorization page and app registration. */
-export function oauthApi(env: Env, origin: string): OAuthHelpers {
-  return oauthServer(origin).getOAuthApi(env);
+export async function oauthApi(
+  env: Env,
+  origin: string,
+): Promise<OAuthHelpers> {
+  return (await oauthServer(origin)).getOAuthApi(env);
+}
+
+export interface OAuthAuthorizationErrorInfo {
+  description: string;
+  redirectTo: string | null;
+}
+
+/** Extracts the display fields when an error came from consent parsing. */
+export async function getOAuthAuthorizationError(
+  error: unknown,
+): Promise<OAuthAuthorizationErrorInfo | null> {
+  const { AuthorizationError } = await loadOAuthProvider();
+  if (!(error instanceof AuthorizationError)) return null;
+  return {
+    description: error.description,
+    redirectTo: error.redirectTo ?? null,
+  };
 }
 
 /** Validates a bearer token for the `/api` resource. */
@@ -155,11 +193,9 @@ export async function validateOAuthToken(
   origin: string,
   token: string,
 ): Promise<ValidatedAccessToken<OAuthProps> | null> {
-  return await oauthServer(origin).validateToken(
-    oauthResource(origin),
-    token,
-    env,
-  );
+  return await (
+    await oauthServer(origin)
+  ).validateToken(oauthResource(origin), token, env);
 }
 
 export interface AuthSession {

@@ -201,3 +201,6 @@ export function createApp(): App {
 }
 
 export const app = createApp();
+
+/** Default export so `hono routes` / `hono benchmark` can load the app. */
+export default app;

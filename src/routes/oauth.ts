@@ -1,7 +1,4 @@
-import {
-  AuthorizationError,
-  type AuthRequest,
-} from "@cloudflare/workers-oauth-provider";
+import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
@@ -13,6 +10,7 @@ import {
   normalizeScopes,
   oauthApi,
   oauthServer,
+  getOAuthAuthorizationError,
   splitScopes,
 } from "../lib/auth.ts";
 import { parseConsentAction } from "../lib/consent.ts";
@@ -153,23 +151,24 @@ async function normalizeAuthorization(
   c: Context<AppEnv>,
 ): Promise<NormalizedAuthorization | Response> {
   const origin = resolveOrigin(c.env, c.req.raw);
-  const api = oauthApi(c.env, origin);
+  const api = await oauthApi(c.env, origin);
 
   let request: AuthRequest;
   try {
     request = await api.parseAuthRequest(canonicalQueryRequest(c));
   } catch (error) {
-    if (error instanceof AuthorizationError) {
-      if (error.redirectTo != null) {
+    const authorizationError = await getOAuthAuthorizationError(error);
+    if (authorizationError != null) {
+      if (authorizationError.redirectTo != null) {
         return redirectOrShow(
           c,
-          error.redirectTo,
+          authorizationError.redirectTo,
           new Headers(),
           "Authorization error",
-          error.description,
+          authorizationError.description,
         );
       }
-      return errorPage(c, error.description);
+      return errorPage(c, authorizationError.description);
     }
     throw error;
   }
@@ -230,11 +229,9 @@ export const oauthRoutes = new Hono<AppEnv>();
 
 oauthRoutes.get("/.well-known/oauth-authorization-server", async (c) => {
   const origin = resolveOrigin(c.env, c.req.raw);
-  const response = await oauthServer(origin).fetch(
-    canonicalRequest(c),
-    c.env,
-    executionCtx(c),
-  );
+  const response = await (
+    await oauthServer(origin)
+  ).fetch(canonicalRequest(c), c.env, executionCtx(c));
   if (!response.ok) return response;
 
   const metadata = (await response.json()) as Record<string, unknown>;
@@ -260,9 +257,9 @@ oauthRoutes.get("/oauth/authorize", async (c) => {
     return renderSignInPage(c, normalized.appName, action);
   }
 
-  const consent = await oauthApi(c.env, origin).beginConsent(
-    normalized.request,
-  );
+  const consent = await (
+    await oauthApi(c.env, origin)
+  ).beginConsent(normalized.request);
   applyHeaders(c, consent.headers);
   return renderConsent(
     c,
@@ -293,7 +290,7 @@ oauthRoutes.post("/oauth/authorize", async (c) => {
     return errorPage(c, "This authorization request is missing its handle.");
   }
 
-  const api = oauthApi(c.env, origin);
+  const api = await oauthApi(c.env, origin);
   try {
     if (action === "deny") {
       const denied = await api.denyConsent(c.req.raw, handle, {
@@ -325,8 +322,9 @@ oauthRoutes.post("/oauth/authorize", async (c) => {
       "Copy this code back into the client.",
     );
   } catch (error) {
-    if (error instanceof AuthorizationError) {
-      return errorPage(c, error.description);
+    const authorizationError = await getOAuthAuthorizationError(error);
+    if (authorizationError != null) {
+      return errorPage(c, authorizationError.description);
     }
     throw error;
   }
@@ -411,7 +409,9 @@ async function formEncodedRequest(request: Request): Promise<Request> {
 
 async function handleTokenRequest(c: Context<AppEnv>): Promise<Response> {
   const origin = resolveOrigin(c.env, c.req.raw);
-  const response = await oauthServer(origin).fetch(
+  const response = await (
+    await oauthServer(origin)
+  ).fetch(
     await formEncodedRequest(canonicalRequest(c)),
     c.env,
     executionCtx(c),
@@ -426,7 +426,9 @@ oauthRoutes.post("/oauth/revoke", async (c) => {
   const origin = resolveOrigin(c.env, c.req.raw);
   const url = canonicalUrl(c);
   url.pathname = "/oauth/token";
-  const response = await oauthServer(origin).fetch(
+  const response = await (
+    await oauthServer(origin)
+  ).fetch(
     await formEncodedRequest(new Request(url, c.req.raw)),
     c.env,
     executionCtx(c),

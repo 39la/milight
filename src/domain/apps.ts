@@ -74,7 +74,9 @@ export async function registerApp(
 
   let client;
   try {
-    client = await oauthApi(env, origin).createClient({
+    client = await (
+      await oauthApi(env, origin)
+    ).createClient({
       clientName: input.name,
       redirectUris: input.redirectUris,
     });
