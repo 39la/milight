@@ -3,11 +3,14 @@ import {
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
 import type { FileRecord } from "../../db/tables/files.ts";
+import type { UserRecord } from "../../db/tables/users.ts";
 import type { NotificationView, PostView } from "../../domain/views.ts";
 import { MISSKEY_POLICIES } from "./policies.ts";
 import {
   serializeNote,
   serializeUser,
+  type MisskeyDriveFile,
+  type MisskeyNote,
   type MisskeyUser,
 } from "./serializers.ts";
 
@@ -16,7 +19,7 @@ import {
  */
 
 /** `DriveFile` as embedded in notes and returned by `drive/files/*`. */
-export function presentDriveFile(file: FileRecord): Record<string, unknown> {
+export function presentDriveFile(file: FileRecord): MisskeyDriveFile {
   return {
     id: file.id,
     createdAt: file.created_at,
@@ -53,7 +56,7 @@ export function presentUserWithoutCounts(view: {
   return serializeUser(view.actor, EMPTY_MISSKEY_COUNTS, view.profile);
 }
 
-export function presentNote(view: PostView): Record<string, unknown> {
+export function presentNote(view: PostView): MisskeyNote {
   return serializeNote(
     view.post,
     presentUserWithoutCounts({ actor: view.actor }),
@@ -75,7 +78,7 @@ export function presentNote(view: PostView): Record<string, unknown> {
   );
 }
 
-export function presentNotes(views: PostView[]): Record<string, unknown>[] {
+export function presentNotes(views: PostView[]): MisskeyNote[] {
   return views.map((view) => presentNote(view));
 }
 
@@ -202,6 +205,7 @@ export function presentMe(
   isAdmin: boolean,
   achievements: Array<{ name: string; unlocked_at: string }> = [],
   memo: string | null = null,
+  profile: UserRecord | null = null,
 ): Record<string, unknown> {
   return {
     ...user,
@@ -216,6 +220,10 @@ export function presentMe(
     isCat: user.isCat,
     isDeleted: false,
     memo,
+    noCrawle: profile?.no_crawle === 1,
+    preventAiLearning: profile?.prevent_ai_learning === 1,
+    isExplorable: profile == null ? true : profile.is_explorable === 1,
+    hideOnlineStatus: profile?.hide_online_status === 1,
     twoFactorEnabled: false,
     securityKeysList: [],
     policies: MISSKEY_POLICIES,

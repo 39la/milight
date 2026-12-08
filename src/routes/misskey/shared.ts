@@ -55,6 +55,7 @@ export async function mePayload(
     user.is_admin === 1,
     achievements,
     memo,
+    user,
   );
 }
 
