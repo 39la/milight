@@ -3,19 +3,16 @@ import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import type { ActorRecord } from "./actors.ts";
 import { orm } from "./client.ts";
 import type { FileRecord } from "./files.ts";
-import type { ReactionSummary } from "./emoji-reactions.ts";
-import type { PostEngagementCounts } from "./reactions.ts";
+import { groupPostFiles, selectPostFiles, type PostFileRow } from "./files.ts";
 import {
-  actors,
-  announces,
-  bookmarks,
-  favourites,
-  files,
-  note_files,
-  post_tags,
-  posts,
-  reactions,
-} from "./schema.ts";
+  selectReactions,
+  summarizeReactionRows,
+  type ReactionRow,
+  type ReactionSummary,
+} from "./emoji-reactions.ts";
+import type { PostEngagementCounts } from "./engagement.ts";
+import { groupPostTags, selectPostTags, type PostTagRow } from "./tags.ts";
+import { actors, announces, bookmarks, favourites, posts } from "./schema.ts";
 import type { PostRecord } from "./posts.ts";
 
 /**
@@ -215,71 +212,20 @@ export async function loadPostViewRelations(
     );
   }
 
-  add(
-    client.select().from(post_tags).where(inArray(post_tags.post_id, postIds)),
-    (rows) => {
-      for (const row of rows as Array<{ post_id: string; tag: string }>) {
-        const list = out.tags.get(row.post_id) ?? [];
-        list.push(row.tag);
-        out.tags.set(row.post_id, list);
-      }
-    },
-  );
+  add(selectPostTags(client, postIds), (rows) => {
+    out.tags = groupPostTags(rows as PostTagRow[]);
+  });
 
-  add(
-    client
-      .select({
-        postId: reactions.post_id,
-        reaction: reactions.reaction,
-        actorId: reactions.actor_id,
-      })
-      .from(reactions)
-      .where(inArray(reactions.post_id, postIds)),
-    (rows) => {
-      for (const row of rows as Array<{
-        postId: string;
-        reaction: string;
-        actorId: string;
-      }>) {
-        const summary =
-          out.reactions.get(row.postId) ??
-          ({
-            count: 0,
-            byEmoji: {},
-            myReaction: null,
-          } satisfies ReactionSummary);
-        summary.count += 1;
-        summary.byEmoji[row.reaction] =
-          (summary.byEmoji[row.reaction] ?? 0) + 1;
-        if (
-          input.viewerActorId != null &&
-          row.actorId === input.viewerActorId
-        ) {
-          summary.myReaction = row.reaction;
-        }
-        out.reactions.set(row.postId, summary);
-      }
-    },
-  );
+  add(selectReactions(client, postIds), (rows) => {
+    out.reactions = summarizeReactionRows(
+      rows as ReactionRow[],
+      input.viewerActorId,
+    );
+  });
 
-  add(
-    client
-      .select({ postId: note_files.post_id, file: files })
-      .from(note_files)
-      .innerJoin(files, eq(note_files.file_id, files.id))
-      .where(inArray(note_files.post_id, postIds))
-      .orderBy(note_files.post_id, note_files.position),
-    (rows) => {
-      for (const row of rows as Array<{
-        postId: string;
-        file: FileRecord;
-      }>) {
-        const list = out.files.get(row.postId) ?? [];
-        list.push(row.file);
-        out.files.set(row.postId, list);
-      }
-    },
-  );
+  add(selectPostFiles(client, postIds), (rows) => {
+    out.files = groupPostFiles(rows as PostFileRow[]);
+  });
 
   const results = (await client.batch(
     statements as unknown as Parameters<typeof client.batch>[0],

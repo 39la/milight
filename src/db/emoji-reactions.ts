@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
-import { orm } from "./client.ts";
+import { orm, type Database } from "./client.ts";
 import { reactions } from "./schema.ts";
 
 /**
@@ -71,14 +71,15 @@ export interface ReactionSummary {
   myReaction: string | null;
 }
 
-/** Reaction counts plus the viewer's own reaction, for a page of notes. */
-export async function summarizeReactions(
-  db: D1Database,
-  postIds: string[],
-  viewerActorId: string | null,
-): Promise<Map<string, ReactionSummary>> {
-  if (postIds.length === 0) return new Map();
-  const rows = await orm(db)
+export interface ReactionRow {
+  postId: string;
+  reaction: string;
+  actorId: string;
+}
+
+/** Query builder for a page of posts; use it inside `batch()`. */
+export function selectReactions(client: Database, postIds: string[]) {
+  return client
     .select({
       postId: reactions.post_id,
       reaction: reactions.reaction,
@@ -86,7 +87,13 @@ export async function summarizeReactions(
     })
     .from(reactions)
     .where(inArray(reactions.post_id, postIds));
+}
 
+/** Groups reaction rows into per-note summaries. */
+export function summarizeReactionRows(
+  rows: ReactionRow[],
+  viewerActorId: string | null,
+): Map<string, ReactionSummary> {
   const out = new Map<string, ReactionSummary>();
   for (const row of rows) {
     const summary =
@@ -100,6 +107,17 @@ export async function summarizeReactions(
     out.set(row.postId, summary);
   }
   return out;
+}
+
+/** Reaction counts plus the viewer's own reaction, for a page of notes. */
+export async function summarizeReactions(
+  db: D1Database,
+  postIds: string[],
+  viewerActorId: string | null,
+): Promise<Map<string, ReactionSummary>> {
+  if (postIds.length === 0) return new Map();
+  const rows = await selectReactions(orm(db), postIds);
+  return summarizeReactionRows(rows, viewerActorId);
 }
 
 export async function listNoteReactions(

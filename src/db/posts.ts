@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm";
 
 import { orm } from "./client.ts";
+import type { PageIds } from "./pagination.ts";
 import { actors, note_files, post_tags, posts } from "./schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
@@ -39,11 +40,7 @@ export interface NewPost {
   updated_at: string;
 }
 
-export interface PostPageOptions {
-  limit: number;
-  maxId?: string;
-  sinceId?: string;
-}
+export type PostPageOptions = PageIds;
 
 export async function findPostById(
   db: D1Database,
@@ -61,6 +58,16 @@ export async function findPostByUri(
   return (
     (await orm(db).select().from(posts).where(eq(posts.uri, uri)).get()) ?? null
   );
+}
+
+/** Finds posts by id as a map, for batched page loads. */
+export async function findPostsByIds(
+  db: D1Database,
+  ids: string[],
+): Promise<Map<string, PostRecord>> {
+  if (ids.length === 0) return new Map();
+  const rows = await orm(db).select().from(posts).where(inArray(posts.id, ids));
+  return new Map(rows.map((row) => [row.id, row]));
 }
 
 export async function insertPost(

@@ -119,7 +119,8 @@ export async function loadStats(db: D1Database) {
 }
 
 import type { NotificationRecord } from "../../db/notifications.ts";
-import { findPostsByIds, type AnnounceWithPost } from "../../db/reactions.ts";
+import type { AnnounceWithPost } from "../../db/announces.ts";
+import { findPostsByIds } from "../../db/posts.ts";
 import {
   presentNotes,
   presentGroupedNotifications,

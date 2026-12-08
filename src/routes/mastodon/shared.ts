@@ -24,7 +24,7 @@ import {
   type ActorRecord,
 } from "../../db/actors.ts";
 import { findPostById, type PostRecord } from "../../db/posts.ts";
-import { viewerStateForPosts } from "../../db/reactions.ts";
+import { viewerStateForPosts } from "../../db/engagement.ts";
 import { findUserByUsername, type UserRecord } from "../../db/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateRequest, type AuthSession } from "../../lib/auth.ts";

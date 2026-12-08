@@ -19,7 +19,7 @@ import {
   listFollowerActors,
   listFollowingActors,
 } from "../../db/follows.ts";
-import { listAnnouncesByActors } from "../../db/reactions.ts";
+import { listAnnouncesByActors } from "../../db/announces.ts";
 import { listPostsByActor } from "../../db/posts.ts";
 import { findUserByUsername, updateUserProfile } from "../../db/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";

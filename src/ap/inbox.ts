@@ -31,12 +31,14 @@ import {
 import { createNotification } from "../domain/notifications.ts";
 import {
   addAnnounce,
-  addFavourite,
   findAnnounceByUri,
-  findFavouriteByUri,
   removeAnnounce,
+} from "../db/announces.ts";
+import {
+  addFavourite,
+  findFavouriteByUri,
   removeFavourite,
-} from "../db/reactions.ts";
+} from "../db/favourites.ts";
 import {
   acceptFollowByUri,
   deleteFollowByUri,

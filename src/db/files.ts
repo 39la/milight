@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 
-import { orm } from "./client.ts";
-import { files } from "./schema.ts";
+import { orm, type Database } from "./client.ts";
+import { files, note_files } from "./schema.ts";
 import { insertSchemas, parseRow } from "./validation.ts";
 
 export type FileRecord = typeof files.$inferSelect;
@@ -63,6 +63,32 @@ export async function findFilesByIds(
 }
 
 /** Files attached to each post, in attachment order. */
+export interface PostFileRow {
+  postId: string;
+  file: FileRecord;
+}
+
+/** Query builder for attached files; use it inside `batch()`. */
+export function selectPostFiles(client: Database, postIds: string[]) {
+  return client
+    .select({ postId: note_files.post_id, file: files })
+    .from(note_files)
+    .innerJoin(files, eq(note_files.file_id, files.id))
+    .where(inArray(note_files.post_id, postIds))
+    .orderBy(note_files.post_id, note_files.position);
+}
+
+/** Groups attached files by post id, preserving position order. */
+export function groupPostFiles(rows: PostFileRow[]): Map<string, FileRecord[]> {
+  const byPost = new Map<string, FileRecord[]>();
+  for (const row of rows) {
+    const list = byPost.get(row.postId) ?? [];
+    list.push(row.file);
+    byPost.set(row.postId, list);
+  }
+  return byPost;
+}
+
 export async function deleteFileById(
   db: D1Database,
   id: string,

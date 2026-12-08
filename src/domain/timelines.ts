@@ -9,7 +9,7 @@ import {
   listAnnouncesByActors,
   listPublicAnnounces,
   type AnnounceWithPost,
-} from "../db/reactions.ts";
+} from "../db/announces.ts";
 
 /**
  * Timelines that need more than one query. Single-source timelines stay in the

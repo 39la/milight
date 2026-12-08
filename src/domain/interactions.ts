@@ -16,16 +16,10 @@ import {
 } from "../db/follows.ts";
 import { createNotification } from "./notifications.ts";
 import { findPostById, type PostRecord } from "../db/posts.ts";
-import type { AnnounceRecord } from "../db/reactions.ts";
-import {
-  addAnnounce,
-  addBookmark,
-  addFavourite,
-  findAnnounce,
-  removeAnnounce,
-  removeBookmark,
-  removeFavourite,
-} from "../db/reactions.ts";
+import type { AnnounceRecord } from "../db/announces.ts";
+import { addAnnounce, findAnnounce, removeAnnounce } from "../db/announces.ts";
+import { addFavourite, removeFavourite } from "../db/favourites.ts";
+import { addBookmark, removeBookmark } from "../db/bookmarks.ts";
 import type { UserRecord } from "../db/users.ts";
 import { runWithBackground, type Background } from "../lib/background.ts";
 import type { Env } from "../env.ts";

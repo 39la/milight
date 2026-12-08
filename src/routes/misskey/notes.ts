@@ -35,13 +35,13 @@ import {
   listRepliesToActor,
   type PostRecord,
 } from "../../db/posts.ts";
-import { findPostsByIds } from "../../db/reactions.ts";
 import {
   findAnnounceById,
   listAnnouncesByPost,
-  findFavourite,
   listPublicAnnounces,
-} from "../../db/reactions.ts";
+} from "../../db/announces.ts";
+import { findFavourite } from "../../db/favourites.ts";
+import { findPostsByIds } from "../../db/posts.ts";
 import { listPostIdsByTag, extractTags } from "../../db/tags.ts";
 import { findFilesByIds } from "../../db/files.ts";
 import { summarizeReactions } from "../../db/emoji-reactions.ts";

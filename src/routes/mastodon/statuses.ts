@@ -13,8 +13,8 @@ import {
   listAncestors,
   listDescendantTree,
 } from "../../db/posts.ts";
-import { findAnnounce, findAnnounceById } from "../../db/reactions.ts";
-import { listPostActors } from "../../db/reactions.ts";
+import { findAnnounce, findAnnounceById } from "../../db/announces.ts";
+import { listPostActors } from "../../db/engagement.ts";
 import {
   bookmarkPost,
   favouritePost,

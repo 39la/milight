@@ -28,11 +28,9 @@ import {
 } from "../../db/notifications.ts";
 import { listPostsByActor } from "../../db/posts.ts";
 import { findVisiblePost } from "../../domain/visibility.ts";
-import {
-  findPostsByIds,
-  listAnnouncesByActors,
-  listFavouritePosts,
-} from "../../db/reactions.ts";
+import { listAnnouncesByActors } from "../../db/announces.ts";
+import { listFavouritePosts } from "../../db/favourites.ts";
+import { findPostsByIds } from "../../db/posts.ts";
 import { listReactedPostIds } from "../../db/emoji-reactions.ts";
 import { findUserById, listUsers, updateUserProfile } from "../../db/users.ts";
 import { findFileById } from "../../db/files.ts";
