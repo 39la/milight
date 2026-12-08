@@ -1,0 +1,1183 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { app } from "../../src/app.ts";
+import type { UserRecord } from "../../src/db/tables/users.ts";
+import {
+  resetDb,
+  seedAccessToken,
+  seedLocalActor,
+  seedRemotePost,
+  seedUser,
+} from "../helpers/db.ts";
+
+/**
+ * M5: Misskey P0 endpoints.
+ *
+ * Misskey clients post JSON with the token in the `i` field, so the helper
+ * does the same. Reads are allowed without it.
+ */
+
+interface MisskeyNote {
+  id: string;
+  text: string | null;
+  cw: string | null;
+  userId: string;
+  visibility: string;
+  reactionCount: number;
+  reactions: Record<string, number>;
+  myReaction: string | null;
+  renoteCount: number;
+  repliesCount: number;
+  replyId: string | null;
+  renoteId: string | null;
+  renote: MisskeyNote | null;
+}
+
+async function call<T = unknown>(
+  path: string,
+  body: Record<string, unknown> = {},
+  token?: string,
+): Promise<{ status: number; body: T }> {
+  const response = await app.request(
+    `/api/${path}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(token == null ? body : { ...body, i: token }),
+    },
+    env,
+  );
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: (text === "" ? null : JSON.parse(text)) as T,
+  };
+}
+
+let alice: UserRecord;
+let bob: UserRecord;
+let aliceToken: string;
+let bobToken: string;
+
+beforeEach(async () => {
+  await resetDb(env.DB);
+  alice = await seedUser(env.DB, { username: "alice", displayName: "Alice" });
+  bob = await seedUser(env.DB, { username: "bob", displayName: "Bob" });
+  await seedLocalActor(env.DB, alice);
+  await seedLocalActor(env.DB, bob);
+  aliceToken = await seedAccessToken(
+    env.DB,
+    alice.id,
+    "read:account write:notes",
+  );
+  bobToken = await seedAccessToken(env.DB, bob.id, "read:account write:notes");
+});
+
+async function createNote(
+  token: string,
+  text: string,
+  extra: Record<string, unknown> = {},
+): Promise<MisskeyNote> {
+  const { status, body } = await call<{ createdNote: MisskeyNote }>(
+    "notes/create",
+    { text, ...extra },
+    token,
+  );
+  expect(status).toBe(200);
+  return body.createdNote;
+}
+
+describe("instance endpoints", () => {
+  it("serves meta and stats", async () => {
+    const meta = await call<{ name: string; features: unknown }>("meta");
+    expect(meta.status).toBe(200);
+    expect(meta.body.name).toBe("FedifaaS");
+
+    expect((await call<{ notesCount: number }>("stats")).body.notesCount).toBe(
+      0,
+    );
+  });
+});
+
+describe("i", () => {
+  it("returns the authenticated user and updates the profile", async () => {
+    const me = await call<{ id: string; username: string }>(
+      "i",
+      {},
+      aliceToken,
+    );
+    expect(me.status).toBe(200);
+    expect(me.body.username).toBe("alice");
+
+    const updated = await call<{ name: string; description: string }>(
+      "i/update",
+      { name: "Alice A", description: "hello" },
+      aliceToken,
+    );
+    expect(updated.body.name).toBe("Alice A");
+    expect(updated.body.description).toBe("hello");
+  });
+
+  it("requires authentication", async () => {
+    expect((await call("i")).status).toBe(401);
+  });
+});
+
+describe("notes", () => {
+  it("creates, reads, and deletes a note", async () => {
+    const note = await createNote(aliceToken, "hello misskey #topic");
+    expect(note.text).toBe("hello misskey #topic");
+
+    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    expect(shown.body.id).toBe(note.id);
+
+    const local = await call<MisskeyNote[]>("notes/local-timeline");
+    expect(local.body.map((item) => item.id)).toContain(note.id);
+
+    const deleted = await call("notes/delete", { noteId: note.id }, aliceToken);
+    expect(deleted.status).toBe(200);
+    expect((await call("notes/show", { noteId: note.id })).status).toBe(404);
+  });
+
+  it("returns mentions, replies, children, and conversation", async () => {
+    const parent = await createNote(aliceToken, "parent post");
+    const reply = await createNote(bobToken, "@alice hi", {
+      replyId: parent.id,
+    });
+
+    const mentions = await call<MisskeyNote[]>(
+      "notes/mentions",
+      {},
+      aliceToken,
+    );
+    expect(mentions.body.map((item) => item.id)).toContain(reply.id);
+
+    const replies = await call<MisskeyNote[]>("notes/replies", {}, aliceToken);
+    expect(replies.body.map((item) => item.id)).toContain(reply.id);
+
+    const children = await call<MisskeyNote[]>("notes/children", {
+      noteId: parent.id,
+    });
+    expect(children.body.map((item) => item.id)).toContain(reply.id);
+
+    const conversation = await call<MisskeyNote[]>("notes/conversation", {
+      noteId: reply.id,
+    });
+    // Misskey returns the reply chain (ancestors), nearest parent first.
+    expect(conversation.body.map((item) => item.id)).toEqual([parent.id]);
+  });
+
+  it("supports home and hybrid timelines", async () => {
+    const note = await createNote(aliceToken, "timeline note");
+    await call("following/create", { userId: alice.id }, bobToken);
+
+    const home = await call<MisskeyNote[]>("notes/timeline", {}, bobToken);
+    expect(home.body.map((item) => item.id)).toContain(note.id);
+
+    const hybrid = await call<MisskeyNote[]>(
+      "notes/hybrid-timeline",
+      {},
+      bobToken,
+    );
+    expect(hybrid.body.map((item) => item.id)).toContain(note.id);
+  });
+});
+
+describe("reactions and favourites", () => {
+  it("adds and removes a reaction with a notification", async () => {
+    const note = await createNote(aliceToken, "react to me");
+    const created = await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+    expect(created.status).toBe(200);
+
+    const shown = await call<MisskeyNote>(
+      "notes/show",
+      { noteId: note.id },
+      bobToken,
+    );
+    expect(shown.body.reactionCount).toBe(1);
+    expect(shown.body.reactions).toEqual({ "👍": 1 });
+    expect(shown.body.myReaction).toBe("👍");
+
+    const list = await call<Array<{ type: string }>>("notes/reactions", {
+      noteId: note.id,
+    });
+    expect(list.body.map((item) => item.type)).toEqual(["👍"]);
+
+    const notifications = await call<Array<{ type: string; reaction: string }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    expect(
+      notifications.body.find((item) => item.type === "reaction")?.reaction,
+    ).toBe("👍");
+
+    await call("notes/reactions/delete", { noteId: note.id }, bobToken);
+    const after = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    expect(after.body.reactionCount).toBe(0);
+  });
+
+  it("favourites and lists favourites", async () => {
+    const note = await createNote(aliceToken, "favourite me");
+    await call("notes/favorites/create", { noteId: note.id }, bobToken);
+
+    const favorites = await call<MisskeyNote[]>("i/favorites", {}, bobToken);
+    expect(favorites.body.map((item) => item.id)).toContain(note.id);
+
+    await call("notes/favorites/delete", { noteId: note.id }, bobToken);
+    const after = await call<MisskeyNote[]>("i/favorites", {}, bobToken);
+    expect(after.body).toEqual([]);
+  });
+});
+
+describe("renotes", () => {
+  it("creates and removes a renote", async () => {
+    const note = await createNote(aliceToken, "renote me");
+    const renoted = await call<{ createdNote: MisskeyNote }>(
+      "notes/create",
+      { renoteId: note.id },
+      bobToken,
+    );
+    expect(renoted.body.createdNote.id).not.toBe(note.id);
+    expect(renoted.body.createdNote.renoteId).toBe(note.id);
+
+    const renotes = await call<Array<{ renoteId: string }>>("notes/renotes", {
+      noteId: note.id,
+    });
+    expect(renotes.body.map((item) => item.renoteId)).toEqual([note.id]);
+
+    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    expect(shown.body.renoteCount).toBe(1);
+
+    await call("notes/unrenote", { noteId: note.id }, bobToken);
+    const after = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    expect(after.body.renoteCount).toBe(0);
+  });
+});
+
+describe("following and users", () => {
+  it("follows, lists, and reports the relation", async () => {
+    const followed = await call<{ id: string }>(
+      "following/create",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(followed.body.id).toBe(alice.id);
+
+    const list = await call<Array<{ id: string }>>(
+      "following/list",
+      {},
+      bobToken,
+    );
+    expect(list.body.map((item) => item.id)).toContain(alice.id);
+
+    const relation = await call<{ isFollowing: boolean; isFollowed: boolean }>(
+      "users/relation",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(relation.body.isFollowing).toBe(true);
+    expect(relation.body.isFollowed).toBe(false);
+
+    await call("following/delete", { userId: alice.id }, bobToken);
+    const after = await call<{ isFollowing: boolean }>(
+      "users/relation",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(after.body.isFollowing).toBe(false);
+  });
+
+  it("returns users, notes, followers, and reacted notes", async () => {
+    const note = await createNote(aliceToken, "reacted note");
+    await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "⭐" },
+      bobToken,
+    );
+    await call("following/create", { userId: alice.id }, bobToken);
+
+    const users = await call<Array<{ id: string }>>("users");
+    expect(users.body.map((item) => item.id)).toContain(alice.id);
+
+    const show = await call<{ username: string }>("users/show", {
+      username: "alice",
+    });
+    expect(show.body.username).toBe("alice");
+
+    const notes = await call<MisskeyNote[]>("users/notes", {
+      userId: alice.id,
+    });
+    expect(notes.body.map((item) => item.id)).toContain(note.id);
+
+    const followers = await call<Array<{ id: string }>>("users/followers", {
+      userId: alice.id,
+    });
+    expect(followers.body.map((item) => item.id)).toContain(bob.id);
+
+    const reactions = await call<MisskeyNote[]>("users/reactions", {
+      userId: bob.id,
+    });
+    expect(reactions.body.map((item) => item.id)).toContain(note.id);
+  });
+});
+
+describe("notifications and hashtags", () => {
+  it("marks notifications read and flushes them", async () => {
+    await call("following/create", { userId: alice.id }, bobToken);
+
+    const unread = await call<Array<{ isRead: boolean }>>(
+      "i/notifications",
+      {},
+      aliceToken,
+    );
+    expect(unread.body.some((item) => !item.isRead)).toBe(true);
+
+    await call("notifications/mark-all-as-read", {}, aliceToken);
+    const read = await call<Array<{ isRead: boolean }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    expect(read.body.every((item) => item.isRead)).toBe(true);
+
+    await call("notifications/flush", {}, aliceToken);
+    const empty = await call<unknown[]>("notifications", {}, aliceToken);
+    expect(empty.body).toEqual([]);
+  });
+
+  it("serves hashtag trend, search, show, and list", async () => {
+    await createNote(aliceToken, "hello #topic #fediverse");
+
+    const trend =
+      await call<Array<{ tag: string; noteCount: number }>>("hashtags/trend");
+    expect(trend.body.map((item) => item.tag)).toContain("topic");
+
+    const search = await call<string[]>("hashtags/search", { query: "top" });
+    expect(search.body).toContain("topic");
+
+    const show = await call<{ tag: string; noteCount: number }>(
+      "hashtags/show",
+      {
+        tag: "topic",
+      },
+    );
+    expect(show.body.noteCount).toBe(1);
+
+    const list = await call<string[]>("hashtags/list");
+    expect(list.body).toContain("fediverse");
+  });
+});
+
+describe("ap lookup", () => {
+  it("returns a note or user by URI", async () => {
+    const note = await createNote(aliceToken, "ap lookup");
+    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    const uri = (shown.body as unknown as { uri: string }).uri;
+
+    const noteObject = await call<{ type: string; object: MisskeyNote }>(
+      "ap/get",
+      { uri },
+    );
+    expect(noteObject.body.type).toBe("Note");
+    expect(noteObject.body.object.id).toBe(note.id);
+
+    const userObject = await call<{ type: string }>("ap/show", {
+      uri: `http://localhost:8787/users/alice`,
+    });
+    expect(userObject.body.type).toBe("User");
+  });
+});
+
+describe("note visibility", () => {
+  it("hides followers-only notes from non-followers", async () => {
+    const note = await createNote(aliceToken, "followers only", {
+      visibility: "followers",
+    });
+    expect((await call("notes/show", { noteId: note.id })).status).toBe(404);
+
+    await call("following/create", { userId: alice.id }, bobToken);
+    const shown = await call<MisskeyNote>(
+      "notes/show",
+      { noteId: note.id },
+      bobToken,
+    );
+    expect(shown.status).toBe(200);
+    expect(shown.body.id).toBe(note.id);
+  });
+
+  it("keeps specified notes to the author", async () => {
+    const note = await createNote(aliceToken, "direct", {
+      visibility: "specified",
+    });
+    expect(
+      (await call("notes/show", { noteId: note.id }, bobToken)).status,
+    ).toBe(404);
+    expect(
+      (await call("notes/show", { noteId: note.id }, aliceToken)).status,
+    ).toBe(200);
+  });
+
+  it("filters invisible replies out of children and conversation", async () => {
+    const parent = await createNote(aliceToken, "parent");
+    const secret = await createNote(bobToken, "secret reply", {
+      replyId: parent.id,
+      visibility: "specified",
+    });
+
+    const children = await call<MisskeyNote[]>("notes/children", {
+      noteId: parent.id,
+    });
+    expect(children.body.map((item) => item.id)).not.toContain(secret.id);
+
+    const conversation = await call<MisskeyNote[]>("notes/conversation", {
+      noteId: parent.id,
+    });
+    expect(conversation.body.map((item) => item.id)).not.toContain(secret.id);
+  });
+});
+
+describe("security: visibility and scopes", () => {
+  it("refuses writes without a write scope", async () => {
+    const readOnly = await seedAccessToken(env.DB, bob.id, "read:account");
+    const created = await call("notes/create", { text: "nope" }, readOnly);
+    expect(created.status).toBe(403);
+    expect((created.body as { error: { code: string } }).error.code).toBe(
+      "PERMISSION_DENIED",
+    );
+  });
+
+  it("refuses to renote an invisible note", async () => {
+    const note = await createNote(aliceToken, "secret", {
+      visibility: "followers",
+    });
+    const renoted = await call("notes/create", { renoteId: note.id }, bobToken);
+    expect(renoted.status).toBe(404);
+  });
+
+  it("rejects an unknown visibility", async () => {
+    const result = await call(
+      "notes/create",
+      {
+        text: "x",
+        visibility: "bogus",
+      },
+      aliceToken,
+    );
+    expect(result.status).toBe(400);
+  });
+
+  it("excludes home notes from local and global timelines", async () => {
+    const note = await createNote(aliceToken, "home only", {
+      visibility: "home",
+    });
+    const local = await call<MisskeyNote[]>("notes/local-timeline");
+    const global = await call<MisskeyNote[]>("notes/global-timeline");
+    expect(local.body.map((item) => item.id)).not.toContain(note.id);
+    expect(global.body.map((item) => item.id)).not.toContain(note.id);
+  });
+
+  it("rejects a reply to an invisible parent and inherits visibility", async () => {
+    const parent = await createNote(aliceToken, "parent", {
+      visibility: "followers",
+    });
+    const rejected = await call(
+      "notes/create",
+      { text: "reply", replyId: parent.id },
+      bobToken,
+    );
+    expect(rejected.status).toBe(404);
+
+    await call("following/create", { userId: alice.id }, bobToken);
+    const reply = await createNote(bobToken, "reply", {
+      replyId: parent.id,
+    });
+    expect(reply.visibility).toBe("followers");
+  });
+});
+
+describe("correctness: renotes, children, reactions, social", () => {
+  it("returns a renote Note from create and by id", async () => {
+    const original = await createNote(aliceToken, "original");
+    const renote = await createNote(bobToken, "", {
+      renoteId: original.id,
+    });
+    expect(renote.id).not.toBe(original.id);
+    expect(renote.renoteId).toBe(original.id);
+    expect(renote.renote?.id).toBe(original.id);
+
+    const shown = await call<MisskeyNote>("notes/show", {
+      noteId: renote.id,
+    });
+    expect(shown.body.renoteId).toBe(original.id);
+    expect(shown.body.renote?.id).toBe(original.id);
+
+    const renotes = await call<MisskeyNote[]>("notes/renotes", {
+      noteId: original.id,
+    });
+    expect(renotes.body.map((item) => item.id)).toEqual([renote.id]);
+    expect(renotes.body[0]!.renote?.id).toBe(original.id);
+  });
+
+  it("orders children newest first and pages by untilId", async () => {
+    const parent = await createNote(aliceToken, "parent");
+    const first = await createNote(bobToken, "first", {
+      replyId: parent.id,
+    });
+    const second = await createNote(bobToken, "second", {
+      replyId: parent.id,
+    });
+    const third = await createNote(bobToken, "third", {
+      replyId: parent.id,
+    });
+
+    const page = await call<MisskeyNote[]>("notes/children", {
+      noteId: parent.id,
+      limit: 2,
+    });
+    expect(page.body.map((item) => item.id)).toEqual([third.id, second.id]);
+
+    const next = await call<MisskeyNote[]>("notes/children", {
+      noteId: parent.id,
+      untilId: second.id,
+    });
+    expect(next.body.map((item) => item.id)).toEqual([first.id]);
+  });
+
+  it("rejects invalid reactions and does not duplicate notifications", async () => {
+    const note = await createNote(aliceToken, "react");
+    const invalid = await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "hello" },
+      bobToken,
+    );
+    expect(invalid.status).toBe(400);
+
+    const created = await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+    expect(created.status).toBe(200);
+    const again = await call<{ error: { code: string } }>(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+    expect(again.status).toBe(400);
+    expect(again.body.error.code).toBe("ALREADY_REACTED");
+
+    const notifications = await call<Array<{ type: string }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    expect(
+      notifications.body.filter((item) => item.type === "reaction"),
+    ).toHaveLength(1);
+  });
+
+  it("does not notify on a favourite", async () => {
+    const note = await createNote(aliceToken, "favourite");
+    await call("notes/favorites/create", { noteId: note.id }, bobToken);
+    const notifications = await call<Array<{ type: string }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    expect(notifications.body).toHaveLength(0);
+  });
+
+  it("rejects a duplicate follow with ALREADY_FOLLOWING", async () => {
+    await call("following/create", { userId: alice.id }, bobToken);
+    const again = await call<{ error: { code: string } }>(
+      "following/create",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(again.status).toBe(400);
+    expect(again.body.error.code).toBe("ALREADY_FOLLOWING");
+  });
+
+  it("marks a single notification as read", async () => {
+    await call("following/create", { userId: alice.id }, bobToken);
+    const notifications = await call<Array<{ id: string; isRead: boolean }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    const id = notifications.body[0]!.id;
+    const marked = await call(
+      "notifications/mark-as-read",
+      { notificationId: id },
+      aliceToken,
+    );
+    expect(marked.status).toBe(200);
+
+    const after = await call<Array<{ id: string; isRead: boolean }>>(
+      "notifications",
+      {},
+      aliceToken,
+    );
+    expect(after.body[0]!.isRead).toBe(true);
+  });
+
+  it("returns relation flags from users/show", async () => {
+    await call("following/create", { userId: alice.id }, bobToken);
+    const forBob = await call<{ isFollowing: boolean; isFollowed: boolean }>(
+      "users/show",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(forBob.body.isFollowing).toBe(true);
+    expect(forBob.body.isFollowed).toBe(false);
+
+    const forAlice = await call<{ isFollowing: boolean; isFollowed: boolean }>(
+      "users/show",
+      { userId: bob.id },
+      aliceToken,
+    );
+    expect(forAlice.body.isFollowing).toBe(false);
+    expect(forAlice.body.isFollowed).toBe(true);
+  });
+
+  it("counts reactions, replies, and renotes in stats", async () => {
+    const note = await createNote(aliceToken, "stats");
+    await createNote(bobToken, "reply", { replyId: note.id });
+    await createNote(bobToken, "", { renoteId: note.id });
+    await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+
+    const stats = await call<{
+      reactionsCount: number;
+      repliesCount: number;
+      renotesCount: number;
+    }>("stats");
+    expect(stats.body.reactionsCount).toBe(1);
+    expect(stats.body.repliesCount).toBe(1);
+    expect(stats.body.renotesCount).toBe(1);
+  });
+
+  it("keeps the viewer's specified notes in the hybrid timeline", async () => {
+    const note = await createNote(aliceToken, "specified", {
+      visibility: "specified",
+    });
+    const hybrid = await call<MisskeyNote[]>(
+      "notes/hybrid-timeline",
+      {},
+      aliceToken,
+    );
+    expect(hybrid.body.map((item) => item.id)).toContain(note.id);
+  });
+});
+
+describe("official Misskey client compatibility", () => {
+  it("includes the meta fields the client reads without guards", async () => {
+    const { body } = await call<{
+      clientOptions: Record<string, unknown>;
+      policies: Record<string, unknown>;
+      ads: unknown[];
+    }>("meta");
+    expect(body.clientOptions).toMatchObject({ entrancePageStyle: "classic" });
+    expect(body.policies).toMatchObject({ ltlAvailable: true });
+    expect(body.ads).toEqual([]);
+  });
+
+  it("returns MeDetailed fields and user policies", async () => {
+    const { body } = await call<{
+      policies: Record<string, unknown>;
+      unreadAnnouncements: unknown[];
+      achievements: unknown[];
+    }>("i", {}, aliceToken);
+    expect(body.policies).toMatchObject({ ltlAvailable: true });
+    expect(body.unreadAnnouncements).toEqual([]);
+    expect(body.achievements).toEqual([]);
+  });
+
+  it("stores registry entries per scope and key", async () => {
+    const scope = ["client", "settings"];
+    expect(
+      (
+        await call(
+          "i/registry/set",
+          { scope, key: "theme", value: { dark: true } },
+          aliceToken,
+        )
+      ).status,
+    ).toBe(204);
+
+    const get = await call<Record<string, unknown>>(
+      "i/registry/get",
+      { scope, key: "theme" },
+      aliceToken,
+    );
+    expect(get.status).toBe(200);
+    expect(get.body).toEqual({ dark: true });
+
+    const all = await call<Record<string, unknown>>(
+      "i/registry/get-all",
+      { scope },
+      aliceToken,
+    );
+    expect(all.body).toEqual({ theme: { dark: true } });
+
+    const keys = await call<string[]>("i/registry/keys", { scope }, aliceToken);
+    expect(keys.body).toEqual(["theme"]);
+
+    expect(
+      (await call("i/registry/remove", { scope, key: "theme" }, aliceToken))
+        .status,
+    ).toBe(204);
+    expect(
+      (await call("i/registry/get", { scope, key: "theme" }, aliceToken))
+        .status,
+    ).toBe(404);
+  });
+
+  it("keeps registry scopes isolated between accounts", async () => {
+    const scope = ["client", "settings"];
+    await call(
+      "i/registry/set",
+      { scope, key: "theme", value: "alice" },
+      aliceToken,
+    );
+    const bobView = await call<Record<string, unknown>>(
+      "i/registry/get-all",
+      { scope },
+      bobToken,
+    );
+    expect(bobView.body).toEqual({});
+  });
+
+  it("serves notifications-grouped as individual notifications", async () => {
+    const { status, body } = await call<unknown[]>(
+      "i/notifications-grouped",
+      {},
+      aliceToken,
+    );
+    expect(status).toBe(200);
+    expect(Array.isArray(body)).toBe(true);
+  });
+
+  it("returns an empty custom emoji collection", async () => {
+    const { status, body } = await call<{ emojis: unknown[] }>("emojis");
+    expect(status).toBe(200);
+    expect(body.emojis).toEqual([]);
+  });
+
+  it("answers hashtags/trend over GET", async () => {
+    const response = await app.request("/api/hashtags/trend", {}, env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([]);
+  });
+
+  it("records achievement claims and exposes them via i", async () => {
+    const claimed = await call(
+      "i/claim-achievement",
+      { name: "notes1" },
+      aliceToken,
+    );
+    expect(claimed.status).toBe(204);
+
+    const me = await call<{ achievements: Array<{ name: string }> }>(
+      "i",
+      {},
+      aliceToken,
+    );
+    expect(me.body.achievements.map((achievement) => achievement.name)).toEqual(
+      ["notes1"],
+    );
+  });
+});
+
+describe("Misskey discovery endpoints", () => {
+  it("groups consecutive reactions and renotes", async () => {
+    const carol = await seedUser(env.DB, { username: "carol" });
+    await seedLocalActor(env.DB, carol);
+    const carolToken = await seedAccessToken(
+      env.DB,
+      carol.id,
+      "read:account write:notes",
+    );
+
+    const note = await createNote(aliceToken, "group me");
+    await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+    await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "🎉" },
+      carolToken,
+    );
+    await call("notes/create", { renoteId: note.id }, bobToken);
+    await call("notes/create", { renoteId: note.id }, carolToken);
+
+    const grouped = await call<
+      Array<{
+        type: string;
+        note: { id: string };
+        reactions?: unknown[];
+        users?: unknown[];
+      }>
+    >("i/notifications-grouped", {}, aliceToken);
+
+    const reactionGroup = grouped.body.find(
+      (item) => item.type === "reaction:grouped",
+    );
+    expect(reactionGroup?.note.id).toBe(note.id);
+    expect(reactionGroup?.reactions).toHaveLength(2);
+
+    const renoteGroup = grouped.body.find(
+      (item) => item.type === "renote:grouped",
+    );
+    expect(renoteGroup?.note.id).toBe(note.id);
+    expect(renoteGroup?.users).toHaveLength(2);
+  });
+
+  it("serves the tag timeline", async () => {
+    const note = await createNote(aliceToken, "tagged #topic");
+    const result = await call<MisskeyNote[]>("notes/search-by-tag", {
+      tag: "topic",
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.map((item) => item.id)).toContain(note.id);
+  });
+
+  it("serves featured notes from public local posts", async () => {
+    const note = await createNote(aliceToken, "featured candidate");
+    const result = await call<MisskeyNote[]>("notes/featured");
+    expect(result.status).toBe(200);
+    expect(result.body.map((item) => item.id)).toContain(note.id);
+  });
+
+  it("suggests local users for pinned-users", async () => {
+    const result = await call<Array<{ username: string }>>("pinned-users");
+    expect(result.status).toBe(200);
+    expect(result.body.map((user) => user.username)).toEqual(
+      expect.arrayContaining(["alice", "bob"]),
+    );
+  });
+
+  it("lists known remote instances from actors", async () => {
+    await seedRemotePost(env.DB, {
+      username: "remote",
+      domain: "remote.example",
+      content: "hello from remote",
+    });
+
+    const result = await call<
+      Array<{ host: string; usersCount: number; notesCount: number }>
+    >("federation/instances", { limit: 10 });
+    expect(result.status).toBe(200);
+    expect(
+      result.body.find((instance) => instance.host === "remote.example"),
+    ).toMatchObject({ usersCount: 1, notesCount: 1 });
+  });
+});
+
+describe("profile fields and quotes", () => {
+  it("updates and exposes profile fields", async () => {
+    const updated = await call<Record<string, unknown>>(
+      "i/update",
+      {
+        name: "Alice A",
+        description: "hello",
+        location: "Tokyo",
+        birthday: "2000-01-02",
+        lang: "ja-JP",
+        fields: [{ name: "site", value: "https://example.com" }],
+        isCat: true,
+        isExplorable: false,
+        memo: "operator note",
+      },
+      aliceToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      name: "Alice A",
+      description: "hello",
+      location: "Tokyo",
+      birthday: "2000-01-02",
+      lang: "ja-JP",
+      isCat: true,
+      isExplorable: false,
+      memo: "operator note",
+      fields: [{ name: "site", value: "https://example.com" }],
+    });
+
+    const shown = await call<Record<string, unknown>>("users/show", {
+      userId: alice.id,
+    });
+    expect(shown.body).toMatchObject({
+      location: "Tokyo",
+      birthday: "2000-01-02",
+      fields: [{ name: "site", value: "https://example.com" }],
+    });
+  });
+
+  it("rejects an invalid birthday", async () => {
+    const result = await call(
+      "i/update",
+      { birthday: "not-a-date" },
+      aliceToken,
+    );
+    expect(result.status).toBe(400);
+  });
+
+  it("creates a quote note and keeps pure renotes separate", async () => {
+    const original = await createNote(aliceToken, "quote target");
+
+    const quote = await call<{
+      createdNote: MisskeyNote & { renoteId: string | null };
+    }>(
+      "notes/create",
+      { text: "quoting this", renoteId: original.id },
+      bobToken,
+    );
+    expect(quote.body.createdNote.renoteId).toBe(original.id);
+    expect(quote.body.createdNote.renote?.id).toBe(original.id);
+
+    const pure = await call<{ createdNote: MisskeyNote }>(
+      "notes/create",
+      { renoteId: original.id },
+      bobToken,
+    );
+    expect(pure.body.createdNote.renote?.id).toBe(original.id);
+
+    const renotes = await call<MisskeyNote[]>("notes/renotes", {
+      noteId: original.id,
+    });
+    expect(renotes.body.map((note) => note.id)).toContain(
+      quote.body.createdNote.id,
+    );
+  });
+
+  it("returns reaction diffs for show-partial-bulk", async () => {
+    const note = await createNote(aliceToken, "partial bulk");
+    await call(
+      "notes/reactions/create",
+      { noteId: note.id, reaction: "👍" },
+      bobToken,
+    );
+
+    const result = await call<
+      Array<{ id: string; reactions: Record<string, number> }>
+    >("notes/show-partial-bulk", { noteIds: [note.id, "missing"] });
+    expect(result.status).toBe(200);
+    expect(result.body).toHaveLength(1);
+    expect(result.body[0]).toMatchObject({
+      id: note.id,
+      reactions: { "👍": 1 },
+    });
+  });
+
+  it("reports favourite state for notes/state", async () => {
+    const note = await createNote(aliceToken, "state check");
+    await call("notes/favorites/create", { noteId: note.id }, bobToken);
+
+    const result = await call<{ isFavorited: boolean; isMutedThread: boolean }>(
+      "notes/state",
+      { noteId: note.id },
+      bobToken,
+    );
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ isFavorited: true, isMutedThread: false });
+  });
+
+  it("serves achievements for a user", async () => {
+    await call("i/claim-achievement", { name: "notes1" }, aliceToken);
+    const result = await call<Array<{ name: string }>>("users/achievements", {
+      userId: alice.id,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.map((achievement) => achievement.name)).toContain(
+      "notes1",
+    );
+  });
+
+  it("returns profile activity charts", async () => {
+    await createNote(aliceToken, "chart note");
+    await call("following/create", { userId: alice.id }, bobToken);
+
+    const notes = await call<{
+      diffs: {
+        normal: number[];
+        reply: number[];
+        renote: number[];
+        withFile: number[];
+      };
+    }>("charts/user/notes", { userId: alice.id, limit: 7 });
+    expect(notes.status).toBe(200);
+    expect(notes.body.diffs.normal).toHaveLength(7);
+    expect(notes.body.diffs.normal.at(-1)).toBeGreaterThanOrEqual(1);
+
+    const following = await call<{
+      local: { followers: { inc: number[] } };
+    }>("charts/user/following", { userId: alice.id, limit: 7 });
+    expect(following.status).toBe(200);
+    expect(following.body.local.followers.inc.at(-1)).toBe(1);
+  });
+});
+
+describe("request validation (valibot)", () => {
+  it("rejects an oversized note", async () => {
+    const result = await call(
+      "notes/create",
+      { text: "a".repeat(5001) },
+      aliceToken,
+    );
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+
+  it("requires text or a renote target", async () => {
+    const result = await call("notes/create", {}, aliceToken);
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+
+  it("requires a tag for search-by-tag", async () => {
+    const result = await call("notes/search-by-tag", {});
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+
+  it("requires a userId for profile charts", async () => {
+    const result = await call("charts/user/notes", {});
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+
+  it("rejects too many profile fields", async () => {
+    const result = await call(
+      "i/update",
+      {
+        fields: Array.from({ length: 17 }, (_, index) => ({
+          name: `f${index}`,
+          value: "v",
+        })),
+      },
+      aliceToken,
+    );
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+});
+
+describe("timelines, notifications, and note filters", () => {
+  it("merges pure renotes into timelines", async () => {
+    const original = await createNote(aliceToken, "boost target");
+    const boost = await call<{ createdNote: { id: string } }>(
+      "notes/create",
+      { renoteId: original.id },
+      bobToken,
+    );
+
+    const timeline = await call<
+      Array<{
+        id: string;
+        text: string | null;
+        renoteId: string | null;
+        renote: MisskeyNote | null;
+      }>
+    >("notes/local-timeline");
+    expect(
+      timeline.body.find((note) => note.id === boost.body.createdNote.id),
+    ).toMatchObject({
+      text: null,
+      renoteId: original.id,
+      renote: { id: original.id },
+    });
+  });
+
+  it("creates reply, quote, and mention notifications", async () => {
+    const original = await createNote(aliceToken, "notification base");
+    const reply = await createNote(bobToken, "@alice reply", {
+      replyId: original.id,
+    });
+    const quote = await createNote(bobToken, "quote text", {
+      renoteId: original.id,
+    });
+    const mention = await createNote(bobToken, "@alice mention only");
+
+    const notifications = await call<
+      Array<{ type: string; note: MisskeyNote | null }>
+    >("i/notifications", { limit: 50 }, aliceToken);
+    expect(notifications.status).toBe(200);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "reply" && item.note?.id === reply.id,
+      ),
+    ).toBe(true);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "quote" && item.note?.id === quote.id,
+      ),
+    ).toBe(true);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "mention" && item.note?.id === mention.id,
+      ),
+    ).toBe(true);
+  });
+
+  it("filters the notes list by reply, renote, local, and host", async () => {
+    const normal = await createNote(aliceToken, "normal list note");
+    const reply = await createNote(bobToken, "reply list note", {
+      replyId: normal.id,
+    });
+    const quote = await createNote(bobToken, "quote list note", {
+      renoteId: normal.id,
+    });
+    const remote = await seedRemotePost(env.DB, {
+      username: "remote",
+      domain: "remote.example",
+      content: "remote list note",
+    });
+
+    const replies = await call<MisskeyNote[]>("notes", { reply: true });
+    expect(replies.body.map((note) => note.id)).toContain(reply.id);
+    expect(replies.body.map((note) => note.id)).not.toContain(normal.id);
+
+    const nonReplies = await call<MisskeyNote[]>("notes", { reply: false });
+    expect(nonReplies.body.map((note) => note.id)).toContain(normal.id);
+    expect(nonReplies.body.map((note) => note.id)).not.toContain(reply.id);
+
+    const quotes = await call<MisskeyNote[]>("notes", { renote: true });
+    expect(quotes.body.map((note) => note.id)).toContain(quote.id);
+
+    const remoteNotes = await call<MisskeyNote[]>("notes", {
+      host: "remote.example",
+    });
+    expect(remoteNotes.body.map((note) => note.id)).toContain(remote.post.id);
+
+    const localNotes = await call<Array<{ user: { host: string | null } }>>(
+      "notes",
+      { local: true },
+    );
+    expect(localNotes.body.every((note) => note.user.host == null)).toBe(true);
+
+    const withFiles = await call<MisskeyNote[]>("notes", { withFiles: true });
+    expect(withFiles.body).toEqual([]);
+  });
+});

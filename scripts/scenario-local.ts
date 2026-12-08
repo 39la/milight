@@ -14,6 +14,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { createActorKeyJwks } from "../test/helpers/actor-keys.ts";
+import {
+  createTestPasskey,
+  registrationResponse,
+} from "../test/helpers/webauthn.ts";
+
 interface StepResult {
   step: string;
   ms: number;
@@ -26,6 +32,8 @@ const flag = (name: string): string | undefined => {
   return index === -1 ? undefined : args[index + 1];
 };
 const url = (flag("--url") ?? "http://localhost:8787").replace(/\/$/, "");
+const origin = new URL(url).origin;
+const rpId = new URL(url).hostname;
 const iterations = Number(flag("--iterations") ?? 10);
 const profile = args.includes("--profile");
 const outDir = flag("--out") ?? ".saqula/metrics";
@@ -113,9 +121,29 @@ async function runIteration(
   results: StepResult[],
 ): Promise<void> {
   const username = `loop_${runId}_${index}`;
+  const passkey = await createTestPasskey(rpId);
+  const keys = await createActorKeyJwks();
 
+  const optionsResponse = await timed(results, "signup-options", () =>
+    post("/login/register/options", { username, name: username }),
+  );
+  if (optionsResponse.status !== 200) {
+    throw new Error(
+      `signup options failed: ${JSON.stringify(optionsResponse.body)}`,
+    );
+  }
+  const options = optionsResponse.body.options as { challenge: string };
+  const registration = await registrationResponse(passkey, {
+    challenge: options.challenge,
+    origin,
+  });
   const signup = await timed(results, "signup", () =>
-    post("/api/signup", { username }),
+    post("/login/register/verify", {
+      id: optionsResponse.body.id,
+      response: registration,
+      name: username,
+      keys,
+    }),
   );
   if (signup.status !== 200) {
     throw new Error(`signup failed: ${JSON.stringify(signup.body)}`);
