@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { html, raw } from "hono/html";
+import { NONCE } from "hono/secure-headers";
 
 import type { AppEnv } from "../types.ts";
 import { layout } from "./layout.ts";
@@ -11,6 +12,12 @@ import { layout } from "./layout.ts";
  * `@simplewebauthn/server` to the `ArrayBuffer` shapes `navigator.credentials`
  * expects. Verification always happens on the server.
  */
+
+/** Generates (or reuses) the CSP nonce for this response. */
+function nonceOf(c: Context<AppEnv>): string {
+  NONCE(c, "script-src");
+  return c.get("secureHeadersNonce") ?? "";
+}
 
 /** Rejects absolute URLs so `return_to` cannot become an open redirect. */
 export function safeReturnTo(value: unknown): string {
@@ -181,6 +188,7 @@ export function renderSignInPage(
     /</g,
     "\\u003c",
   );
+  const nonce = nonceOf(c);
   return c.html(
     layout(
       "Sign in",
@@ -189,10 +197,10 @@ export function renderSignInPage(
         <p>This instance signs in with passkeys only.</p>
         <p><button id="signin" type="button">Sign in with a passkey</button></p>
         <p id="status" role="alert"></p>
-        <script type="application/json" id="signin-config">
+        <script type="application/json" id="signin-config" nonce="${nonce}">
           ${raw(config)}
         </script>
-        <script>
+        <script nonce="${nonce}">
           ${raw(SIGN_IN_SCRIPT)};
         </script>`,
     ),
@@ -207,6 +215,7 @@ export function renderSignInPage(
  * does not carry a token.
  */
 export function renderPasskeyRegistrationPage(c: Context<AppEnv>) {
+  const nonce = nonceOf(c);
   return c.html(
     layout(
       "Register a passkey",
@@ -226,7 +235,7 @@ export function renderPasskeyRegistrationPage(c: Context<AppEnv>) {
           <p><button type="submit">Register passkey</button></p>
         </form>
         <p id="status" role="alert"></p>
-        <script>
+        <script nonce="${nonce}">
           ${raw(REGISTER_SCRIPT)};
         </script>`,
     ),

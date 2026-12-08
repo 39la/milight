@@ -3,9 +3,12 @@ import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { cache } from "hono/cache";
 import { cors } from "hono/cors";
+import { csrf } from "hono/csrf";
+import { etag } from "hono/etag";
 import { requestId } from "hono/request-id";
-import { secureHeaders } from "hono/secure-headers";
+import { NONCE, secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
+import type { MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import {
@@ -48,6 +51,13 @@ export function createApp(): App {
     }),
   );
 
+  // Global headers, but without CORP: this Worker deliberately serves
+  // cross-origin API clients. Browser-only pages get a stricter policy below.
+  app.use(
+    "*",
+    secureHeaders({ crossOriginResourcePolicy: false, overwrite: false }),
+  );
+
   // Fediverse clients run on their own origin and call the instance directly
   // (Elk from elk.zone, Misskey clients from wherever they are hosted). They
   // authenticate with an `Authorization` header, never cookies, so a wildcard
@@ -63,6 +73,50 @@ export function createApp(): App {
   app.use("/api/*", clientCors);
   app.use("/.well-known/*", clientCors);
   app.use("/nodeinfo/*", clientCors);
+
+  // Hono's etag builds a fresh 304 response, so CORS headers set before the
+  // handler are lost. Re-apply them only for conditional hits.
+  const corsAfterEtag: MiddlewareHandler<AppEnv> = async (c, next) => {
+    await next();
+    if (c.res.status === 304 && c.req.header("origin") != null) {
+      c.header("Access-Control-Allow-Origin", "*");
+      c.header("Access-Control-Expose-Headers", "X-Request-Id");
+    }
+  };
+  app.use("/api/*", corsAfterEtag);
+  app.use("/.well-known/*", corsAfterEtag);
+  app.use("/nodeinfo/*", corsAfterEtag);
+
+  // Browser-facing passkey/consent pages. Scripts carry a CSP nonce from
+  // `NONCE`; API responses never receive this policy.
+  const browserSecurity = secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      baseUri: ["'none'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      formAction: ["'self'"],
+      scriptSrc: ["'self'", NONCE],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"],
+    },
+    xFrameOptions: "DENY",
+    crossOriginEmbedderPolicy: false,
+  });
+  for (const path of [
+    "/login",
+    "/login/*",
+    "/miauth",
+    "/miauth/*",
+    "/oauth/authorize",
+  ]) {
+    app.use(path, browserSecurity);
+  }
+
+  // Revalidate GET responses after the outer CORS/security middleware so a
+  // 304 still carries those headers.
+  app.use("*", etag());
 
   // Public metadata is safe to cache at the edge. WebFinger changes when a
   // profile does, so it gets a shorter TTL than NodeInfo.
@@ -98,20 +152,12 @@ export function createApp(): App {
     }),
   );
 
-  // Browser-facing passkey/consent pages. API responses are intentionally not
-  // covered: `Cross-Origin-Resource-Policy: same-origin` would block the CORS
-  // clients above.
-  const browserSecurity = secureHeaders();
-  for (const path of [
-    "/login",
-    "/login/*",
-    "/miauth",
-    "/miauth/*",
-    "/oauth",
-    "/oauth/*",
-  ]) {
-    app.use(path, browserSecurity);
-  }
+  // Cookie-session browser forms only. JSON API requests are intentionally
+  // excluded: Hono's CSRF middleware ignores JSON, and `/api/*` is a CORS API
+  // with token auth rather than ambient cookies.
+  app.use("/login/*", csrf());
+  app.use("/miauth/*", csrf());
+  app.use("/oauth/authorize", csrf());
 
   app.route("/", createRoutes());
 

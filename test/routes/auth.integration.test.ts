@@ -41,7 +41,8 @@ async function request(
   init: RequestInit = {},
   customEnv: Env = env,
 ): Promise<Response> {
-  return await app.request(path, init, customEnv);
+  const url = path.startsWith("/") ? `${TEST_ORIGIN}${path}` : path;
+  return await app.request(url, init, customEnv);
 }
 
 async function json<T>(response: Response): Promise<T> {
@@ -60,6 +61,7 @@ function formInit(
 ): RequestInit {
   const headers = new Headers({
     "content-type": "application/x-www-form-urlencoded",
+    origin: TEST_ORIGIN,
   });
   if (cookie != null) headers.set("cookie", cookie);
   return {
