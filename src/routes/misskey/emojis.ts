@@ -6,10 +6,11 @@ import { misskeyError } from "../../api/misskey/errors.ts";
 import { readParams } from "../../api/misskey/params.ts";
 import {
   emojiAddSchema,
-  emojiNameSchema,
+  emojiCopySchema,
+  emojiNameBodySchema,
   emojiUpdateSchema,
 } from "../../api/misskey/schemas.ts";
-import { validate } from "../../api/validation.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
 import {
   deleteCustomEmoji,
   findCustomEmoji,
@@ -20,7 +21,6 @@ import {
 } from "../../db/emojis.ts";
 import { findFileById, insertFile } from "../../db/files.ts";
 import type { AuthSession } from "../../lib/auth.ts";
-import { stringValue } from "../../lib/http.ts";
 import { fileUrl, getMedia, mediaKey, putMedia } from "../../lib/media.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
@@ -104,143 +104,148 @@ emojiRoutes.get("/emoji", async (c) => {
   return c.json({ emojis: emoji == null ? [] : [presentEmoji(emoji)] });
 });
 
-emojiRoutes.post("/admin/emoji/add", async (c) => {
+emojiRoutes.post("/admin/emoji/add", misskeyJson(emojiAddSchema), async (c) => {
   const params = await readParams(c);
   const session = await requireAdmin(c, params);
   if (session instanceof Response) return session;
 
-  const parsed = validate(emojiAddSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const file = await findFileById(c.env.DB, parsed.value.fileId);
+  const input = c.req.valid("json");
+  const file = await findFileById(c.env.DB, input.fileId);
   if (file == null) {
     return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
   }
-  const name = parsed.value.name.replaceAll(":", "");
+  const name = input.name.replaceAll(":", "");
   const emoji = await upsertCustomEmoji(c.env.DB, {
     name,
     fileId: file.id,
-    category: parsed.value.category ?? null,
-    aliases: normalizeAliases(parsed.value.aliases).map((alias) =>
+    category: input.category ?? null,
+    aliases: normalizeAliases(input.aliases).map((alias) =>
       alias.replaceAll(":", ""),
     ),
-    license: parsed.value.license ?? null,
-    isSensitive: parsed.value.isSensitive ?? false,
-    localOnly: parsed.value.localOnly ?? false,
-    roleIds: parsed.value.roleIdsThatCanBeUsedThisEmojiAsReaction ?? [],
+    license: input.license ?? null,
+    isSensitive: input.isSensitive ?? false,
+    localOnly: input.localOnly ?? false,
+    roleIds: input.roleIdsThatCanBeUsedThisEmojiAsReaction ?? [],
     createdAt: new Date().toISOString(),
   });
   return c.json(presentEmoji({ ...emoji, url: file.url, type: file.type }));
 });
 
-emojiRoutes.post("/admin/emoji/update", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAdmin(c, params);
-  if (session instanceof Response) return session;
+emojiRoutes.post(
+  "/admin/emoji/update",
+  misskeyJson(emojiUpdateSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAdmin(c, params);
+    if (session instanceof Response) return session;
 
-  const parsed = validate(emojiUpdateSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const currentName = parsed.value.id ?? parsed.value.name;
-  if (currentName == null) {
-    return misskeyError(c, "INVALID_PARAM", "id or name is required.");
-  }
-  const nextName = parsed.value.id == null ? undefined : parsed.value.name;
+    const input = c.req.valid("json");
+    const currentName = input.id ?? input.name;
+    if (currentName == null) {
+      return misskeyError(c, "INVALID_PARAM", "id or name is required.");
+    }
+    const nextName = input.id == null ? undefined : input.name;
 
-  const fileId = parsed.value.fileId;
-  if (fileId != null) {
-    const file = await findFileById(c.env.DB, fileId);
-    if (file == null) {
+    const fileId = input.fileId;
+    if (fileId != null) {
+      const file = await findFileById(c.env.DB, fileId);
+      if (file == null) {
+        return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
+      }
+    }
+
+    const result = await updateCustomEmoji(c.env.DB, currentName, {
+      name: nextName,
+      fileId,
+      category: input.category,
+      aliases:
+        input.aliases === undefined
+          ? undefined
+          : normalizeAliases(input.aliases),
+      license: input.license,
+      isSensitive: input.isSensitive,
+      localOnly: input.localOnly,
+      roleIds: input.roleIdsThatCanBeUsedThisEmojiAsReaction,
+    });
+    if (!result.ok) {
+      if (result.reason === "duplicate_name") {
+        return misskeyError(
+          c,
+          "INVALID_PARAM",
+          "Emoji name already exists.",
+          400,
+        );
+      }
+      return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
+    }
+    const file = await findFileById(c.env.DB, result.emoji.file_id);
+    return c.json(
+      presentEmoji({
+        ...result.emoji,
+        url: file?.url ?? "",
+        type: file?.type ?? "image/png",
+      }),
+    );
+  },
+);
+
+emojiRoutes.post(
+  "/admin/emoji/copy",
+  misskeyJson(emojiCopySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAdmin(c, params);
+    if (session instanceof Response) return session;
+
+    const emoji = await findCustomEmoji(
+      c.env.DB,
+      c.req.valid("json").emojiId.replaceAll(":", ""),
+    );
+    if (emoji == null) {
+      return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
+    }
+    const source = await findFileById(c.env.DB, emoji.file_id);
+    if (source == null) {
       return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
     }
-  }
-
-  const result = await updateCustomEmoji(c.env.DB, currentName, {
-    name: nextName,
-    fileId,
-    category: parsed.value.category,
-    aliases:
-      parsed.value.aliases === undefined
-        ? undefined
-        : normalizeAliases(parsed.value.aliases),
-    license: parsed.value.license,
-    isSensitive: parsed.value.isSensitive,
-    localOnly: parsed.value.localOnly,
-    roleIds: parsed.value.roleIdsThatCanBeUsedThisEmojiAsReaction,
-  });
-  if (!result.ok) {
-    if (result.reason === "duplicate_name") {
-      return misskeyError(
-        c,
-        "INVALID_PARAM",
-        "Emoji name already exists.",
-        400,
-      );
+    const object = await getMedia(c.env, source.key);
+    if (object == null) {
+      return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
     }
-    return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
-  }
-  const file = await findFileById(c.env.DB, result.emoji.file_id);
-  return c.json(
-    presentEmoji({
-      ...result.emoji,
-      url: file?.url ?? "",
-      type: file?.type ?? "image/png",
-    }),
-  );
-});
 
-emojiRoutes.post("/admin/emoji/copy", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAdmin(c, params);
-  if (session instanceof Response) return session;
-
-  const emojiId = stringValue(params, "emojiId");
-  if (emojiId == null) {
-    return misskeyError(c, "INVALID_PARAM", "emojiId is required.");
-  }
-  const emoji = await findCustomEmoji(c.env.DB, emojiId.replaceAll(":", ""));
-  if (emoji == null) {
-    return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
-  }
-  const source = await findFileById(c.env.DB, emoji.file_id);
-  if (source == null) {
-    return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
-  }
-  const object = await getMedia(c.env, source.key);
-  if (object == null) {
-    return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
-  }
-
-  const id = ulid();
-  const key = mediaKey(id, source.name);
-  const bytes = new Uint8Array(await object.arrayBuffer());
-  await putMedia(c.env, key, bytes, source.type);
-  const origin = resolveOrigin(c.env, c.req.raw);
-  const file = await insertFile(c.env.DB, {
-    id,
-    userId: session.user.id,
-    name: source.name,
-    type: source.type,
-    size: source.size,
-    key,
-    url: fileUrl(origin, id),
-    isSensitive: source.is_sensitive === 1,
-    caption: source.caption,
-    width: source.width,
-    height: source.height,
-    createdAt: new Date().toISOString(),
-  });
-  const copied = await upsertCustomEmoji(c.env.DB, {
-    name: emoji.name,
-    fileId: file.id,
-    category: emoji.category,
-    aliases: emoji.aliases,
-    license: emoji.license,
-    isSensitive: emoji.is_sensitive === 1,
-    localOnly: emoji.local_only === 1,
-    roleIds: emoji.role_ids,
-    createdAt: new Date().toISOString(),
-  });
-  return c.json(presentEmoji({ ...copied, url: file.url, type: file.type }));
-});
+    const id = ulid();
+    const key = mediaKey(id, source.name);
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    await putMedia(c.env, key, bytes, source.type);
+    const origin = resolveOrigin(c.env, c.req.raw);
+    const file = await insertFile(c.env.DB, {
+      id,
+      userId: session.user.id,
+      name: source.name,
+      type: source.type,
+      size: source.size,
+      key,
+      url: fileUrl(origin, id),
+      isSensitive: source.is_sensitive === 1,
+      caption: source.caption,
+      width: source.width,
+      height: source.height,
+      createdAt: new Date().toISOString(),
+    });
+    const copied = await upsertCustomEmoji(c.env.DB, {
+      name: emoji.name,
+      fileId: file.id,
+      category: emoji.category,
+      aliases: emoji.aliases,
+      license: emoji.license,
+      isSensitive: emoji.is_sensitive === 1,
+      localOnly: emoji.local_only === 1,
+      roleIds: emoji.role_ids,
+      createdAt: new Date().toISOString(),
+    });
+    return c.json(presentEmoji({ ...copied, url: file.url, type: file.type }));
+  },
+);
 
 export const emojiAdminV2Routes = new Hono<AppEnv>();
 emojiAdminV2Routes.post("/list", async (c) => {
@@ -254,18 +259,20 @@ emojiAdminV2Routes.post("/list", async (c) => {
   });
 });
 
-emojiRoutes.post("/admin/emoji/delete", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAdmin(c, params);
-  if (session instanceof Response) return session;
-  const parsed = validate(emojiNameSchema, params.name);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const deleted = await deleteCustomEmoji(c.env.DB, parsed.value);
-  if (!deleted) {
-    return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
-  }
-  return c.json({});
-});
+emojiRoutes.post(
+  "/admin/emoji/delete",
+  misskeyJson(emojiNameBodySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAdmin(c, params);
+    if (session instanceof Response) return session;
+    const deleted = await deleteCustomEmoji(c.env.DB, c.req.valid("json").name);
+    if (!deleted) {
+      return misskeyError(c, "NO_SUCH_EMOJI", "No such emoji.", 404);
+    }
+    return c.json({});
+  },
+);
 
 emojiRoutes.post("/admin/emoji/delete-bulk", async (c) => {
   const params = await readParams(c);

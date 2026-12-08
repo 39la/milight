@@ -7,11 +7,11 @@ import {
   notesSearchSchema,
   notePartialBulkSchema,
   notesByTagSchema,
+  noteReactionCreateSchema,
   noteStateSchema,
 } from "../../api/misskey/schemas.ts";
-import { validate } from "../../api/validation.ts";
+import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
 import {
-  isValidReaction,
   parseNoteId,
   parsePagination,
   parseVisibility,
@@ -69,7 +69,6 @@ import {
   findVisiblePost,
 } from "../../domain/visibility.ts";
 import { assertNever } from "../../lib/errors.ts";
-import { stringValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   optionalActorId,
@@ -92,14 +91,12 @@ export const noteRoutes = new Hono<AppEnv>();
 
 // TODO: `poll` and `visibleUserIds` are also ignored.
 // TODO: `fileIds` is ignored; media upload is not implemented.
-noteRoutes.post("/notes/create", async (c) => {
+noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
   const params = await readParams(c);
   const auth = await requireWriteAuth(c, params);
   if (auth instanceof Response) return auth;
 
-  const parsed = validate(noteCreateSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const input = parsed.value;
+  const input = c.req.valid("json");
   const visibility =
     input.visibility == null ? undefined : parseVisibility(input.visibility);
   if (visibility === "invalid") {
@@ -223,39 +220,39 @@ noteRoutes.post("/notes/show", async (c) => {
  * `/notes/show-partial-bulk`. The client asks for reaction diffs after a
  * timeline refresh. Notes that no longer exist are dropped.
  */
-noteRoutes.post("/notes/show-partial-bulk", async (c) => {
-  const params = await readParams(c);
-  const parsed = validate(notePartialBulkSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const noteIds = parsed.value.noteIds;
+noteRoutes.post(
+  "/notes/show-partial-bulk",
+  misskeyJson(notePartialBulkSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const noteIds = c.req.valid("json").noteIds;
 
-  const viewer = await optionalActorId(c, params);
-  const byId = await findPostsByIds(c.env.DB, noteIds);
-  const ids = noteIds.filter((id) => {
-    const post = byId.get(id);
-    return post != null && post.deleted_at == null;
-  });
-  const reactions = await summarizeReactions(c.env.DB, ids, viewer);
-  return c.json(
-    ids.map((id) => ({
-      id,
-      reactions: reactions.get(id)?.byEmoji ?? {},
-      reactionEmojis: {},
-    })),
-  );
-});
+    const viewer = await optionalActorId(c, params);
+    const byId = await findPostsByIds(c.env.DB, noteIds);
+    const ids = noteIds.filter((id) => {
+      const post = byId.get(id);
+      return post != null && post.deleted_at == null;
+    });
+    const reactions = await summarizeReactions(c.env.DB, ids, viewer);
+    return c.json(
+      ids.map((id) => ({
+        id,
+        reactions: reactions.get(id)?.byEmoji ?? {},
+        reactionEmojis: {},
+      })),
+    );
+  },
+);
 
 /** `/notes/state`: viewer-specific favourite / thread-mute flags. */
-noteRoutes.post("/notes/state", async (c) => {
+noteRoutes.post("/notes/state", misskeyJson(noteStateSchema), async (c) => {
   const params = await readParams(c);
   const auth = await requireActorSession(c, params);
   if (auth instanceof Response) return auth;
 
-  const parsed = validate(noteStateSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
   const note = await findVisiblePost(
     c.env.DB,
-    parsed.value.noteId,
+    c.req.valid("json").noteId,
     auth.actor.id,
   );
   if (note == null) {
@@ -270,12 +267,10 @@ noteRoutes.post("/notes/state", async (c) => {
   });
 });
 
-noteRoutes.post("/notes", async (c) => {
+noteRoutes.post("/notes", misskeyJson(notesSearchSchema), async (c) => {
   const params = await readParams(c);
   const viewer = await optionalActorId(c, params);
-  const parsed = validate(notesSearchSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const input = parsed.value;
+  const input = c.req.valid("json");
   const localOnly = input.localOnly === true || input.local === true;
 
   // Media and polls are not implemented: only the "none" side is meaningful.
@@ -422,13 +417,11 @@ noteRoutes.post("/notes/featured", featuredNotes);
 noteRoutes.get("/notes/featured", featuredNotes);
 
 /** `/notes/search-by-tag`: the tag timeline. */
-async function notesByTag(c: Context<AppEnv>) {
-  const params = await readParams(c);
-  const parsed = validate(notesByTagSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const input = parsed.value;
-
-  const viewer = await optionalActorId(c, params);
+async function notesByTag(
+  c: Context<AppEnv>,
+  input: import("valibot").InferOutput<typeof notesByTagSchema>,
+) {
+  const viewer = await optionalActorId(c, await readParams(c));
   const ids = await listPostIdsByTag(c.env.DB, input.tag, {
     limit: Math.min(Math.max(input.limit ?? 20, 1), 100),
     maxId: input.untilId,
@@ -442,8 +435,12 @@ async function notesByTag(c: Context<AppEnv>) {
   return c.json(await renderNotes(c, posts, viewer));
 }
 
-noteRoutes.post("/notes/search-by-tag", notesByTag);
-noteRoutes.get("/notes/search-by-tag", notesByTag);
+noteRoutes.post("/notes/search-by-tag", misskeyJson(notesByTagSchema), (c) =>
+  notesByTag(c, c.req.valid("json")),
+);
+noteRoutes.get("/notes/search-by-tag", misskeyQuery(notesByTagSchema), (c) =>
+  notesByTag(c, c.req.valid("query")),
+);
 
 noteRoutes.post("/notes/mentions", async (c) => {
   const params = await readParams(c);
@@ -493,36 +490,33 @@ noteRoutes.post("/notes/reactions", async (c) => {
   return c.json(views.map((view) => presentReaction(view)));
 });
 
-noteRoutes.post("/notes/reactions/create", async (c) => {
-  const params = await readParams(c);
-  const auth = await requireWriteAuth(c, params);
-  if (auth instanceof Response) return auth;
+noteRoutes.post(
+  "/notes/reactions/create",
+  misskeyJson(noteReactionCreateSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const auth = await requireWriteAuth(c, params);
+    if (auth instanceof Response) return auth;
 
-  const reaction = stringValue(params, "reaction");
-  if (reaction == null || !isValidReaction(reaction)) {
-    return misskeyError(c, "INVALID_PARAM", "Invalid reaction.");
-  }
-  const noteId = parseNoteId(params);
-  if (noteId == null) {
-    return misskeyError(c, "INVALID_PARAM", "noteId is required.");
-  }
-  const note = await findVisiblePost(c.env.DB, noteId, auth.actor.id);
-  if (note == null) {
-    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
-  }
+    const input = c.req.valid("json");
+    const note = await findVisiblePost(c.env.DB, input.noteId, auth.actor.id);
+    if (note == null) {
+      return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    }
 
-  const changed = await setNoteReaction(
-    c.env,
-    auth.user,
-    auth.actor,
-    note,
-    reaction,
-  );
-  if (!changed) {
-    return misskeyError(c, "ALREADY_REACTED", "Already reacted.", 400);
-  }
-  return c.json({});
-});
+    const changed = await setNoteReaction(
+      c.env,
+      auth.user,
+      auth.actor,
+      note,
+      input.reaction,
+    );
+    if (!changed) {
+      return misskeyError(c, "ALREADY_REACTED", "Already reacted.", 400);
+    }
+    return c.json({});
+  },
+);
 
 noteRoutes.post("/notes/reactions/delete", async (c) => {
   const params = await readParams(c);

@@ -413,7 +413,9 @@ describe("L2-15 error envelopes", () => {
       body: "{not json",
     });
     expect(response.status).toBe(400);
-    expect(await json(response)).toEqual({ error: "invalid JSON body" });
+    expect(await json(response)).toEqual({
+      error: "Malformed JSON in request body",
+    });
     expect(response.headers.get("x-request-id")).toBeTruthy();
   });
 

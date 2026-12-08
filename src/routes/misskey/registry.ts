@@ -15,7 +15,7 @@ import {
   registryQuerySchema,
   registrySetSchema,
 } from "../../api/misskey/schemas.ts";
-import { validate } from "../../api/validation.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
 
 /**
  * Misskey's account registry (`i/registry/*`).
@@ -27,22 +27,21 @@ import { validate } from "../../api/validation.ts";
 
 export const registryRoutes = new Hono<AppEnv>();
 
-function parseQuery(params: Record<string, unknown>) {
-  const parsed = validate(registryQuerySchema, params);
-  return parsed.ok ? parsed.value : { scope: [], key: undefined };
-}
+registryRoutes.post(
+  "/i/registry/get-all",
+  misskeyJson(registryQuerySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
 
-registryRoutes.post("/i/registry/get-all", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-
-  const { scope } = parseQuery(params);
-  const items = await listRegistryItems(c.env.DB, session.user.id, scope);
-  const out: Record<string, unknown> = {};
-  for (const item of items) out[item.key] = item.value;
-  return c.json(out);
-});
+    const { scope } = c.req.valid("json");
+    const items = await listRegistryItems(c.env.DB, session.user.id, scope);
+    const out: Record<string, unknown> = {};
+    for (const item of items) out[item.key] = item.value;
+    return c.json(out);
+  },
+);
 
 registryRoutes.post("/i/registry/scopes-with-domain", async (c) => {
   const params = await readParams(c);
@@ -53,75 +52,99 @@ registryRoutes.post("/i/registry/scopes-with-domain", async (c) => {
   return c.json(scopes.map((scope) => ({ scope, domain: null })));
 });
 
-registryRoutes.post("/i/registry/keys", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
+registryRoutes.post(
+  "/i/registry/keys",
+  misskeyJson(registryQuerySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
 
-  const { scope } = parseQuery(params);
-  const items = await listRegistryItems(c.env.DB, session.user.id, scope);
-  return c.json(items.map((item) => item.key));
-});
+    const { scope } = c.req.valid("json");
+    const items = await listRegistryItems(c.env.DB, session.user.id, scope);
+    return c.json(items.map((item) => item.key));
+  },
+);
 
-registryRoutes.post("/i/registry/get", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
+registryRoutes.post(
+  "/i/registry/get",
+  misskeyJson(registryQuerySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
 
-  const { key, scope } = parseQuery(params);
-  if (key == null) return misskeyError(c, "INVALID_PARAM", "key is required.");
+    const { key, scope } = c.req.valid("json");
+    if (key == null)
+      return misskeyError(c, "INVALID_PARAM", "key is required.");
 
-  const item = await findRegistryItem(c.env.DB, session.user.id, scope, key);
-  if (item == null) return misskeyError(c, "NO_SUCH_KEY", "No such key.", 404);
-  return c.json(item.value);
-});
+    const item = await findRegistryItem(c.env.DB, session.user.id, scope, key);
+    if (item == null)
+      return misskeyError(c, "NO_SUCH_KEY", "No such key.", 404);
+    return c.json(item.value);
+  },
+);
 
-registryRoutes.post("/i/registry/get-detail", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
+registryRoutes.post(
+  "/i/registry/get-detail",
+  misskeyJson(registryQuerySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
 
-  const { key, scope } = parseQuery(params);
-  if (key == null) return misskeyError(c, "INVALID_PARAM", "key is required.");
+    const { key, scope } = c.req.valid("json");
+    if (key == null)
+      return misskeyError(c, "INVALID_PARAM", "key is required.");
 
-  const item = await findRegistryItem(c.env.DB, session.user.id, scope, key);
-  if (item == null) return misskeyError(c, "NO_SUCH_KEY", "No such key.", 404);
-  return c.json({ updatedAt: item.updated_at, value: item.value });
-});
+    const item = await findRegistryItem(c.env.DB, session.user.id, scope, key);
+    if (item == null)
+      return misskeyError(c, "NO_SUCH_KEY", "No such key.", 404);
+    return c.json({ updatedAt: item.updated_at, value: item.value });
+  },
+);
 
-registryRoutes.post("/i/registry/set", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-  const denied = requireWriteScope(c, session);
-  if (denied != null) return denied;
+registryRoutes.post(
+  "/i/registry/set",
+  misskeyJson(registrySetSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const denied = requireWriteScope(c, session);
+    if (denied != null) return denied;
 
-  const parsed = validate(registrySetSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  if (!("value" in params)) {
-    return misskeyError(c, "INVALID_PARAM", "value is required.");
-  }
+    if (!("value" in params)) {
+      return misskeyError(c, "INVALID_PARAM", "value is required.");
+    }
 
-  await setRegistryItem(
-    c.env.DB,
-    session.user.id,
-    parsed.value.scope,
-    parsed.value.key,
-    parsed.value.value,
-  );
-  return c.body(null, 204);
-});
+    const input = c.req.valid("json");
+    await setRegistryItem(
+      c.env.DB,
+      session.user.id,
+      input.scope,
+      input.key,
+      input.value,
+    );
+    return c.body(null, 204);
+  },
+);
 
-registryRoutes.post("/i/registry/remove", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-  const denied = requireWriteScope(c, session);
-  if (denied != null) return denied;
+registryRoutes.post(
+  "/i/registry/remove",
+  misskeyJson(registryQuerySchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const denied = requireWriteScope(c, session);
+    if (denied != null) return denied;
 
-  const { key, scope } = parseQuery(params);
-  if (key == null) return misskeyError(c, "INVALID_PARAM", "key is required.");
+    const { key, scope } = c.req.valid("json");
+    if (key == null)
+      return misskeyError(c, "INVALID_PARAM", "key is required.");
 
-  await removeRegistryItem(c.env.DB, session.user.id, scope, key);
-  return c.body(null, 204);
-});
+    await removeRegistryItem(c.env.DB, session.user.id, scope, key);
+    return c.body(null, 204);
+  },
+);

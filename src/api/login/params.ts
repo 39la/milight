@@ -1,69 +1,52 @@
+import { sValidator } from "@hono/standard-validator";
 import * as v from "valibot";
 
-import { isRecord } from "../../lib/http.ts";
+import { formatStandardIssues } from "../validation.ts";
 
 /**
- * Registration request parameters.
+ * Registration and passkey request schemas.
  *
- * These functions only extract shape. Username rules and conflict checks stay
- * in the route/domain.
+ * These endpoints are JSON-only browser APIs, so `vValidator` can own both the
+ * parse and the 400 response. Username rules and conflict checks stay in the
+ * route/domain.
  */
 
-const passkeyOptionsSchema = v.object({
-  username: v.optional(v.string(), ""),
-  name: v.optional(v.nullable(v.string())),
+export const passkeyOptionsSchema = v.object({
+  username: v.optional(
+    v.pipe(
+      v.string(),
+      v.transform((value) => value.replace(/^@/, "").toLowerCase()),
+    ),
+    "",
+  ),
+  name: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
 });
 
-export interface PasskeyOptionsInput {
-  username: string;
-  name: string | null;
-}
+export const passkeyRegistrationSchema = v.object({
+  id: v.pipe(v.string(), v.minLength(1)),
+  response: v.record(v.string(), v.unknown()),
+  name: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
+});
 
-export function parsePasskeyOptionsInput(
-  values: Record<string, unknown>,
-): PasskeyOptionsInput {
-  const parsed = v.safeParse(passkeyOptionsSchema, values);
-  const input = parsed.success ? parsed.output : { username: "", name: null };
-  return {
-    username: input.username.replace(/^@/, "").toLowerCase(),
-    name: input.name == null ? null : input.name.slice(0, 100),
-  };
-}
+export const signInOptionsSchema = v.object({
+  return_to: v.optional(v.nullable(v.string())),
+});
 
-export type PasskeyRegistrationInputError =
-  | "missing_challenge_id"
-  | "missing_response";
+export const signInVerifySchema = v.object({
+  id: v.pipe(v.string(), v.minLength(1)),
+  response: v.pipe(
+    v.record(v.string(), v.unknown()),
+    v.check((value) => typeof value.id === "string", "missing response"),
+  ),
+});
 
-export type PasskeyRegistrationInput =
-  | {
-      ok: true;
-      challengeId: string;
-      response: Record<string, unknown>;
-      name: string | null;
+export function loginJson<T extends v.GenericSchema>(schema: T) {
+  return sValidator("json", schema, (result, c) => {
+    if (!result.success) {
+      return c.json(
+        { error: formatStandardIssues(result.error)[0] ?? "invalid request" },
+        400,
+      );
     }
-  | { ok: false; reason: PasskeyRegistrationInputError };
-
-const passkeyRegistrationSchema = v.object({
-  id: v.optional(v.string()),
-  response: v.optional(v.unknown()),
-  name: v.optional(v.nullable(v.string())),
-});
-
-export function parsePasskeyRegistrationInput(
-  values: Record<string, unknown>,
-): PasskeyRegistrationInput {
-  const parsed = v.safeParse(passkeyRegistrationSchema, values);
-  const input = parsed.success ? parsed.output : {};
-  if (input.id == null || input.id === "") {
-    return { ok: false, reason: "missing_challenge_id" };
-  }
-  if (!isRecord(input.response)) {
-    return { ok: false, reason: "missing_response" };
-  }
-  return {
-    ok: true,
-    challengeId: input.id,
-    response: input.response,
-    name: input.name == null ? null : input.name.slice(0, 100),
-  };
+  });
 }

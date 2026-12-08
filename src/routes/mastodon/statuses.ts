@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import * as v from "valibot";
-import { mastodonStatusCreateSchema } from "../../api/mastodon/schemas.ts";
+import {
+  mastodonStatusCreateSchema,
+  mastodonStatusUpdateSchema,
+} from "../../api/mastodon/schemas.ts";
 import { validate } from "../../api/validation.ts";
 
 import { mastodonError } from "../../api/mastodon/errors.ts";
@@ -26,12 +29,7 @@ import {
   editLocalPost,
 } from "../../domain/posts.ts";
 import { publishNote } from "../../api/streaming.ts";
-import {
-  booleanValue,
-  optionalString,
-  readRequestObject,
-  stringValue,
-} from "../../lib/http.ts";
+import { readRequestObject } from "../../lib/http.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import {
   sendPostCreate,
@@ -223,15 +221,18 @@ statusesRoutes.put("/:id", async (c) => {
   const post = await requirePost(c, c.req.param("id") ?? "");
   if (post instanceof Response) return post;
   const values = await readRequestObject(c);
+  const parsedInput = validate(mastodonStatusUpdateSchema, values);
+  if (!parsedInput.ok) {
+    return mastodonError(c, "invalid_request", parsedInput.message, 422);
+  }
   const edited = await editLocalPost(c.env.DB, post.id, auth.actor.id, {
-    content: stringValue(values, "status") ?? post.content_source ?? "",
+    content: parsedInput.value.status ?? post.content_source ?? "",
     // Absent fields keep their current value; present-but-empty clears them.
     summary:
       "spoiler_text" in values
-        ? (optionalString(values, "spoiler_text") ?? "")
+        ? (parsedInput.value.spoiler_text ?? "")
         : undefined,
-    sensitive:
-      "sensitive" in values ? booleanValue(values.sensitive) : undefined,
+    sensitive: "sensitive" in values ? parsedInput.value.sensitive : undefined,
   });
   if (!edited.ok) {
     if (edited.reason === "not_found") {

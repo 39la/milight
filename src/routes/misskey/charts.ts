@@ -1,9 +1,7 @@
 import { Hono } from "hono";
 
-import { misskeyError } from "../../api/misskey/errors.ts";
 import { userChartSchema } from "../../api/misskey/schemas.ts";
-import { validate } from "../../api/validation.ts";
-import { readParams } from "../../api/misskey/params.ts";
+import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
 import { loadUserFollowingChart, loadUserNoteChart } from "../../db/charts.ts";
 import type { AppEnv } from "../../types.ts";
 
@@ -15,33 +13,35 @@ import type { AppEnv } from "../../types.ts";
  */
 export const chartRoutes = new Hono<AppEnv>();
 
-async function userNotes(c: import("hono").Context<AppEnv>) {
-  const params = await readParams(c);
-  const parsed = validate(userChartSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+type UserChartInput = import("valibot").InferOutput<typeof userChartSchema>;
+
+async function userNotes(
+  c: import("hono").Context<AppEnv>,
+  input: UserChartInput,
+) {
   return c.json({
-    diffs: await loadUserNoteChart(
-      c.env.DB,
-      parsed.value.userId,
-      parsed.value.limit ?? 50,
-    ),
+    diffs: await loadUserNoteChart(c.env.DB, input.userId, input.limit ?? 50),
   });
 }
 
-async function userFollowing(c: import("hono").Context<AppEnv>) {
-  const params = await readParams(c);
-  const parsed = validate(userChartSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
+async function userFollowing(
+  c: import("hono").Context<AppEnv>,
+  input: UserChartInput,
+) {
   return c.json(
-    await loadUserFollowingChart(
-      c.env.DB,
-      parsed.value.userId,
-      parsed.value.limit ?? 50,
-    ),
+    await loadUserFollowingChart(c.env.DB, input.userId, input.limit ?? 50),
   );
 }
 
-chartRoutes.post("/charts/user/notes", userNotes);
-chartRoutes.get("/charts/user/notes", userNotes);
-chartRoutes.post("/charts/user/following", userFollowing);
-chartRoutes.get("/charts/user/following", userFollowing);
+chartRoutes.post("/charts/user/notes", misskeyJson(userChartSchema), (c) =>
+  userNotes(c, c.req.valid("json")),
+);
+chartRoutes.get("/charts/user/notes", misskeyQuery(userChartSchema), (c) =>
+  userNotes(c, c.req.valid("query")),
+);
+chartRoutes.post("/charts/user/following", misskeyJson(userChartSchema), (c) =>
+  userFollowing(c, c.req.valid("json")),
+);
+chartRoutes.get("/charts/user/following", misskeyQuery(userChartSchema), (c) =>
+  userFollowing(c, c.req.valid("query")),
+);

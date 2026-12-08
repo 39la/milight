@@ -6,8 +6,9 @@ import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
 import {
   iUpdateSchema,
   notificationsQuerySchema,
+  userIdBodySchema,
 } from "../../api/misskey/schemas.ts";
-import { validate } from "../../api/validation.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
 import { numberValue } from "../../lib/http.ts";
 import {
   parsePagination,
@@ -37,7 +38,6 @@ import { findUserById, listUsers, updateUserProfile } from "../../db/users.ts";
 import { findFileById } from "../../db/files.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
-import { stringValue } from "../../lib/http.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
@@ -109,36 +109,32 @@ userRoutes.post("/users/show", async (c) => {
   });
 });
 
-userRoutes.post("/users/achievements", async (c) => {
-  const params = await readParams(c);
-  const userId = stringValue(params, "userId");
-  if (userId == null) {
-    return misskeyError(c, "INVALID_PARAM", "userId is required.");
-  }
-  const actor = await findActorById(c.env.DB, userId);
-  if (actor == null) {
-    return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
-  }
-  if (actor.user_id == null) return c.json([]);
-  const achievements = await listAchievements(c.env.DB, actor.user_id);
-  return c.json(
-    achievements.map((achievement) => ({
-      name: achievement.name,
-      unlockedAt: Date.parse(achievement.unlocked_at),
-    })),
-  );
-});
+userRoutes.post(
+  "/users/achievements",
+  misskeyJson(userIdBodySchema),
+  async (c) => {
+    const actor = await findActorById(c.env.DB, c.req.valid("json").userId);
+    if (actor == null) {
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    }
+    if (actor.user_id == null) return c.json([]);
+    const achievements = await listAchievements(c.env.DB, actor.user_id);
+    return c.json(
+      achievements.map((achievement) => ({
+        name: achievement.name,
+        unlockedAt: Date.parse(achievement.unlocked_at),
+      })),
+    );
+  },
+);
 
-userRoutes.post("/users/notes", async (c) => {
+userRoutes.post("/users/notes", misskeyJson(userIdBodySchema), async (c) => {
   const params = await readParams(c);
-  const userId = stringValue(params, "userId");
-  if (userId == null) {
-    return misskeyError(c, "INVALID_PARAM", "userId is required.");
-  }
+  const input = c.req.valid("json");
 
-  let actor = await findActorById(c.env.DB, userId);
+  let actor = await findActorById(c.env.DB, input.userId);
   if (actor == null) {
-    const user = await findUserById(c.env.DB, userId);
+    const user = await findUserById(c.env.DB, input.userId);
     if (user == null) {
       return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
     }
@@ -196,16 +192,14 @@ async function iPayload(
   return await mePayload(c, profile, profile.memo);
 }
 
-userRoutes.post("/i/update", async (c) => {
+userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
   const params = await readParams(c);
   const session = await requireAuth(c, params);
   if (session instanceof Response) return session;
   const denied = requireWriteScope(c, session);
   if (denied != null) return denied;
 
-  const parsed = validate(iUpdateSchema, params);
-  if (!parsed.ok) return misskeyError(c, "INVALID_PARAM", parsed.message);
-  const input = parsed.value;
+  const input = c.req.valid("json");
   const now = new Date().toISOString();
 
   const update: import("../../db/users.ts").UserProfileUpdate = { now };
@@ -271,6 +265,7 @@ userRoutes.post("/i/update", async (c) => {
 
 async function notificationRows(
   c: Context<AppEnv>,
+  input: import("valibot").InferOutput<typeof notificationsQuerySchema>,
 ): Promise<
   | { ok: false; response: Response }
   | { ok: true; rows: import("../../db/notifications.ts").NotificationRecord[] }
@@ -279,23 +274,16 @@ async function notificationRows(
   const session = await requireAuth(c, params);
   if (session instanceof Response) return { ok: false, response: session };
 
-  const parsedQuery = validate(notificationsQuerySchema, params);
-  if (!parsedQuery.ok) {
-    return {
-      ok: false,
-      response: misskeyError(c, "INVALID_PARAM", parsedQuery.message),
-    };
-  }
   const pagination = parsePagination(params);
   const rows = await listNotifications(c.env.DB, session.user.id, {
     limit: pagination.limit,
     maxId: pagination.maxId,
     sinceId: pagination.sinceId,
-    types: notificationTypesForClient(parsedQuery.value.includeTypes),
-    excludeTypes: notificationTypesForClient(parsedQuery.value.excludeTypes),
+    types: notificationTypesForClient(input.includeTypes),
+    excludeTypes: notificationTypesForClient(input.excludeTypes),
   });
 
-  if (parsedQuery.value.markAsRead !== false) {
+  if (input.markAsRead !== false) {
     await markAllNotificationsRead(
       c.env.DB,
       session.user.id,
@@ -305,17 +293,25 @@ async function notificationRows(
   return { ok: true, rows };
 }
 
-userRoutes.post("/i/notifications", async (c) => {
-  const result = await notificationRows(c);
-  if (!result.ok) return result.response;
-  return c.json(await renderNotifications(c, result.rows, null));
-});
+userRoutes.post(
+  "/i/notifications",
+  misskeyJson(notificationsQuerySchema),
+  async (c) => {
+    const result = await notificationRows(c, c.req.valid("json"));
+    if (!result.ok) return result.response;
+    return c.json(await renderNotifications(c, result.rows, null));
+  },
+);
 
-userRoutes.post("/i/notifications-grouped", async (c) => {
-  const result = await notificationRows(c);
-  if (!result.ok) return result.response;
-  return c.json(await renderGroupedNotifications(c, result.rows, null));
-});
+userRoutes.post(
+  "/i/notifications-grouped",
+  misskeyJson(notificationsQuerySchema),
+  async (c) => {
+    const result = await notificationRows(c, c.req.valid("json"));
+    if (!result.ok) return result.response;
+    return c.json(await renderGroupedNotifications(c, result.rows, null));
+  },
+);
 
 /**
  * `/pinned-users`. Instance-level pinned users are not configurable yet, so
@@ -390,12 +386,9 @@ userRoutes.post("/users/following", async (c) => {
   );
 });
 
-userRoutes.post("/users/relation", async (c) => {
+userRoutes.post("/users/relation", misskeyJson(userIdBodySchema), async (c) => {
   const params = await readParams(c);
-  const targetId = stringValue(params, "userId");
-  if (targetId == null) {
-    return misskeyError(c, "INVALID_PARAM", "userId is required.");
-  }
+  const targetId = c.req.valid("json").userId;
 
   const session = await authenticateMisskey(c, params);
   if (session == null) {

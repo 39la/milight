@@ -6,9 +6,11 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import {
-  parsePasskeyOptionsInput,
-  parsePasskeyRegistrationInput,
-  type PasskeyRegistrationInputError,
+  loginJson,
+  passkeyOptionsSchema,
+  passkeyRegistrationSchema,
+  signInOptionsSchema,
+  signInVerifySchema,
 } from "../api/login/params.ts";
 import { findUserByUsername } from "../db/index.ts";
 import {
@@ -34,7 +36,6 @@ import {
 } from "../lib/auth.ts";
 import { generateToken } from "../lib/crypto.ts";
 import { assertNever } from "../lib/errors.ts";
-import { isRecord, readJsonObject, stringValue } from "../lib/http.ts";
 import type { AppEnv } from "../types.ts";
 import { renderPasskeyRegistrationPage, safeReturnTo } from "../ui/passkey.ts";
 import { mePayload } from "./misskey/shared.ts";
@@ -84,20 +85,6 @@ function registrationError(
   }
 }
 
-function registrationInputError(
-  c: Context<AppEnv>,
-  error: PasskeyRegistrationInputError,
-): Response {
-  switch (error) {
-    case "missing_challenge_id":
-      return c.json({ error: "missing challenge id" }, 400);
-    case "missing_response":
-      return c.json({ error: "missing response" }, 400);
-    default:
-      return assertNever(error);
-  }
-}
-
 function registrationClosed(c: Context<AppEnv>): Response | null {
   if (c.env.OPEN_REGISTRATIONS === "true") return null;
   return c.json({ error: "registration is closed" }, 403);
@@ -108,141 +95,134 @@ export const loginRoutes = new Hono<AppEnv>();
 /** Registration page. WebAuthn needs it served from the RP origin. */
 loginRoutes.get("/login", (c) => renderPasskeyRegistrationPage(c));
 
-loginRoutes.post("/login/register/options", async (c) => {
-  const closed = registrationClosed(c);
-  if (closed != null) return closed;
+loginRoutes.post(
+  "/login/register/options",
+  loginJson(passkeyOptionsSchema),
+  async (c) => {
+    const closed = registrationClosed(c);
+    if (closed != null) return closed;
 
-  const values = await readJsonObject(c);
-  if (values == null) return c.json({ error: "invalid JSON body" }, 400);
-  const { username, name } = parsePasskeyOptionsInput(values);
-  if (!USERNAME_PATTERN.test(username)) {
-    return c.json(
-      {
-        error:
-          "username must be 1-30 characters of lowercase letters, digits, or underscores",
-      },
-      400,
-    );
-  }
-
-  let user = await findUserByUsername(c.env.DB, username);
-  if (user == null) {
-    const created = await createLocalAccount(
-      c.env.DB,
-      c.env.USER_KEK,
-      username,
-    );
-    if (!created.ok) {
-      if (created.reason === "user_kek_missing") {
-        return c.json({ error: "USER_KEK is not configured" }, 503);
-      }
-      user = await findUserByUsername(c.env.DB, username);
-      if (user == null) {
-        return c.json({ error: "username is already taken" }, 409);
-      }
-    } else {
-      user = created.user;
+    const { username, name } = c.req.valid("json");
+    if (!USERNAME_PATTERN.test(username)) {
+      return c.json(
+        {
+          error:
+            "username must be 1-30 characters of lowercase letters, digits, or underscores",
+        },
+        400,
+      );
     }
-  }
 
-  const existing = await listCredentials(c.env.DB, user.id);
-  if (existing.length > 0) {
-    // The account is already usable. Adding another passkey is an authenticated
-    // action, not part of signup.
-    return c.json({ error: "username is already taken" }, 409);
-  }
+    let user = await findUserByUsername(c.env.DB, username);
+    if (user == null) {
+      const created = await createLocalAccount(
+        c.env.DB,
+        c.env.USER_KEK,
+        username,
+      );
+      if (!created.ok) {
+        if (created.reason === "user_kek_missing") {
+          return c.json({ error: "USER_KEK is not configured" }, 503);
+        }
+        user = await findUserByUsername(c.env.DB, username);
+        if (user == null) {
+          return c.json({ error: "username is already taken" }, 409);
+        }
+      } else {
+        user = created.user;
+      }
+    }
 
-  const options = await createRegistrationOptions(
-    c.env,
-    c.req.raw,
-    user,
-    existing,
-  );
+    const existing = await listCredentials(c.env.DB, user.id);
+    if (existing.length > 0) {
+      // The account is already usable. Adding another passkey is an authenticated
+      // action, not part of signup.
+      return c.json({ error: "username is already taken" }, 409);
+    }
 
-  const now = Date.now();
-  const id = generateToken();
-  await insertChallenge(c.env.DB, {
-    id,
-    challenge: options.challenge,
-    user_id: user.id,
-    kind: "registration",
-    return_to: null,
-    expires_at: now + REGISTRATION_CHALLENGE_TTL_MS,
-    created_at: new Date(now).toISOString(),
-  });
-  await deleteExpiredChallenges(c.env.DB, now);
+    const options = await createRegistrationOptions(
+      c.env,
+      c.req.raw,
+      user,
+      existing,
+    );
 
-  return c.json({ id, options, name });
-});
+    const now = Date.now();
+    const id = generateToken();
+    await insertChallenge(c.env.DB, {
+      id,
+      challenge: options.challenge,
+      user_id: user.id,
+      kind: "registration",
+      return_to: null,
+      expires_at: now + REGISTRATION_CHALLENGE_TTL_MS,
+      created_at: new Date(now).toISOString(),
+    });
+    await deleteExpiredChallenges(c.env.DB, now);
 
-loginRoutes.post("/login/register/verify", async (c) => {
-  const closed = registrationClosed(c);
-  if (closed != null) return closed;
+    return c.json({ id, options, name: name ?? null });
+  },
+);
 
-  const values = await readJsonObject(c);
-  if (values == null) return c.json({ error: "invalid JSON body" }, 400);
-  const input = parsePasskeyRegistrationInput(values);
-  if (!input.ok) return registrationInputError(c, input.reason);
+loginRoutes.post(
+  "/login/register/verify",
+  loginJson(passkeyRegistrationSchema),
+  async (c) => {
+    const closed = registrationClosed(c);
+    if (closed != null) return closed;
 
-  const result = await registerPasskey(c.env, c.req.raw, {
-    challengeId: input.challengeId,
-    response: input.response as unknown as RegistrationResponseJSON,
-    name: input.name,
-  });
-  if (!result.ok) return registrationError(c, result.reason);
+    const input = c.req.valid("json");
+    const result = await registerPasskey(c.env, c.req.raw, {
+      challengeId: input.id,
+      response: input.response as unknown as RegistrationResponseJSON,
+      name: input.name ?? null,
+    });
+    if (!result.ok) return registrationError(c, result.reason);
 
-  const rp = relyingParty(c.env, c.req.raw);
-  await createLoginSession(c, result.user.id, rp.origin);
-  // Also mint a Misskey token: the official signup dialog runs this passkey
-  // ceremony and then hands the token to `login()`.
-  const token = await issueAccessToken(c.env.DB, result.user.id, [
-    "read",
-    "write",
-    "follow",
-    "push",
-  ]);
-  return c.json({
-    ok: true,
-    redirect: "/",
-    token,
-    user: await mePayload(c, result.user),
-  });
-});
+    const rp = relyingParty(c.env, c.req.raw);
+    await createLoginSession(c, result.user.id, rp.origin);
+    // Also mint a Misskey token: the official signup dialog runs this passkey
+    // ceremony and then hands the token to `login()`.
+    const token = await issueAccessToken(c.env.DB, result.user.id, [
+      "read",
+      "write",
+      "follow",
+      "push",
+    ]);
+    return c.json({
+      ok: true,
+      redirect: "/",
+      token,
+      user: await mePayload(c, result.user),
+    });
+  },
+);
 
-loginRoutes.post("/login/options", async (c) => {
-  const body = await readJsonObject(c);
-  if (body == null) return c.json({ error: "invalid JSON body" }, 400);
+loginRoutes.post(
+  "/login/options",
+  loginJson(signInOptionsSchema),
+  async (c) => {
+    const body = c.req.valid("json");
 
-  if ((await countCredentials(c.env.DB)) === 0) {
-    return c.json({ error: "No passkey is registered." }, 409);
-  }
+    if ((await countCredentials(c.env.DB)) === 0) {
+      return c.json({ error: "No passkey is registered." }, 409);
+    }
 
-  const options = await createAuthenticationOptions(c.env, c.req.raw);
-  const id = await startAuthenticationChallenge(
-    c.env.DB,
-    options.challenge,
-    safeReturnTo(body.return_to),
-  );
-  return c.json({ id, options });
-});
+    const options = await createAuthenticationOptions(c.env, c.req.raw);
+    const id = await startAuthenticationChallenge(
+      c.env.DB,
+      options.challenge,
+      safeReturnTo(body.return_to),
+    );
+    return c.json({ id, options });
+  },
+);
 
-loginRoutes.post("/login/verify", async (c) => {
-  const body = await readJsonObject(c);
-  if (body == null) return c.json({ error: "invalid JSON body" }, 400);
-
-  const challengeId = stringValue(body, "id");
-  if (challengeId == null) {
-    return c.json({ error: "missing challenge id" }, 400);
-  }
-
-  const response = body.response;
-  if (!isRecord(response) || typeof response.id !== "string") {
-    return c.json({ error: "missing response" }, 400);
-  }
-
+loginRoutes.post("/login/verify", loginJson(signInVerifySchema), async (c) => {
+  const body = c.req.valid("json");
   const result = await verifyPasskeyLogin(c.env, c.req.raw, {
-    challengeId,
-    response: response as unknown as AuthenticationResponseJSON,
+    challengeId: body.id,
+    response: body.response as unknown as AuthenticationResponseJSON,
   });
   if (!result.ok) return loginError(c, result.reason);
 

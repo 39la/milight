@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { readParams } from "../../api/misskey/params.ts";
 import { signupSchema, usernameSchema } from "../../api/misskey/schemas.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
 import { validate } from "../../api/validation.ts";
 import { findUserByUsername } from "../../db/users.ts";
 import { createLocalAccount } from "../../domain/registration.ts";
@@ -20,12 +21,7 @@ import { mePayload } from "./shared.ts";
  */
 export const signupRoutes = new Hono<AppEnv>();
 
-signupRoutes.post("/signup", async (c) => {
-  const params = await readParams(c);
-  const parsed = validate(signupSchema, params);
-  if (!parsed.ok) {
-    return misskeyError(c, "INVALID_PARAM", parsed.message);
-  }
+signupRoutes.post("/signup", misskeyJson(signupSchema), async (c) => {
   if (c.env.OPEN_REGISTRATIONS !== "true") {
     return misskeyError(c, "PERMISSION_DENIED", "Registration is closed.", 403);
   }
@@ -33,7 +29,7 @@ signupRoutes.post("/signup", async (c) => {
   const created = await createLocalAccount(
     c.env.DB,
     c.env.USER_KEK,
-    parsed.value.username,
+    c.req.valid("json").username,
   );
   if (!created.ok) {
     if (created.reason === "user_kek_missing") {

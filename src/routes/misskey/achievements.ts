@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 
-import { misskeyError } from "../../api/misskey/errors.ts";
 import { readParams } from "../../api/misskey/params.ts";
+import { achievementClaimSchema } from "../../api/misskey/schemas.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
 import { claimAchievement } from "../../db/achievements.ts";
-import { stringValue } from "../../lib/http.ts";
 import type { AppEnv } from "../../types.ts";
 import { requireAuth, requireWriteScope } from "./shared.ts";
 
@@ -16,18 +16,19 @@ import { requireAuth, requireWriteScope } from "./shared.ts";
  */
 export const achievementRoutes = new Hono<AppEnv>();
 
-achievementRoutes.post("/i/claim-achievement", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-  const denied = requireWriteScope(c, session);
-  if (denied != null) return denied;
+achievementRoutes.post(
+  "/i/claim-achievement",
+  misskeyJson(achievementClaimSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const denied = requireWriteScope(c, session);
+    if (denied != null) return denied;
 
-  const name = stringValue(params, "name");
-  if (name == null || name.length > 100) {
-    return misskeyError(c, "INVALID_PARAM", "name is required.");
-  }
+    const input = c.req.valid("json");
 
-  await claimAchievement(c.env.DB, session.user.id, name);
-  return c.body(null, 204);
-});
+    await claimAchievement(c.env.DB, session.user.id, input.name);
+    return c.body(null, 204);
+  },
+);

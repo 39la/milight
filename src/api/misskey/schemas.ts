@@ -65,9 +65,11 @@ export const registrySetSchema = v.object({
   value: v.unknown(),
 });
 
-export const followingSchema = v.object({
+export const userIdBodySchema = v.object({
   userId: misskeyIdSchema,
 });
+
+export const followingSchema = userIdBodySchema;
 
 export const notificationsQuerySchema = v.object({
   includeTypes: stringArrayParamSchema,
@@ -192,6 +194,53 @@ export const notesByTagSchema = v.object({
 
 export const noteStateSchema = v.object({
   noteId: misskeyIdSchema,
+});
+
+const REACTION_SHORTCODE = /^:[a-zA-Z0-9_+-]+:$/;
+
+/** Misskey reactions are one emoji or a `:shortcode:` custom emoji. */
+export function isValidReaction(value: string): boolean {
+  if (value.length === 0 || value.length > 100) return false;
+  if (/\s/.test(value)) return false;
+  return (
+    REACTION_SHORTCODE.test(value) || /\p{Extended_Pictographic}/u.test(value)
+  );
+}
+
+export const reactionSchema = v.pipe(
+  v.string(),
+  v.check(isValidReaction, "Invalid reaction."),
+);
+
+export const noteReactionCreateSchema = v.object({
+  noteId: misskeyIdSchema,
+  reaction: reactionSchema,
+});
+
+export const notificationMarkReadSchema = v.object({
+  notificationId: misskeyIdSchema,
+});
+
+export const achievementClaimSchema = v.object({
+  name: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+});
+
+export const emojiCopySchema = v.object({
+  emojiId: v.pipe(v.string(), v.minLength(1)),
+});
+
+export const emojiNameBodySchema = v.object({
+  name: emojiNameSchema,
+});
+
+export const driveFileIdSchema = v.object({
+  fileId: misskeyIdSchema,
+});
+
+export const driveUploadSchema = v.object({
+  name: v.optional(v.string()),
+  comment: v.optional(v.string()),
+  isSensitive: v.optional(booleanParamSchema),
 });
 
 export const notePartialBulkSchema = v.object({

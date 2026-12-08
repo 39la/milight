@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 
-import { validate } from "../../api/validation.ts";
 import { federationInstancesSchema } from "../../api/misskey/schemas.ts";
+import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
 import { listKnownInstances } from "../../db/instances.ts";
-import { readParams } from "../../api/misskey/params.ts";
 import type { AppEnv } from "../../types.ts";
 
 /**
@@ -15,16 +14,14 @@ import type { AppEnv } from "../../types.ts";
  */
 export const federationRoutes = new Hono<AppEnv>();
 
-async function federationInstances(c: import("hono").Context<AppEnv>) {
-  const params = await readParams(c);
-  const parsed = validate(federationInstancesSchema, params);
-  const limit = Math.min(
-    Math.max(parsed.ok ? (parsed.value.limit ?? 20) : 20, 1),
-    100,
-  );
+async function federationInstances(
+  c: import("hono").Context<AppEnv>,
+  input: import("valibot").InferOutput<typeof federationInstancesSchema>,
+) {
+  const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
   const instances = await listKnownInstances(c.env.DB, {
     limit,
-    sort: parsed.ok ? parsed.value.sort : undefined,
+    sort: input.sort,
   });
 
   return c.json(
@@ -58,5 +55,13 @@ async function federationInstances(c: import("hono").Context<AppEnv>) {
   );
 }
 
-federationRoutes.post("/federation/instances", federationInstances);
-federationRoutes.get("/federation/instances", federationInstances);
+federationRoutes.post(
+  "/federation/instances",
+  misskeyJson(federationInstancesSchema),
+  (c) => federationInstances(c, c.req.valid("json")),
+);
+federationRoutes.get(
+  "/federation/instances",
+  misskeyQuery(federationInstancesSchema),
+  (c) => federationInstances(c, c.req.valid("query")),
+);

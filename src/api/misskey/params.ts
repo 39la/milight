@@ -100,14 +100,3 @@ export function parseVisibility(
   const parsed = v.safeParse(misskeyVisibilitySchema, value);
   return parsed.success ? MISSKEY_VISIBILITY[parsed.output] : "invalid";
 }
-
-const REACTION_SHORTCODE = /^:[a-zA-Z0-9_+-]+:$/;
-
-/** Misskey reactions are one emoji or a `:shortcode:` custom emoji. */
-export function isValidReaction(value: string): boolean {
-  if (value.length === 0 || value.length > 100) return false;
-  if (/\s/.test(value)) return false;
-  return (
-    REACTION_SHORTCODE.test(value) || /\p{Extended_Pictographic}/u.test(value)
-  );
-}

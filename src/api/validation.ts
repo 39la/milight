@@ -1,3 +1,4 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import * as v from "valibot";
 
 /**
@@ -26,6 +27,25 @@ export function formatIssues(
 ): string[] {
   return issues.map((issue) => {
     const path = issuePath(issue);
+    return path === "" ? issue.message : `${path}: ${issue.message}`;
+  });
+}
+
+/**
+ * Formats Standard Schema issues (the shape `@hono/standard-validator`
+ * produces). Path segments are either a property key or `{ key }`.
+ */
+export function formatStandardIssues(
+  issues: readonly StandardSchemaV1.Issue[],
+): string[] {
+  return issues.map((issue) => {
+    const path = (issue.path ?? [])
+      .map((segment) =>
+        typeof segment === "object" && segment !== null && "key" in segment
+          ? String(segment.key)
+          : String(segment),
+      )
+      .join(".");
     return path === "" ? issue.message : `${path}: ${issue.message}`;
   });
 }

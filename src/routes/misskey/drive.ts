@@ -5,12 +5,17 @@ import { misskeyError } from "../../api/misskey/errors.ts";
 import { presentDriveFile } from "../../api/misskey/present.ts";
 import { readParams } from "../../api/misskey/params.ts";
 import {
+  driveFileIdSchema,
+  driveUploadSchema,
+} from "../../api/misskey/schemas.ts";
+import { misskeyJson } from "../../api/misskey/validator.ts";
+import { validate } from "../../api/validation.ts";
+import {
   deleteFileById,
   findFileById,
   insertFile,
   listFilesByUser,
 } from "../../db/files.ts";
-import { booleanValue, stringValue } from "../../lib/http.ts";
 import { imageSize } from "../../lib/image-size.ts";
 import { deleteMedia, fileUrl, mediaKey, putMedia } from "../../lib/media.ts";
 import type { AppEnv } from "../../types.ts";
@@ -66,10 +71,11 @@ driveRoutes.post("/drive/files/create", async (c) => {
     return misskeyError(c, "INVALID_PARAM", "File is too large.", 413);
   }
 
-  const name = (stringValue(params, "name") ?? file.name ?? "file").slice(
-    0,
-    255,
-  );
+  const parsed = validate(driveUploadSchema, params);
+  if (!parsed.ok) {
+    return misskeyError(c, "INVALID_PARAM", parsed.message);
+  }
+  const name = (parsed.value.name ?? file.name ?? "file").slice(0, 255);
   const type = inferType(name, file.type);
   if (!type.startsWith("image/")) {
     return misskeyError(c, "INVALID_PARAM", "Only images are supported.", 400);
@@ -89,8 +95,8 @@ driveRoutes.post("/drive/files/create", async (c) => {
       size: file.size,
       key,
       url: fileUrl(auth.origin, id),
-      isSensitive: booleanValue(params.isSensitive) ?? false,
-      caption: stringValue(params, "comment"),
+      isSensitive: parsed.value.isSensitive ?? false,
+      caption: parsed.value.comment ?? null,
       width: size?.width ?? null,
       height: size?.height ?? null,
       createdAt: new Date().toISOString(),
@@ -102,20 +108,20 @@ driveRoutes.post("/drive/files/create", async (c) => {
   }
 });
 
-driveRoutes.post("/drive/files/show", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-  const fileId = stringValue(params, "fileId");
-  if (fileId == null) {
-    return misskeyError(c, "INVALID_PARAM", "fileId is required.");
-  }
-  const file = await findFileById(c.env.DB, fileId);
-  if (file == null || file.user_id !== session.user.id) {
-    return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
-  }
-  return c.json(presentDriveFile(file));
-});
+driveRoutes.post(
+  "/drive/files/show",
+  misskeyJson(driveFileIdSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const file = await findFileById(c.env.DB, c.req.valid("json").fileId);
+    if (file == null || file.user_id !== session.user.id) {
+      return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
+    }
+    return c.json(presentDriveFile(file));
+  },
+);
 
 driveRoutes.post("/drive/files", async (c) => {
   const params = await readParams(c);
@@ -126,22 +132,22 @@ driveRoutes.post("/drive/files", async (c) => {
   return c.json(files.map(presentDriveFile));
 });
 
-driveRoutes.post("/drive/files/delete", async (c) => {
-  const params = await readParams(c);
-  const session = await requireAuth(c, params);
-  if (session instanceof Response) return session;
-  const denied = requireWriteScope(c, session);
-  if (denied != null) return denied;
+driveRoutes.post(
+  "/drive/files/delete",
+  misskeyJson(driveFileIdSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const denied = requireWriteScope(c, session);
+    if (denied != null) return denied;
 
-  const fileId = stringValue(params, "fileId");
-  if (fileId == null) {
-    return misskeyError(c, "INVALID_PARAM", "fileId is required.");
-  }
-  const file = await findFileById(c.env.DB, fileId);
-  if (file == null || file.user_id !== session.user.id) {
-    return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
-  }
-  await deleteFileById(c.env.DB, file.id);
-  await deleteMedia(c.env, file.key);
-  return c.json({});
-});
+    const file = await findFileById(c.env.DB, c.req.valid("json").fileId);
+    if (file == null || file.user_id !== session.user.id) {
+      return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
+    }
+    await deleteFileById(c.env.DB, file.id);
+    await deleteMedia(c.env, file.key);
+    return c.json({});
+  },
+);

@@ -19,6 +19,12 @@ export const mastodonStatusCreateSchema = v.object({
   language: v.optional(v.string()),
 });
 
+export const mastodonStatusUpdateSchema = v.object({
+  status: v.optional(v.string()),
+  spoiler_text: v.optional(v.string()),
+  sensitive: v.optional(mastodonBooleanSchema),
+});
+
 export const mastodonAccountUpdateSchema = v.object({
   display_name: v.optional(v.nullable(v.string())),
   note: v.optional(v.nullable(v.string())),
