@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { bodyLimit } from "hono/body-limit";
+import { cache } from "hono/cache";
 import { cors } from "hono/cors";
+import { requestId } from "hono/request-id";
+import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -37,19 +41,12 @@ export function createApp(): App {
 
   // Tag every request once so error handlers and Misskey responses share the
   // same id. `cf-ray` is already unique per request at the edge.
-  app.use("*", async (c, next) => {
-    const requestId = c.req.header("cf-ray") ?? crypto.randomUUID();
-    c.set("requestId", requestId);
-    await next();
-    try {
-      // Mutating the finished response is fine for Responses Hono builds.
-      // Guard anyway: a proxied or externally created Response may have
-      // immutable headers, and a failed tag must not turn into a 500.
-      c.res.headers.set("X-Request-Id", requestId);
-    } catch {
-      // The id is still in the Misskey body and in server-error logs.
-    }
-  });
+  app.use(
+    "*",
+    requestId({
+      generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID(),
+    }),
+  );
 
   // Fediverse clients run on their own origin and call the instance directly
   // (Elk from elk.zone, Misskey clients from wherever they are hosted). They
@@ -66,6 +63,55 @@ export function createApp(): App {
   app.use("/api/*", clientCors);
   app.use("/.well-known/*", clientCors);
   app.use("/nodeinfo/*", clientCors);
+
+  // Public metadata is safe to cache at the edge. WebFinger changes when a
+  // profile does, so it gets a shorter TTL than NodeInfo.
+  app.use(
+    "/.well-known/*",
+    cache({
+      cacheName: "fedifaas-well-known",
+      cacheControl: "max-age=60",
+      wait: true,
+    }),
+  );
+  app.use(
+    "/nodeinfo/*",
+    cache({
+      cacheName: "fedifaas-nodeinfo",
+      cacheControl: "max-age=300",
+      wait: true,
+    }),
+  );
+
+  // Drive uploads are capped at 10 MB; 12 MB leaves room for multipart
+  // framing. Cloudflare rejects much larger bodies before they reach us.
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: 12 * 1024 * 1024,
+      onError: (c) =>
+        errorResponse(c, {
+          status: 413,
+          code: "PAYLOAD_TOO_LARGE",
+          message: "request body too large",
+        }),
+    }),
+  );
+
+  // Browser-facing passkey/consent pages. API responses are intentionally not
+  // covered: `Cross-Origin-Resource-Policy: same-origin` would block the CORS
+  // clients above.
+  const browserSecurity = secureHeaders();
+  for (const path of [
+    "/login",
+    "/login/*",
+    "/miauth",
+    "/miauth/*",
+    "/oauth",
+    "/oauth/*",
+  ]) {
+    app.use(path, browserSecurity);
+  }
 
   app.route("/", createRoutes());
 

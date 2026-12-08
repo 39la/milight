@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { accepts } from "hono/accepts";
 
 import { findUserByUsername } from "../db/users.ts";
 import { resolveOrigin } from "../lib/origin.ts";
@@ -16,12 +17,14 @@ webRoutes.get("/", (c) => {
 // HTML profile. Non-HTML requests call `next()` so Fedify can serve the
 // ActivityPub actor document at the same URL.
 webRoutes.get("/users/:username", async (c, next) => {
-  const accept = c.req.header("accept") ?? "";
-  const wantsHtml =
-    accept.includes("text/html") &&
-    !accept.includes("application/activity+json") &&
-    !accept.includes("application/ld+json");
-  if (!wantsHtml) return await next();
+  const accepted = accepts(c, {
+    header: "Accept",
+    // Match text/html for browsers; activity+json/ld+json fall through to
+    // Fedify. A missing or wildcard Accept stays AP, as before.
+    supports: ["application/activity+json", "application/ld+json", "text/html"],
+    default: "application/activity+json",
+  });
+  if (accepted !== "text/html") return await next();
 
   const user = await findUserByUsername(c.env.DB, c.req.param("username"));
   if (user == null) return c.notFound();
