@@ -23,6 +23,7 @@
     "test": "vp test",
     "test:coverage": "vitest run --coverage",
     "test:pbt": "vitest run property",
+    "test:spec": "vitest run test/spec",
     "fuzz:build": "bun build fuzz/http.fuzz.ts --target=node --format=esm --outfile .saqula/fuzz/http.fuzz.mjs",
     "test:fuzz": "bun run fuzz:build && jazzer .saqula/fuzz/http.fuzz.mjs --sync -- -runs=10000",
     "test:mutation": "stryker run stryker.config.json",
