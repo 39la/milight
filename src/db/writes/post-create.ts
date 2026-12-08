@@ -1,4 +1,4 @@
-import { orm } from "../client.ts";
+import { batch, orm } from "../client.ts";
 import { note_files, post_tags, posts } from "../schema.ts";
 import type { NewPost, PostRecord } from "../tables/posts.ts";
 
@@ -55,7 +55,8 @@ export async function insertPostWithRelations(
             .onConflictDoNothing(),
         ]),
   ];
-  const results = (await client.batch(
+  const results = (await batch(
+    db,
     statements as [
       (typeof statements)[number],
       ...(typeof statements)[number][],

@@ -1,6 +1,6 @@
 import { desc, eq, inArray } from "drizzle-orm";
 
-import { orm, type Database } from "../client.ts";
+import { batchRows, chunk, orm, type Database } from "../client.ts";
 import { files, note_files } from "../schema.ts";
 
 export type FileRecord = typeof files.$inferSelect;
@@ -54,7 +54,14 @@ export async function findFilesByIds(
   ids: string[],
 ): Promise<FileRecord[]> {
   if (ids.length === 0) return [];
-  return await orm(db).select().from(files).where(inArray(files.id, ids));
+  const client = orm(db);
+  const rows = await batchRows<FileRecord>(
+    db,
+    chunk(ids).map((part) =>
+      client.select().from(files).where(inArray(files.id, part)),
+    ),
+  );
+  return rows.flat();
 }
 
 /** Files attached to each post, in attachment order. */

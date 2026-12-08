@@ -27,7 +27,7 @@ import {
   markAllNotificationsRead,
 } from "../../db/tables/notifications.ts";
 import { listPostsByActor } from "../../db/tables/posts.ts";
-import { findVisiblePost } from "../../domain/visibility.ts";
+import { filterVisiblePosts } from "../../domain/visibility.ts";
 import { listAnnouncesByActors } from "../../db/tables/announces.ts";
 import { listFavouritePosts } from "../../db/tables/favourites.ts";
 import { findPostsByIds } from "../../db/tables/posts.ts";
@@ -51,7 +51,6 @@ import {
   optionalActor,
   optionalActorId,
   renderGroupedNotifications,
-  renderNote,
   renderNotes,
   renderNotifications,
   renderUsers,
@@ -166,15 +165,25 @@ userRoutes.post("/users/notes", misskeyJson(userIdBodySchema), async (c) => {
     listAnnouncesByActors(c.env.DB, [actor.id], pagination),
   ]);
   const notes = await renderNotes(c, posts, viewer);
-  const renotes = await Promise.all(
-    announces.map(async (announce) => {
-      const target = await findVisiblePost(c.env.DB, announce.post_id, viewer);
-      if (target == null) return null;
-      const original = await renderNote(c, target, viewer);
-      if (original == null) return null;
-      return presentRenoteNote(announce, original, actor);
-    }),
+  const targetIds = [...new Set(announces.map((announce) => announce.post_id))];
+  const targetById = await findPostsByIds(c.env.DB, targetIds);
+  const targets = targetIds.flatMap((id) => {
+    const target = targetById.get(id);
+    return target == null ? [] : [target];
+  });
+  const visible = await filterVisiblePosts(c.env.DB, targets, viewer);
+  const originalById = new Map(
+    (await renderNotes(c, visible, viewer)).map((note) => [
+      String(note.id),
+      note,
+    ]),
   );
+  const renotes = announces.flatMap((announce) => {
+    const original = originalById.get(announce.post_id);
+    return original == null
+      ? []
+      : [presentRenoteNote(announce, original, actor)];
+  });
   return c.json(
     [...notes, ...renotes.filter((note) => note != null)]
       .sort((a, b) =>

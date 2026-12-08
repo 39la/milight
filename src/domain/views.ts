@@ -5,7 +5,7 @@ import {
   type ReactionSummary,
 } from "../db/tables/emoji-reactions.ts";
 import type { NotificationRecord } from "../db/tables/notifications.ts";
-import { findPostById, type PostRecord } from "../db/tables/posts.ts";
+import { findPostsByIds, type PostRecord } from "../db/tables/posts.ts";
 import type { FileRecord } from "../db/tables/files.ts";
 import { loadPostViewRelations } from "../db/read-models/post-page.ts";
 import { findFollowBetween } from "../db/tables/follows.ts";
@@ -243,14 +243,12 @@ export async function loadNotificationViews(
   const postIds = rows.flatMap((row) =>
     row.post_id == null ? [] : [row.post_id],
   );
-  const posts = await Promise.all(postIds.map((id) => findPostById(db, id)));
-  const views = await loadPostViews(
-    db,
-    posts.filter(
-      (post): post is PostRecord => post != null && post.deleted_at == null,
-    ),
-    viewer,
-  );
+  const postsById = await findPostsByIds(db, [...new Set(postIds)]);
+  const posts = [...new Set(postIds)].flatMap((id) => {
+    const post = postsById.get(id);
+    return post == null || post.deleted_at != null ? [] : [post];
+  });
+  const views = await loadPostViews(db, posts, viewer);
   const viewsByPost = new Map(views.map((view) => [view.post.id, view]));
 
   // Misskey hard-deletes notes, so notifications pointing at a removed note

@@ -1,4 +1,4 @@
-import { orm } from "../client.ts";
+import { batch, orm } from "../client.ts";
 import { actor_keys, users } from "../schema.ts";
 import type { NewActorKey } from "../tables/keys.ts";
 import type { NewUser, UserRecord } from "../tables/users.ts";
@@ -21,7 +21,8 @@ export async function insertUserWithKeys(
       }),
     ),
   ];
-  const results = (await client.batch(
+  const results = (await batch(
+    db,
     statements as [
       (typeof statements)[number],
       ...(typeof statements)[number][],

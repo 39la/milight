@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batch, chunk, orm } from "../client.ts";
 import { announces, bookmarks, favourites } from "../schema.ts";
 
 /** Counts used by the post view model. */
@@ -31,49 +31,52 @@ export async function viewerStateForPosts(
   const client = orm(db);
   const kinds: Array<"favourited" | "reblogged" | "bookmarked"> = [];
   const statements = [];
-  if (viewerActorId != null) {
-    kinds.push("favourited");
-    statements.push(
-      client
-        .select({ postId: favourites.post_id })
-        .from(favourites)
-        .where(
-          and(
-            eq(favourites.actor_id, viewerActorId),
-            inArray(favourites.post_id, postIds),
+  for (const part of chunk(postIds)) {
+    if (viewerActorId != null) {
+      kinds.push("favourited");
+      statements.push(
+        client
+          .select({ postId: favourites.post_id })
+          .from(favourites)
+          .where(
+            and(
+              eq(favourites.actor_id, viewerActorId),
+              inArray(favourites.post_id, part),
+            ),
           ),
-        ),
-    );
-    kinds.push("reblogged");
-    statements.push(
-      client
-        .select({ postId: announces.post_id })
-        .from(announces)
-        .where(
-          and(
-            eq(announces.actor_id, viewerActorId),
-            inArray(announces.post_id, postIds),
+      );
+      kinds.push("reblogged");
+      statements.push(
+        client
+          .select({ postId: announces.post_id })
+          .from(announces)
+          .where(
+            and(
+              eq(announces.actor_id, viewerActorId),
+              inArray(announces.post_id, part),
+            ),
           ),
-        ),
-    );
-  }
-  if (viewerUserId != null) {
-    kinds.push("bookmarked");
-    statements.push(
-      client
-        .select({ postId: bookmarks.post_id })
-        .from(bookmarks)
-        .where(
-          and(
-            eq(bookmarks.user_id, viewerUserId),
-            inArray(bookmarks.post_id, postIds),
+      );
+    }
+    if (viewerUserId != null) {
+      kinds.push("bookmarked");
+      statements.push(
+        client
+          .select({ postId: bookmarks.post_id })
+          .from(bookmarks)
+          .where(
+            and(
+              eq(bookmarks.user_id, viewerUserId),
+              inArray(bookmarks.post_id, part),
+            ),
           ),
-        ),
-    );
+      );
+    }
   }
   if (statements.length === 0) return empty;
 
-  const results = (await client.batch(
+  const results = (await batch(
+    db,
     statements as [
       (typeof statements)[number],
       ...(typeof statements)[number][],

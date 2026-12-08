@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batch, orm } from "../client.ts";
 import { follows, posts } from "../schema.ts";
 
 /**
@@ -51,7 +51,8 @@ export async function loadAccountStats(
       .orderBy(desc(posts.published_at), desc(posts.id))
       .limit(1),
   ];
-  const [followers, following, statuses, latest] = (await client.batch(
+  const [followers, following, statuses, latest] = (await batch(
+    db,
     statements as [
       (typeof statements)[number],
       ...(typeof statements)[number][],

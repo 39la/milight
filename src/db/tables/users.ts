@@ -1,6 +1,6 @@
 import { and, asc, count, eq, inArray } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batchRows, chunk, orm } from "../client.ts";
 import { users, type ProfileField } from "../schema.ts";
 
 export type UserRecord = typeof users.$inferSelect;
@@ -38,7 +38,14 @@ export async function findUsersByIds(
   ids: string[],
 ): Promise<UserRecord[]> {
   if (ids.length === 0) return [];
-  return await orm(db).select().from(users).where(inArray(users.id, ids));
+  const client = orm(db);
+  const rows = await batchRows<UserRecord>(
+    db,
+    chunk(ids).map((part) =>
+      client.select().from(users).where(inArray(users.id, part)),
+    ),
+  );
+  return rows.flat();
 }
 
 export async function countUsers(db: D1Database): Promise<number> {

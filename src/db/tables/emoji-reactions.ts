@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
-import { orm, type Database } from "../client.ts";
+import { batchRows, chunk, orm, type Database } from "../client.ts";
 import { summarizeReactionRows } from "../rows/reactions.ts";
 import { reactions } from "../schema.ts";
 
@@ -100,8 +100,12 @@ export async function summarizeReactions(
   viewerActorId: string | null,
 ): Promise<Map<string, ReactionSummary>> {
   if (postIds.length === 0) return new Map();
-  const rows = await selectReactions(orm(db), postIds);
-  return summarizeReactionRows(rows, viewerActorId);
+  const client = orm(db);
+  const rows = await batchRows<ReactionRow>(
+    db,
+    chunk(postIds).map((part) => selectReactions(client, part)),
+  );
+  return summarizeReactionRows(rows.flat(), viewerActorId);
 }
 
 export async function listNoteReactions(

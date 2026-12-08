@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batchRows, chunk, orm } from "../client.ts";
 import { idConditions, type PageIds } from "../pagination.ts";
 import { actors, announces, posts } from "../schema.ts";
 
@@ -75,24 +75,36 @@ export async function listAnnouncesByActors(
   options: PageIds,
 ): Promise<AnnounceWithPost[]> {
   if (actorIds.length === 0) return [];
-  return await orm(db)
-    .select({
-      id: announces.id,
-      actor_id: announces.actor_id,
-      post_id: announces.post_id,
-      uri: announces.uri,
-      created_at: announces.created_at,
-    })
-    .from(announces)
-    .where(
-      and(
-        inArray(announces.actor_id, actorIds),
-        ...(options.maxId == null ? [] : [lt(announces.id, options.maxId)]),
-        ...(options.sinceId == null ? [] : [gt(announces.id, options.sinceId)]),
-      ),
-    )
-    .orderBy(desc(announces.id))
-    .limit(options.limit);
+  const client = orm(db);
+  const rows = await batchRows<AnnounceWithPost>(
+    db,
+    chunk(actorIds).map((part) =>
+      client
+        .select({
+          id: announces.id,
+          actor_id: announces.actor_id,
+          post_id: announces.post_id,
+          uri: announces.uri,
+          created_at: announces.created_at,
+        })
+        .from(announces)
+        .where(
+          and(
+            inArray(announces.actor_id, part),
+            ...(options.maxId == null ? [] : [lt(announces.id, options.maxId)]),
+            ...(options.sinceId == null
+              ? []
+              : [gt(announces.id, options.sinceId)]),
+          ),
+        )
+        .orderBy(desc(announces.id))
+        .limit(options.limit),
+    ),
+  );
+  return rows
+    .flat()
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, options.limit);
 }
 
 /** Public boosts for local/global timelines. Targets must be public. */

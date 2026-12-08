@@ -12,7 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batchRows, chunk, orm } from "../client.ts";
 import type { PageIds } from "../pagination.ts";
 import { actors, posts } from "../schema.ts";
 
@@ -53,8 +53,14 @@ export async function findPostsByIds(
   ids: string[],
 ): Promise<Map<string, PostRecord>> {
   if (ids.length === 0) return new Map();
-  const rows = await orm(db).select().from(posts).where(inArray(posts.id, ids));
-  return new Map(rows.map((row) => [row.id, row]));
+  const client = orm(db);
+  const rows = await batchRows<PostRecord>(
+    db,
+    chunk(ids).map((part) =>
+      client.select().from(posts).where(inArray(posts.id, part)),
+    ),
+  );
+  return new Map(rows.flat().map((row) => [row.id, row]));
 }
 
 export async function insertPost(
@@ -223,31 +229,41 @@ export async function listHomePosts(
   options: PostPageOptions,
 ): Promise<PostRecord[]> {
   // The viewer sees all of their own posts (including `direct`) plus the
-  // non-direct posts of the accounts they follow.
-  const scope =
-    followingActorIds.length === 0
-      ? eq(posts.actor_id, viewerActorId)
-      : or(
-          eq(posts.actor_id, viewerActorId),
-          inArray(posts.actor_id, followingActorIds),
-        );
-
-  return await orm(db)
-    .select()
-    .from(posts)
-    .where(
-      and(
-        scope,
-        isNull(posts.deleted_at),
-        or(
-          eq(posts.actor_id, viewerActorId),
-          inArray(posts.visibility, ["public", "unlisted", "followers"]),
-        ),
-        ...pageConditions(options),
-      ),
-    )
-    .orderBy(desc(posts.id))
-    .limit(options.limit);
+  // non-direct posts of the accounts they follow. The follow list can be
+  // long, so each chunk is a separate statement in one batch.
+  const parts =
+    followingActorIds.length === 0 ? [[]] : chunk(followingActorIds);
+  const client = orm(db);
+  const rows = await batchRows<PostRecord>(
+    db,
+    parts.map((part) =>
+      client
+        .select()
+        .from(posts)
+        .where(
+          and(
+            part.length === 0
+              ? eq(posts.actor_id, viewerActorId)
+              : or(
+                  eq(posts.actor_id, viewerActorId),
+                  inArray(posts.actor_id, part),
+                ),
+            isNull(posts.deleted_at),
+            or(
+              eq(posts.actor_id, viewerActorId),
+              inArray(posts.visibility, ["public", "unlisted", "followers"]),
+            ),
+            ...pageConditions(options),
+          ),
+        )
+        .orderBy(desc(posts.id))
+        .limit(options.limit),
+    ),
+  );
+  const byId = new Map(rows.flat().map((row) => [row.id, row]));
+  return [...byId.values()]
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, options.limit);
 }
 
 /** Number of direct replies for each post in a page. */
@@ -318,21 +334,28 @@ export async function listRepliesToActor(
     .where(and(eq(posts.actor_id, actorId), isNull(posts.deleted_at)));
   if (own.length === 0) return [];
 
-  return await orm(db)
-    .select()
-    .from(posts)
-    .where(
-      and(
-        inArray(
-          posts.in_reply_to_id,
-          own.map((row) => row.id),
-        ),
-        isNull(posts.deleted_at),
-        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
-      ),
-    )
-    .orderBy(desc(posts.id))
-    .limit(options.limit);
+  const client = orm(db);
+  const rows = await batchRows<PostRecord>(
+    db,
+    chunk(own.map((row) => row.id)).map((part) =>
+      client
+        .select()
+        .from(posts)
+        .where(
+          and(
+            inArray(posts.in_reply_to_id, part),
+            isNull(posts.deleted_at),
+            ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+          ),
+        )
+        .orderBy(desc(posts.id))
+        .limit(options.limit),
+    ),
+  );
+  const byId = new Map(rows.flat().map((row) => [row.id, row]));
+  return [...byId.values()]
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, options.limit);
 }
 
 /** Local posts whose source mentions `@username`. */

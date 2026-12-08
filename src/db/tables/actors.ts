@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
-import { orm } from "../client.ts";
+import { batchRows, chunk, orm } from "../client.ts";
 import { actors } from "../schema.ts";
 
 export type ActorRecord = typeof actors.$inferSelect;
@@ -29,7 +29,14 @@ export async function findActorsByIds(
   ids: string[],
 ): Promise<ActorRecord[]> {
   if (ids.length === 0) return [];
-  return await orm(db).select().from(actors).where(inArray(actors.id, ids));
+  const client = orm(db);
+  const rows = await batchRows<ActorRecord>(
+    db,
+    chunk(ids).map((part) =>
+      client.select().from(actors).where(inArray(actors.id, part)),
+    ),
+  );
+  return rows.flat();
 }
 
 export async function findLocalActorByUsername(
