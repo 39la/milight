@@ -12,6 +12,7 @@
     "client": "bun scripts/misskey-client.ts",
     "profile:local": "bun scripts/profile-local.ts",
     "load:local": "bun scripts/load-local.ts",
+    "scenario:local": "bun scripts/scenario-local.ts",
     "bench": "bunx hono benchmark src/app.ts -e @cloudflare/workers-oauth-provider",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
