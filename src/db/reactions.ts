@@ -464,8 +464,3 @@ export async function findAnnounceById(
       .get()) ?? null
   );
 }
-
-export async function countAnnounces(db: D1Database): Promise<number> {
-  const row = await orm(db).select({ total: count() }).from(announces).get();
-  return row?.total ?? 0;
-}

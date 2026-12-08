@@ -278,20 +278,6 @@ export async function countLocalPosts(db: D1Database): Promise<number> {
   return row?.count ?? 0;
 }
 
-export async function countPublicPosts(db: D1Database): Promise<number> {
-  const row = await orm(db)
-    .select({ count: count() })
-    .from(posts)
-    .where(
-      and(
-        isNull(posts.deleted_at),
-        inArray(posts.visibility, ["public", "unlisted"]),
-      ),
-    )
-    .get();
-  return row?.count ?? 0;
-}
-
 export async function softDeletePostByUri(
   db: D1Database,
   uri: string,
@@ -379,15 +365,6 @@ export async function listDescendants(
     )
     .orderBy(desc(posts.id))
     .limit(options.limit);
-}
-
-export async function countReplies(db: D1Database): Promise<number> {
-  const row = await orm(db)
-    .select({ count: count() })
-    .from(posts)
-    .where(and(isNotNull(posts.in_reply_to_id), isNull(posts.deleted_at)))
-    .get();
-  return row?.count ?? 0;
 }
 
 export async function updatePostContent(

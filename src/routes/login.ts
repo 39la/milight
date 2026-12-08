@@ -12,7 +12,7 @@ import {
   signInOptionsSchema,
   signInVerifySchema,
 } from "../api/login/params.ts";
-import { findUserByUsername } from "../db/index.ts";
+import { findUserByUsername } from "../db/users.ts";
 import {
   countCredentials,
   deleteExpiredChallenges,

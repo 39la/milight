@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
 import { orm } from "./client.ts";
 import { reactions } from "./schema.ts";
@@ -137,9 +137,4 @@ export async function listReactedPostIds(
     .orderBy(desc(reactions.post_id))
     .limit(options.limit);
   return rows.map((row) => row.postId);
-}
-
-export async function countReactions(db: D1Database): Promise<number> {
-  const row = await orm(db).select({ total: count() }).from(reactions).get();
-  return row?.total ?? 0;
 }

@@ -11,30 +11,19 @@ import {
 } from "../../api/misskey/serializers.ts";
 import { listAchievements } from "../../db/achievements.ts";
 import {
-  countKnownDomains,
   findActorByHandle,
   findActorById,
   findActorsByIds,
   findLocalActorByUsername,
 } from "../../db/actors.ts";
-import {
-  countLocalPosts,
-  countPublicPosts,
-  countReplies,
-  type PostRecord,
-} from "../../db/posts.ts";
-import { countAnnounces } from "../../db/reactions.ts";
-import { countReactions } from "../../db/emoji-reactions.ts";
+import type { PostRecord } from "../../db/posts.ts";
+import { loadInstanceStats } from "../../db/instance-stats.ts";
 import type { ActorRecord } from "../../db/actors.ts";
 import type { UserRecord } from "../../db/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
-import {
-  countUsers,
-  findUserById,
-  findUserByUsername,
-} from "../../db/users.ts";
+import { findUserById, findUserByUsername } from "../../db/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 
 /** Shared Misskey helpers: actor resolution and instance stats. */
@@ -126,17 +115,7 @@ export async function resolveUser(
 }
 
 export async function loadStats(db: D1Database) {
-  const [users, notes, localNotes, domains, reactions, replies, renotes] =
-    await Promise.all([
-      countUsers(db),
-      countPublicPosts(db),
-      countLocalPosts(db),
-      countKnownDomains(db),
-      countReactions(db),
-      countReplies(db),
-      countAnnounces(db),
-    ]);
-  return { users, notes, localNotes, domains, reactions, replies, renotes };
+  return await loadInstanceStats(db);
 }
 
 import type { NotificationRecord } from "../../db/notifications.ts";

@@ -63,25 +63,6 @@ export async function listPostIdsByTag(
   return rows.map((row) => row.postId);
 }
 
-export async function listPostTags(
-  db: D1Database,
-  postIds: string[],
-): Promise<Map<string, string[]>> {
-  if (postIds.length === 0) return new Map();
-  const rows = await orm(db)
-    .select()
-    .from(post_tags)
-    .where(inArray(post_tags.post_id, postIds));
-  const byPost = new Map<string, string[]>();
-  for (const row of rows) {
-    const list = byPost.get(row.post_id) ?? [];
-    list.push(row.tag);
-    byPost.set(row.post_id, list);
-  }
-  return byPost;
-}
-
-/** Extracts hashtags from plain text. */
 export function extractTags(source: string): string[] {
   const found = new Set<string>();
   for (const match of source.matchAll(/#([\p{L}\p{N}_]+)/gu)) {
