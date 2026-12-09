@@ -147,10 +147,11 @@ form.addEventListener("submit", async (event) => {
     }
     const username = document.getElementById("username").value;
     const name = document.getElementById("name").value || null;
+    const invitationCode = document.getElementById("invite")?.value || null;
     const optionsResponse = await fetch("/login/register/options", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username, name }),
+      body: JSON.stringify({ username, name, invitationCode }),
     });
     const optionsBody = await optionsResponse.json().catch(() => ({}));
     if (!optionsResponse.ok) {
@@ -186,7 +187,7 @@ form.addEventListener("submit", async (event) => {
     const registerResponse = await fetch("/login/register/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: optionsBody.id, response, name, keys }),
+      body: JSON.stringify({ id: optionsBody.id, response, name, keys, invitationCode }),
     });
     const registerBody = await registerResponse.json().catch(() => ({}));
     if (!registerResponse.ok || !registerBody.ok) {
@@ -239,16 +240,38 @@ export function renderSignInPage(
  */
 export function renderPasskeyRegistrationPage(c: Context<AppEnv>) {
   const nonce = nonceOf(c);
+  const requiresInvitation = c.env.OPEN_REGISTRATIONS !== "true";
+  const invitation = c.req.query("invite") ?? "";
   return c.html(
     layout(
       "Register a passkey",
       html`<h1>Register a passkey</h1>
-        <p>Creates a new account and adds its first passkey.</p>
+        <p>
+          ${
+            requiresInvitation
+              ? "This instance is invite-only. Enter the invitation code you were given."
+              : "Creates a new account and adds its first passkey."
+          }
+        </p>
         <form id="register">
           <p>
             <label for="username">Account</label><br />
             <input id="username" name="username" required />
           </p>
+          ${
+            requiresInvitation
+              ? html`<p>
+                  <label for="invite">Invitation code</label><br />
+                  <input
+                    id="invite"
+                    name="invite"
+                    value="${invitation}"
+                    autocomplete="off"
+                    required
+                  />
+                </p>`
+              : ""
+          }
           <p>
             <label for="name">Label</label><br />
             <input id="name" name="name" placeholder="Touch ID" />

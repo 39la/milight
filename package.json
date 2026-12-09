@@ -33,7 +33,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "1.4.0",
+    "@cloudflare/workers-oauth-provider": "1.4.1",
     "@fedify/cfworkers": "2.5.0-dev.2884",
     "@fedify/fedify": "2.5.0-dev.2884",
     "@fedify/hono": "2.5.0-dev.2884",
@@ -48,19 +48,19 @@
     "valibot": "1.6.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.10",
-    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/vite-plugin": "^2.0.1",
+    "@cloudflare/vitest-plugin": "^1.11.1",
     "@cloudflare/workers-types": "5.20261207.1",
     "@hono/cli": "1.0.0",
     "@jazzer.js/core": "^4.0.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@vitest/coverage-istanbul": "5.1.2",
-    "cf": "^1.0.0-rc.9",
+    "cf": "^1.0.0",
     "drizzle-kit": "0.31.11",
     "fast-check": "4.11.0",
     "misskey-js": "2026.12.0-beta.1",
-    "tsrs": "7.1.0-rc.1",
+    "tsrs": "7.1.0-rc.2",
     "typescript": "^7.0.2",
     "vite-plus": "1.9.0"
   }

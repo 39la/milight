@@ -101,10 +101,13 @@ async function registerPasskey(
   username = "alice",
   name = "Test passkey",
   key: TestPasskey = passkey,
+  customEnv: Env = env,
+  invitationCode?: string,
 ): Promise<Response> {
   const optionsResponse = await request(
     "/login/register/options",
-    jsonInit({ username, name }),
+    jsonInit({ username, name, invitationCode }),
+    customEnv,
   );
   expect(optionsResponse.status).toBe(200);
   const { id, options } = await json<OptionId>(optionsResponse);
@@ -115,7 +118,8 @@ async function registerPasskey(
   const keys = await createActorKeyJwks();
   const verify = await request(
     "/login/register/verify",
-    jsonInit({ id, response, name, keys }),
+    jsonInit({ id, response, name, keys, invitationCode }),
+    customEnv,
   );
   if (verify.ok) {
     const body = (await verify.clone().json()) as {
@@ -124,6 +128,17 @@ async function registerPasskey(
     alice = { id: body.user.id, username: body.user.username };
   }
   return verify;
+}
+
+async function seedInvitation(
+  code: string,
+  expiresAt: string | null = null,
+): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO invitations (code, created_at, expires_at) VALUES (?, ?, ?)",
+  )
+    .bind(code, new Date().toISOString(), expiresAt)
+    .run();
 }
 
 /** Runs the passkey sign-in flow and returns the session cookie. */
@@ -629,6 +644,67 @@ describe("passkey registration", () => {
       jsonInit({ username: "alice" }),
     );
     expect(await json(available)).toEqual({ available: true });
+  });
+});
+
+describe("invite-only registration", () => {
+  const closed = (): Env => ({ ...env, OPEN_REGISTRATIONS: "false" });
+
+  it("shows the invitation field when registration is closed", async () => {
+    const page = await request("/login", {}, closed());
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Invitation code");
+  });
+
+  it("requires an invitation code when registration is closed", async () => {
+    const response = await request(
+      "/login/register/options",
+      jsonInit({ username: "bob" }),
+      closed(),
+    );
+    expect(response.status).toBe(403);
+    expect(await json(response)).toEqual({
+      error: "invitation code is required",
+    });
+  });
+
+  it("rejects an invalid or expired invitation code", async () => {
+    const invalid = await request(
+      "/login/register/options",
+      jsonInit({ username: "bob", invitationCode: "nope" }),
+      closed(),
+    );
+    expect(invalid.status).toBe(403);
+
+    await seedInvitation(
+      "expired-code",
+      new Date(Date.now() - 1_000).toISOString(),
+    );
+    const expired = await request(
+      "/login/register/options",
+      jsonInit({ username: "bob", invitationCode: "expired-code" }),
+      closed(),
+    );
+    expect(expired.status).toBe(403);
+  });
+
+  it("registers once with a valid invitation code", async () => {
+    await seedInvitation("valid-invite");
+    const created = await registerPasskey(
+      "bob",
+      "Bob",
+      passkey,
+      closed(),
+      "valid-invite",
+    );
+    expect(created.status).toBe(200);
+
+    const reused = await request(
+      "/login/register/options",
+      jsonInit({ username: "carol", invitationCode: "valid-invite" }),
+      closed(),
+    );
+    expect(reused.status).toBe(403);
   });
 });
 

@@ -704,3 +704,22 @@ export const webauthn_challenges = sqliteTable(
   },
   (table) => [index("idx_webauthn_challenges_expires").on(table.expires_at)],
 );
+
+/**
+ * Single-use invitation codes for invite-only registration
+ * (`OPEN_REGISTRATIONS=false`).
+ *
+ * Codes are seeded by the operator with direct SQL; there is no admin API or
+ * CLI yet. `expires_at` is optional. A code is consumed in the same request
+ * that creates the account.
+ */
+export const invitations = sqliteTable(
+  "invitations",
+  {
+    code: text("code").primaryKey(),
+    created_at: text("created_at").notNull(),
+    expires_at: text("expires_at"),
+    used_at: text("used_at"),
+  },
+  (table) => [index("idx_invitations_expires").on(table.expires_at)],
+);

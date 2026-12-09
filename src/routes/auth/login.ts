@@ -17,6 +17,7 @@ import {
   deleteExpiredChallenges,
   insertChallenge,
 } from "../../db/tables/passkeys.ts";
+import { findUsableInvitation } from "../../db/tables/invitations.ts";
 import { findUserByUsername, recordLoginDay } from "../../db/tables/users.ts";
 import {
   registerPasskey,
@@ -53,7 +54,8 @@ import { mePayload } from "../misskey/shared.ts";
  * abandoned or unverified registration never leaves a claimable username
  * behind.
  *
- * Signup is open or closed per instance (`OPEN_REGISTRATIONS`).
+ * Signup is open or invite-only per instance (`OPEN_REGISTRATIONS`). When it is
+ * not "true", registration requires an unused invitation code.
  */
 
 const REGISTRATION_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -83,6 +85,8 @@ function registrationError(
       return c.json({ error: "USER_KEK is not configured" }, 503);
     case "invalid_keys":
       return c.json({ error: "Invalid actor keys." }, 400);
+    case "invalid_invitation":
+      return c.json({ error: "invitation code is invalid or expired" }, 403);
     case "verification_failed":
       return c.json({ error: "Passkey registration failed." }, 400);
     case "duplicate":
@@ -92,9 +96,23 @@ function registrationError(
   }
 }
 
-function registrationClosed(c: Context<AppEnv>): Response | null {
+/**
+ * Invite-only instances require a usable invitation code. Open instances skip
+ * the check. The verify step re-checks and consumes the code atomically, so
+ * this is only the early rejection for `/options`.
+ */
+async function registrationGate(
+  c: Context<AppEnv>,
+  invitationCode: string | null,
+): Promise<Response | null> {
   if (c.env.OPEN_REGISTRATIONS === "true") return null;
-  return c.json({ error: "registration is closed" }, 403);
+  if (invitationCode == null) {
+    return c.json({ error: "invitation code is required" }, 403);
+  }
+  if ((await findUsableInvitation(c.env.DB, invitationCode)) == null) {
+    return c.json({ error: "invitation code is invalid or expired" }, 403);
+  }
+  return null;
 }
 
 export const loginRoutes = new Hono<AppEnv>();
@@ -106,10 +124,10 @@ loginRoutes.post(
   "/login/register/options",
   loginJson(passkeyOptionsSchema),
   async (c) => {
-    const closed = registrationClosed(c);
+    const { username, name, invitationCode } = c.req.valid("json");
+    const closed = await registrationGate(c, invitationCode?.trim() ?? null);
     if (closed != null) return closed;
 
-    const { username, name } = c.req.valid("json");
     if ((await findUserByUsername(c.env.DB, username)) != null) {
       return c.json({ error: "username is already taken" }, 409);
     }
@@ -143,15 +161,17 @@ loginRoutes.post(
   "/login/register/verify",
   loginJson(passkeyRegistrationSchema),
   async (c) => {
-    const closed = registrationClosed(c);
+    const input = c.req.valid("json");
+    const invitationCode = input.invitationCode?.trim() ?? null;
+    const closed = await registrationGate(c, invitationCode);
     if (closed != null) return closed;
 
-    const input = c.req.valid("json");
     const result = await registerPasskey(c.env, c.req.raw, {
       challengeId: input.id,
       response: input.response as unknown as RegistrationResponseJSON,
       name: input.name ?? null,
       keys: input.keys,
+      invitationCode,
     });
     if (!result.ok) return registrationError(c, result.reason);
 

@@ -12,6 +12,7 @@ import {
   insertCredential,
   touchCredential,
 } from "../db/tables/passkeys.ts";
+import { consumeInvitation } from "../db/tables/invitations.ts";
 import { findUserById, type UserRecord } from "../db/tables/users.ts";
 import type { ActorKeyInput } from "../ap/keys.ts";
 import type { Env } from "../env.ts";
@@ -117,6 +118,7 @@ export type PasskeyRegistrationError =
   | "username_taken"
   | "user_kek_missing"
   | "invalid_keys"
+  | "invalid_invitation"
   | "verification_failed"
   | "duplicate";
 
@@ -132,6 +134,7 @@ export async function registerPasskey(
     response: RegistrationResponseJSON;
     name: string | null;
     keys: ActorKeyInput;
+    invitationCode: string | null;
   },
 ): Promise<PasskeyRegistrationResult> {
   const challenge = await consumeChallenge(env.DB, input.challengeId);
@@ -157,6 +160,19 @@ export async function registerPasskey(
   const info = verification.registrationInfo;
   if (!verification.verified || info == null) {
     return { ok: false, reason: "verification_failed" };
+  }
+
+  // Invite-only registration: claim the code only after the WebAuthn ceremony
+  // succeeds, so a bad authenticator response cannot burn it. The code is
+  // claimed before the account insert; losing it to a rare username race or an
+  // invalid actor key is preferable to allowing the same code to be reused.
+  if (env.OPEN_REGISTRATIONS !== "true") {
+    if (
+      input.invitationCode == null ||
+      !(await consumeInvitation(env.DB, input.invitationCode))
+    ) {
+      return { ok: false, reason: "invalid_invitation" };
+    }
   }
 
   // The account is created only after the ceremony succeeds, so an abandoned

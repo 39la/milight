@@ -23,9 +23,15 @@ export const actorKeysSchema = v.object({
   ed25519: jwkSchema,
 });
 
+/** Required when `OPEN_REGISTRATIONS` is not "true". */
+const invitationCodeSchema = v.optional(
+  v.nullable(v.pipe(v.string(), v.maxLength(200))),
+);
+
 export const passkeyOptionsSchema = v.object({
   username: usernameSchema,
   name: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
+  invitationCode: invitationCodeSchema,
 });
 
 export const passkeyRegistrationSchema = v.object({
@@ -33,6 +39,7 @@ export const passkeyRegistrationSchema = v.object({
   response: v.record(v.string(), v.unknown()),
   name: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
   keys: actorKeysSchema,
+  invitationCode: invitationCodeSchema,
 });
 
 export const signInOptionsSchema = v.object({

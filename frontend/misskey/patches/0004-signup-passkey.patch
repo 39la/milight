@@ -129,7 +129,7 @@ index 66b4f39..54bcd22 100644
  }
  
  async function onSubmit(): Promise<void> {
-@@ -280,52 +238,59 @@ async function onSubmit(): Promise<void> {
+@@ -280,52 +238,60 @@ async function onSubmit(): Promise<void> {
  	if (instance.emailRequiredForSignup && emailState.value !== 'ok') return;
  	submitting.value = true;
  
@@ -179,6 +179,7 @@ index 66b4f39..54bcd22 100644
 +			body: JSON.stringify({
 +				username: username.value,
 +				name: username.value,
++				invitationCode: invitationCode.value,
 +			}),
 +		});
 +		if (!optionsRes.ok) {
@@ -196,7 +197,7 @@ index 66b4f39..54bcd22 100644
 +			headers: {
 +				'Content-Type': 'application/json',
 +			},
-+			body: JSON.stringify({ id, response: credential, keys }),
++			body: JSON.stringify({ id, response: credential, keys, invitationCode: invitationCode.value }),
 +		});
 +		if (!verifyRes.ok) {
 +			onSignupApiError();
