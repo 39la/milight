@@ -18,6 +18,8 @@ import {
   readParams,
 } from "../../api/misskey/params.ts";
 import { findActorById, updateActorProfile } from "../../db/tables/actors.ts";
+import { loadMisskeyCounts } from "../../domain/accounts.ts";
+import { serializeUser } from "../../api/misskey/serializers.ts";
 import { listAchievements } from "../../db/tables/achievements.ts";
 import {
   findFollowBetween,
@@ -96,11 +98,37 @@ userRoutes.post("/users/show", async (c) => {
     return misskeyError(c, "INVALID_PARAM", "userId or username is required.");
   }
 
-  const user = await resolveUser(c.env.DB, origin, params);
+  const viewer = await optionalActor(c, params);
+  let user = await resolveUser(c.env.DB, origin, params);
+
+  // Remote account lookup is a federation fetch, so require a signed-in
+  // viewer; unauthenticated callers can still read actors already stored.
+  const ref = parseUserRef(params);
+  if (
+    user == null &&
+    viewer != null &&
+    ref != null &&
+    "username" in ref &&
+    ref.host != null
+  ) {
+    const { resolveRemoteActorByAcct } = await import("../../ap/resolve.ts");
+    const actor = await resolveRemoteActorByAcct(
+      c.env,
+      origin,
+      ref.username,
+      ref.host,
+    );
+    if (actor != null) {
+      user = serializeUser(
+        actor,
+        await loadMisskeyCounts(c.env.DB, actor.id),
+        null,
+      );
+    }
+  }
+
   if (user == null)
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
-
-  const viewer = await optionalActor(c, params);
   if (viewer == null) return c.json(user);
 
   const relation = await loadRelationship(

@@ -26,6 +26,7 @@ export type MisskeyErrorCode =
   | "INVALID_PARAM"
   | "NO_SUCH_USER"
   | "NO_SUCH_NOTE"
+  | "NO_SUCH_OBJECT"
   | "NO_SUCH_EMOJI"
   | "NO_SUCH_ANNOUNCEMENT"
   | "NO_SUCH_HASHTAG"

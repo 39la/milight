@@ -384,14 +384,41 @@ describe("ap lookup", () => {
     const noteObject = await call<{ type: string; object: MisskeyNote }>(
       "ap/get",
       { uri },
+      aliceToken,
     );
     expect(noteObject.body.type).toBe("Note");
     expect(noteObject.body.object.id).toBe(note.id);
 
-    const userObject = await call<{ type: string }>("ap/show", {
-      uri: `http://localhost:8787/users/alice`,
-    });
+    const userObject = await call<{ type: string }>(
+      "ap/show",
+      { uri: `http://localhost:8787/users/alice` },
+      aliceToken,
+    );
     expect(userObject.body.type).toBe("User");
+  });
+
+  it("requires authentication", async () => {
+    const note = await createNote(aliceToken, "ap auth");
+    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
+    const uri = (shown.body as unknown as { uri: string }).uri;
+
+    const response = await call("ap/get", { uri });
+    expect(response.status).toBe(401);
+  });
+
+  it("hides a followers-only note from another user", async () => {
+    const note = await createNote(aliceToken, "ap secret", {
+      visibility: "followers",
+    });
+    const shown = await call<MisskeyNote>(
+      "notes/show",
+      { noteId: note.id },
+      aliceToken,
+    );
+    const uri = (shown.body as unknown as { uri: string }).uri;
+
+    const response = await call("ap/get", { uri }, bobToken);
+    expect(response.status).toBe(404);
   });
 });
 

@@ -3,7 +3,7 @@
 import { env } from "cloudflare:test";
 import { ulid } from "ulid";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { Create, Note, PUBLIC_COLLECTION } from "@fedify/vocab";
+import { Create, Note, Person, PUBLIC_COLLECTION } from "@fedify/vocab";
 
 import { app } from "../../src/app.ts";
 import { handleCreate } from "../../src/ap/inbox.ts";
@@ -17,6 +17,11 @@ import {
   upsertRemoteActor,
   type ActorRecord,
 } from "../../src/db/tables/actors.ts";
+import {
+  isResolvableIdentifier,
+  resolveRemote,
+  resolveRemoteActorByAcct,
+} from "../../src/ap/resolve.ts";
 import {
   findPostByUri,
   insertPost,
@@ -392,4 +397,102 @@ describe("ActivityPub object visibility", () => {
     expect(response.status).not.toBe(200);
     expect(text).not.toContain("direct secret");
   }, 30_000);
+});
+
+describe("remote resolution", () => {
+  const actorUri = "https://remote.test/users/bob";
+  const noteUri = "https://remote.test/users/bob/statuses/1";
+
+  function person(): Person {
+    return new Person({
+      id: new URL(actorUri),
+      preferredUsername: "bob",
+      name: "Bob",
+      inbox: new URL(`${actorUri}/inbox`),
+      followers: new URL(`${actorUri}/followers`),
+    });
+  }
+
+  function note(): Note {
+    return new Note({
+      id: new URL(noteUri),
+      attribution: new URL(actorUri),
+      content: "hello from remote",
+      to: PUBLIC_COLLECTION,
+      published: Temporal.Instant.from("2026-12-09T00:00:00.000Z"),
+    });
+  }
+
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("persists a remote actor looked up by URI", async () => {
+    const result = await resolveRemote(env, TEST_ORIGIN, actorUri, {
+      lookup: async (identifier) => (identifier === actorUri ? person() : null),
+    });
+
+    expect(result?.type).toBe("actor");
+    const stored = await findActorByUri(env.DB, actorUri);
+    expect(stored?.preferred_username).toBe("bob");
+    expect(stored?.domain).toBe("remote.test");
+  });
+
+  it("resolves an account through WebFinger and persists it", async () => {
+    const result = await resolveRemoteActorByAcct(
+      env,
+      TEST_ORIGIN,
+      "bob",
+      "remote.test",
+      {
+        lookup: async (identifier) =>
+          identifier === "acct:bob@remote.test" ? person() : null,
+      },
+    );
+
+    expect(result?.uri).toBe(actorUri);
+    expect(await findActorByUri(env.DB, actorUri)).not.toBeNull();
+  });
+
+  it("persists a remote note and its author", async () => {
+    const result = await resolveRemote(env, TEST_ORIGIN, noteUri, {
+      lookup: async (identifier) => {
+        if (identifier === noteUri) return note();
+        if (identifier === actorUri) return person();
+        return null;
+      },
+    });
+
+    expect(result?.type).toBe("note");
+    const stored = await findPostByUri(env.DB, noteUri);
+    expect(stored?.content_html).toBe("hello from remote");
+    expect(stored?.visibility).toBe("public");
+    expect(await findActorByUri(env.DB, actorUri)).not.toBeNull();
+  });
+
+  it("rejects a note attributed to another host", async () => {
+    const spoofed = new Note({
+      id: new URL(noteUri),
+      attribution: new URL("https://evil.test/users/bob"),
+      content: "spoofed",
+      to: PUBLIC_COLLECTION,
+    });
+
+    const result = await resolveRemote(env, TEST_ORIGIN, noteUri, {
+      lookup: async () => spoofed,
+    });
+
+    expect(result).toBeNull();
+    expect(await findPostByUri(env.DB, noteUri)).toBeNull();
+  });
+
+  it("rejects non-HTTP and private targets before fetching", () => {
+    expect(isResolvableIdentifier("file:///etc/passwd")).toBe(false);
+    expect(isResolvableIdentifier("http://127.0.0.1/users/a")).toBe(false);
+    expect(isResolvableIdentifier("acct:alice@localhost")).toBe(false);
+    expect(isResolvableIdentifier("acct:alice@remote.test")).toBe(true);
+    expect(isResolvableIdentifier("https://remote.test/users/alice")).toBe(
+      true,
+    );
+  });
 });

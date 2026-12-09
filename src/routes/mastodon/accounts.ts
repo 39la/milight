@@ -98,7 +98,27 @@ accountsRoutes.get("/lookup", async (c) => {
 
   const [username, domain] = raw.split("@");
   if (domain != null && domain !== new URL(origin).host) {
-    return mastodonError(c, "not_found", "account not found", 404);
+    // Fetching an unknown remote account requires a signed-in caller.
+    const session = await authenticateRequest(c);
+    if (session == null || username == null || username === "") {
+      return mastodonError(c, "not_found", "account not found", 404);
+    }
+    const { resolveRemoteActorByAcct } = await import("../../ap/resolve.ts");
+    const remote = await resolveRemoteActorByAcct(
+      c.env,
+      origin,
+      username,
+      domain,
+    );
+    if (remote == null) {
+      return mastodonError(c, "not_found", "account not found", 404);
+    }
+    return c.json(
+      presentAccount(
+        { actor: remote, counts: await loadAccountCounts(c.env.DB, remote.id) },
+        origin,
+      ),
+    );
   }
 
   let actor = await findLocalActorByUsername(c.env.DB, username ?? "");
