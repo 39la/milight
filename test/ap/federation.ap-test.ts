@@ -12,6 +12,7 @@ import {
   postToAnnounce,
   postToNote,
 } from "../../src/ap/objects.ts";
+import { buildNoteTags } from "../../src/ap/tags.ts";
 import {
   findActorByUri,
   upsertRemoteActor,
@@ -116,6 +117,27 @@ describe("postToNote", () => {
     expect(note.ccIds.map((id) => id.href)).toContain(
       `${ORIGIN}/users/alice/followers`,
     );
+  });
+
+  it("renders Mention and Hashtag tags", async () => {
+    const note = postToNote(post(), actor(), ORIGIN, [
+      {
+        kind: "hashtag",
+        name: "#fediverse",
+        href: `${ORIGIN}/tags/fediverse`,
+      },
+      {
+        kind: "mention",
+        name: "@bob@remote.test",
+        href: "https://remote.test/users/bob",
+      },
+    ]);
+
+    const names: string[] = [];
+    for await (const tag of note.getTags()) {
+      names.push(tag.name?.toString() ?? "");
+    }
+    expect(names).toEqual(["#fediverse", "@bob@remote.test"]);
   });
 });
 
@@ -575,5 +597,41 @@ describe("inbound notifications", () => {
     expect(
       await listNotifications(env.DB, alice.id, { limit: 10 }),
     ).toHaveLength(0);
+  });
+});
+
+describe("buildNoteTags", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("builds local and known-remote mention tags plus hashtags", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    const bob = await seedRemote("bob");
+
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "hi @alice @bob@remote.test #fediverse",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    const tags = await buildNoteTags(env, created.post, TEST_ORIGIN);
+    const byName = new Map(tags.map((tag) => [tag.name, tag.href]));
+
+    expect(byName.get("#fediverse")).toBe(`${TEST_ORIGIN}/tags/fediverse`);
+    expect(byName.get("@alice")).toBe(aliceActor.uri);
+    expect(byName.get("@bob@remote.test")).toBe(bob.uri);
+  });
+
+  it("skips unknown remote mentions", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "hi @nobody@unknown.test",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    expect(await buildNoteTags(env, created.post, TEST_ORIGIN)).toEqual([]);
   });
 });

@@ -53,6 +53,7 @@ import {
 } from "./inbox.ts";
 import { loadActorKeyPairs } from "./keys.ts";
 import { postToCreate, postToNote, postToTombstone } from "./objects.ts";
+import { buildNoteTags } from "./tags.ts";
 
 const builder = createFederationBuilder<Env>();
 
@@ -117,7 +118,16 @@ builder.setOutboxDispatcher(
       maxId: cursor ?? undefined,
       visibilities: ["public", "unlisted"],
     });
-    const items = posts.map((post) => postToCreate(post, actor, ctx.origin));
+    const items = await Promise.all(
+      posts.map(async (post) =>
+        postToCreate(
+          post,
+          actor,
+          ctx.origin,
+          await buildNoteTags(ctx.data, post, ctx.origin),
+        ),
+      ),
+    );
     return {
       items,
       nextCursor: posts.length === limit ? posts[posts.length - 1]?.id : null,
@@ -166,7 +176,12 @@ builder
       if (actor.preferred_username !== values.identifier) return null;
 
       if (post.deleted_at != null) return postToTombstone(post);
-      return postToNote(post, actor, ctx.origin);
+      return postToNote(
+        post,
+        actor,
+        ctx.origin,
+        await buildNoteTags(ctx.data, post, ctx.origin),
+      );
     },
   )
   .authorize(async (ctx, values) => {

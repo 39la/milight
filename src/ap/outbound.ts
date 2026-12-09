@@ -74,12 +74,13 @@ export async function sendPostCreate(
   if (!isBroadcastable(post)) return;
   if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { postToCreate } = await import("./objects.ts");
+  const { buildNoteTags } = await import("./tags.ts");
   await send(
     env,
     origin,
     user.username,
     "followers",
-    postToCreate(post, actor, origin),
+    postToCreate(post, actor, origin, await buildNoteTags(env, post, origin)),
   );
 }
 
@@ -94,10 +95,16 @@ export async function sendPostUpdate(
   if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { Update } = await import("@fedify/vocab");
   const { postToNote } = await import("./objects.ts");
+  const { buildNoteTags } = await import("./tags.ts");
   const update = new Update({
     id: activityId(origin, user.username),
     actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: postToNote(post, actor, origin),
+    object: postToNote(
+      post,
+      actor,
+      origin,
+      await buildNoteTags(env, post, origin),
+    ),
     to: new URL(post.uri),
   });
   await send(env, origin, user.username, "followers", update);

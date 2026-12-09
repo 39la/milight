@@ -1,6 +1,8 @@
 import {
   Announce,
   Create,
+  Hashtag,
+  Mention,
   Note,
   PUBLIC_COLLECTION,
   Tombstone,
@@ -8,6 +10,7 @@ import {
 
 import type { ActorRecord } from "../db/tables/actors.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
+import type { NoteTag } from "./tags.ts";
 
 export function actorUri(actor: ActorRecord, origin: string): string {
   return (
@@ -54,6 +57,7 @@ export function postToNote(
   post: PostRecord,
   actor: ActorRecord,
   origin: string,
+  noteTags: readonly NoteTag[] = [],
 ): Note {
   const audience = postAudience(post, actor, origin);
   return new Note({
@@ -67,6 +71,11 @@ export function postToNote(
     updated: post.edited_at ? Temporal.Instant.from(post.edited_at) : null,
     replyTarget:
       post.in_reply_to_uri == null ? null : new URL(post.in_reply_to_uri),
+    tags: noteTags.map((tag) =>
+      tag.kind === "mention"
+        ? new Mention({ href: new URL(tag.href), name: tag.name })
+        : new Hashtag({ href: new URL(tag.href), name: tag.name }),
+    ),
     to: audience.to,
     cc: audience.cc ?? null,
   });
@@ -76,12 +85,13 @@ export function postToCreate(
   post: PostRecord,
   actor: ActorRecord,
   origin: string,
+  noteTags: readonly NoteTag[] = [],
 ): Create {
   const audience = postAudience(post, actor, origin);
   return new Create({
     id: new URL(`${actorUri(actor, origin)}/activities/${post.id}`),
     actor: new URL(actorUri(actor, origin)),
-    object: postToNote(post, actor, origin),
+    object: postToNote(post, actor, origin, noteTags),
     published: Temporal.Instant.from(post.published_at),
     to: audience.to,
     cc: audience.cc ?? null,
