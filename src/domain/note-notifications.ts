@@ -4,6 +4,7 @@ import { findActorById, type ActorRecord } from "../db/tables/actors.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
 import { findUserByUsername, type UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
+import { isLocalMention, parseMentions } from "./mentions.ts";
 import { createNotifications } from "./notifications.ts";
 
 /**
@@ -14,9 +15,6 @@ import { createNotifications } from "./notifications.ts";
  * notification for the same note. Remote recipients are not notified here;
  * the inbox side is still a TODO.
  */
-
-const MENTION_PATTERN =
-  /(?<![A-Za-z0-9_@])@([A-Za-z0-9_]+)(?:@([A-Za-z0-9.-]+))?/g;
 
 export interface NoteNotificationTargets {
   replyTo?: PostRecord | null;
@@ -64,13 +62,9 @@ export async function notifyNoteRecipients(
   await notifyPostAuthor(targets.quoteOf, "quote");
 
   const host = new URL(origin).host;
-  const text = note.content_source ?? "";
-  for (const match of text.matchAll(MENTION_PATTERN)) {
-    const username = match[1]?.toLowerCase();
-    if (username == null) continue;
-    const domain = match[2]?.toLowerCase();
-    if (domain != null && domain !== host) continue;
-    const user = await findUserByUsername(env.DB, username);
+  for (const mention of parseMentions(note.content_source ?? "")) {
+    if (!isLocalMention(mention, host)) continue;
+    const user = await findUserByUsername(env.DB, mention.username);
     if (user != null) await notify(user.id, "mention");
   }
   await createNotifications(env, pending);

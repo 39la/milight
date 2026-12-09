@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lt } from "drizzle-orm";
 
 import { batchRows, chunk, orm } from "../client.ts";
 import { actors, follows } from "../schema.ts";
@@ -136,13 +136,26 @@ export interface FollowerRecipient {
   sharedInboxUrl: string | null;
 }
 
+export interface FollowPageOptions {
+  limit?: number;
+  /** ULID of the last item from the previous page. */
+  cursor?: string | null;
+}
+
+export interface FollowerRecipientPage {
+  items: FollowerRecipient[];
+  nextCursor: string | null;
+}
+
 export async function listFollowerRecipients(
   db: D1Database,
   followeeId: string,
-  limit = 100,
-): Promise<FollowerRecipient[]> {
+  options: FollowPageOptions = {},
+): Promise<FollowerRecipientPage> {
+  const limit = options.limit ?? 50;
   const rows = await orm(db)
     .select({
+      id: follows.id,
       uri: actors.uri,
       inboxUrl: actors.inbox_url,
       sharedInboxUrl: actors.shared_inbox_url,
@@ -154,11 +167,13 @@ export async function listFollowerRecipients(
         eq(follows.followee_id, followeeId),
         eq(follows.state, "accepted"),
         isNotNull(actors.uri),
+        ...(options.cursor == null ? [] : [lt(follows.id, options.cursor)]),
       ),
     )
-    .orderBy(desc(follows.created_at))
+    .orderBy(desc(follows.id))
     .limit(limit);
-  return rows.flatMap((row) =>
+
+  const items = rows.flatMap((row) =>
     row.uri == null
       ? []
       : [
@@ -169,15 +184,25 @@ export async function listFollowerRecipients(
           },
         ],
   );
+  return {
+    items,
+    nextCursor: rows.length === limit ? (rows.at(-1)?.id ?? null) : null,
+  };
+}
+
+export interface FollowingPage {
+  items: string[];
+  nextCursor: string | null;
 }
 
 export async function listFollowingUris(
   db: D1Database,
   followerId: string,
-  limit = 100,
-): Promise<string[]> {
+  options: FollowPageOptions = {},
+): Promise<FollowingPage> {
+  const limit = options.limit ?? 50;
   const rows = await orm(db)
-    .select({ uri: actors.uri })
+    .select({ id: follows.id, uri: actors.uri })
     .from(follows)
     .innerJoin(actors, eq(actors.id, follows.followee_id))
     .where(
@@ -185,11 +210,16 @@ export async function listFollowingUris(
         eq(follows.follower_id, followerId),
         eq(follows.state, "accepted"),
         isNotNull(actors.uri),
+        ...(options.cursor == null ? [] : [lt(follows.id, options.cursor)]),
       ),
     )
-    .orderBy(desc(follows.created_at))
+    .orderBy(desc(follows.id))
     .limit(limit);
-  return rows.flatMap((row) => (row.uri == null ? [] : [row.uri]));
+
+  return {
+    items: rows.flatMap((row) => (row.uri == null ? [] : [row.uri])),
+    nextCursor: rows.length === limit ? (rows.at(-1)?.id ?? null) : null,
+  };
 }
 
 export async function findFollowBetween(

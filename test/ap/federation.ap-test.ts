@@ -27,6 +27,7 @@ import {
   insertPost,
   type PostRecord,
 } from "../../src/db/tables/posts.ts";
+import { listNotifications } from "../../src/db/tables/notifications.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   createLocalPost,
@@ -156,7 +157,7 @@ type InboxContext = Parameters<typeof handleCreate>[0];
 
 function inboxContext(): InboxContext {
   return {
-    data: { DB: env.DB },
+    data: { ...env },
     origin: TEST_ORIGIN,
     recipient: null,
     lookupObject: async () => null,
@@ -168,6 +169,7 @@ function createActivity(input: {
   noteUri: string;
   content: string;
   attribution?: string | null;
+  inReplyTo?: string;
 }): Create {
   const actor = new URL(input.actorUri);
   const note = new Note({
@@ -179,6 +181,7 @@ function createActivity(input: {
           ? null
           : new URL(input.attribution),
     content: input.content,
+    replyTarget: input.inReplyTo == null ? null : new URL(input.inReplyTo),
   });
   return new Create({
     id: new URL(`${input.actorUri}/activities/${crypto.randomUUID()}`),
@@ -494,5 +497,83 @@ describe("remote resolution", () => {
     expect(isResolvableIdentifier("https://remote.test/users/alice")).toBe(
       true,
     );
+  });
+});
+
+describe("inbound notifications", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("notifies a local user mentioned by a remote note", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/bob/statuses/mention";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "<p>hello @alice</p>",
+      }),
+    );
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 10,
+    });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]?.type).toBe("mention");
+    expect(notifications[0]?.post_id).toBe(
+      (await findPostByUri(env.DB, uri))?.id,
+    );
+  });
+
+  it("notifies a reply once even when the parent author is mentioned", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const parent = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "parent",
+    });
+    if (!parent.ok) throw new Error("failed to seed parent");
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/bob/statuses/reply";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "<p>@alice replying</p>",
+        inReplyTo: parent.post.uri,
+      }),
+    );
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 10,
+    });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]?.type).toBe("reply");
+  });
+
+  it("does not notify a remote-only mention", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/bob/statuses/remote-mention";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "<p>@carol@remote.test hello</p>",
+      }),
+    );
+
+    expect(
+      await listNotifications(env.DB, alice.id, { limit: 10 }),
+    ).toHaveLength(0);
   });
 });

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   hasRemoteFollowers,
   listFollowerRecipients,
+  listFollowingUris,
 } from "../../src/db/tables/follows.ts";
 
 const NOW = "2026-12-09T00:00:00.000Z";
@@ -54,7 +55,9 @@ async function seed(
 describe("listFollowerRecipients", () => {
   it("returns the inboxes Fedify needs for delivery", async () => {
     await seed("accepted", "accepted");
-    expect(await listFollowerRecipients(env.DB, "local-accepted")).toEqual([
+    expect(
+      (await listFollowerRecipients(env.DB, "local-accepted")).items,
+    ).toEqual([
       {
         uri: "https://remote.test/users/accepted",
         inboxUrl: "https://remote.test/users/accepted/inbox",
@@ -65,7 +68,9 @@ describe("listFollowerRecipients", () => {
 
   it("ignores pending follows", async () => {
     await seed("pending", "pending");
-    expect(await listFollowerRecipients(env.DB, "local-pending")).toEqual([]);
+    expect(
+      (await listFollowerRecipients(env.DB, "local-pending")).items,
+    ).toEqual([]);
   });
 });
 
@@ -112,5 +117,108 @@ describe("hasRemoteFollowers", () => {
       ),
     ]);
     expect(await hasRemoteFollowers(env.DB, "local-followee")).toBe(false);
+  });
+});
+
+describe("collection pagination", () => {
+  async function seedManyFollowers(): Promise<void> {
+    const statements = [
+      env.DB.prepare(
+        "INSERT INTO actors (id, preferred_username, uri, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind("local-page", "page", "https://local.test/users/page", NOW, NOW),
+    ];
+    for (const n of [1, 2, 3]) {
+      statements.push(
+        env.DB.prepare(
+          "INSERT INTO actors (id, preferred_username, domain, uri, inbox_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ).bind(
+          `remote-page-${n}`,
+          `page_${n}`,
+          "remote.test",
+          `https://remote.test/users/page_${n}`,
+          `https://remote.test/users/page_${n}/inbox`,
+          NOW,
+          NOW,
+        ),
+        env.DB.prepare(
+          "INSERT INTO follows (id, follower_id, followee_id, state, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(
+          `follow-page-${n}`,
+          `remote-page-${n}`,
+          "local-page",
+          "accepted",
+          NOW,
+          NOW,
+        ),
+      );
+    }
+    await env.DB.batch(statements);
+  }
+
+  it("pages followers by ULID cursor", async () => {
+    await seedManyFollowers();
+
+    const first = await listFollowerRecipients(env.DB, "local-page", {
+      limit: 2,
+    });
+    expect(first.items.map((item) => item.uri)).toEqual([
+      "https://remote.test/users/page_3",
+      "https://remote.test/users/page_2",
+    ]);
+    expect(first.nextCursor).toBe("follow-page-2");
+
+    const second = await listFollowerRecipients(env.DB, "local-page", {
+      limit: 2,
+      cursor: first.nextCursor,
+    });
+    expect(second.items.map((item) => item.uri)).toEqual([
+      "https://remote.test/users/page_1",
+    ]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it("pages following by ULID cursor", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO actors (id, preferred_username, uri, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(
+        "local-following-page",
+        "follower",
+        "https://local.test/users/follower",
+        NOW,
+        NOW,
+      ),
+      ...[1, 2, 3].flatMap((n) => [
+        env.DB.prepare(
+          "INSERT INTO actors (id, preferred_username, domain, uri, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(
+          `remote-followee-${n}`,
+          `followee_${n}`,
+          "remote.test",
+          `https://remote.test/users/followee_${n}`,
+          NOW,
+          NOW,
+        ),
+        env.DB.prepare(
+          "INSERT INTO follows (id, follower_id, followee_id, state, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(
+          `follow-following-${n}`,
+          "local-following-page",
+          `remote-followee-${n}`,
+          "accepted",
+          NOW,
+          NOW,
+        ),
+      ]),
+    ]);
+
+    const first = await listFollowingUris(env.DB, "local-following-page", {
+      limit: 2,
+    });
+    expect(first.items).toEqual([
+      "https://remote.test/users/followee_3",
+      "https://remote.test/users/followee_2",
+    ]);
+    expect(first.nextCursor).toBe("follow-following-2");
   });
 });

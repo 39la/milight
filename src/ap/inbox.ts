@@ -28,7 +28,12 @@ import {
   findReaction,
   setReaction,
 } from "../db/tables/emoji-reactions.ts";
-import { createNotification } from "../domain/notifications.ts";
+import {
+  createNotification,
+  createNotifications,
+} from "../domain/notifications.ts";
+import { htmlToText } from "../lib/html.ts";
+import { isLocalMention, parseMentions } from "../domain/mentions.ts";
 import {
   addAnnounce,
   findAnnounceByUri,
@@ -233,6 +238,47 @@ export async function handleAccept(ctx: Inbox, accept: Accept): Promise<void> {
   await acceptFollowByUri(ctx.data.DB, objectUri, new Date().toISOString());
 }
 
+/** Local notifications for a remote author's reply / mention. */
+async function notifyRemoteNote(
+  ctx: Inbox,
+  post: PostRecord,
+  remote: ActorRecord,
+  note: { contentHtml: string; inReplyToUri: string | null },
+): Promise<void> {
+  const recipients = new Map<string, "reply" | "mention">();
+
+  if (note.inReplyToUri != null) {
+    const parent = await findPostByUri(ctx.data.DB, note.inReplyToUri);
+    if (parent != null) {
+      const author = await findActorById(ctx.data.DB, parent.actor_id);
+      if (author?.user_id != null) recipients.set(author.user_id, "reply");
+    }
+  }
+
+  const localHost = new URL(ctx.origin).host;
+  for (const mention of parseMentions(htmlToText(note.contentHtml))) {
+    if (!isLocalMention(mention, localHost)) continue;
+    const user = await findUserByUsername(ctx.data.DB, mention.username);
+    if (user != null && !recipients.has(user.id)) {
+      recipients.set(user.id, "mention");
+    }
+  }
+
+  if (recipients.size === 0) return;
+  const now = new Date().toISOString();
+  await createNotifications(
+    ctx.data,
+    [...recipients].map(([userId, type]) => ({
+      id: ulid(),
+      userId,
+      actorId: remote.id,
+      type,
+      postId: post.id,
+      createdAt: now,
+    })),
+  );
+}
+
 export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
   await record(ctx, create);
 
@@ -289,7 +335,7 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
   });
   if (note == null) return;
 
-  await insertPost(ctx.data.DB, {
+  const post = await insertPost(ctx.data.DB, {
     id: ulid(),
     actor_id: remote.id,
     uri: note.uri,
@@ -309,6 +355,12 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
     created_at: now,
     updated_at: now,
   });
+
+  try {
+    await notifyRemoteNote(ctx, post, remote, note);
+  } catch (error) {
+    console.error("failed to notify remote note recipients", error);
+  }
 }
 
 export async function handleDelete(ctx: Inbox, del: Delete): Promise<void> {

@@ -127,21 +127,29 @@ builder.setOutboxDispatcher(
 
 builder.setFollowersDispatcher(
   "/users/{identifier}/followers",
-  async (ctx, identifier) => {
+  async (ctx, identifier, cursor) => {
     const actor = await findLocalActorByUsername(ctx.data.DB, identifier);
     if (actor == null) return { items: [] };
-    const followers = await listFollowerRecipients(ctx.data.DB, actor.id);
-    return { items: followers.map(followerRecipient) };
+    const page = await listFollowerRecipients(ctx.data.DB, actor.id, {
+      cursor,
+    });
+    return {
+      items: page.items.map(followerRecipient),
+      nextCursor: page.nextCursor,
+    };
   },
 );
 
 builder.setFollowingDispatcher(
   "/users/{identifier}/following",
-  async (ctx, identifier) => {
+  async (ctx, identifier, cursor) => {
     const actor = await findLocalActorByUsername(ctx.data.DB, identifier);
     if (actor == null) return { items: [] };
-    const following = await listFollowingUris(ctx.data.DB, actor.id);
-    return { items: following.map((uri) => new URL(uri)) };
+    const page = await listFollowingUris(ctx.data.DB, actor.id, { cursor });
+    return {
+      items: page.items.map((uri) => new URL(uri)),
+      nextCursor: page.nextCursor,
+    };
   },
 );
 
