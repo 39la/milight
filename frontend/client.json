@@ -1,5 +1,5 @@
 {
-  "siteName": "Fedifaas",
+  "siteName": "milight",
   "languages": ["ja-JP", "en-US"],
   "instanceUrl": "",
   "description": "",
@@ -7,8 +7,8 @@
   "backgroundColor": "#313a42",
   "noindex": true,
   "manifest": {
-    "shortName": "Fedifaas",
-    "name": "Fedifaas",
+    "shortName": "milight",
+    "name": "milight",
     "shareTarget": true
   },
   "features": {

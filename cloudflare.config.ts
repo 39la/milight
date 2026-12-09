@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
   return {
     worker: {
       name: config.worker.name,
-      // Public test environment URL: https://fedifaas.<subdomain>.workers.dev
+      // Public test environment URL: https://milight.<subdomain>.workers.dev
       workersDev: true,
       exports: {
         StreamingHub: exports.durableObject({ storage: "sqlite" }),
@@ -72,7 +72,7 @@ export default defineConfig(({ mode }) => {
           exportName: "StreamingHub",
         }),
         // Uploaded media. Create the bucket with `cf r2 buckets create`.
-        MEDIA: bindings.r2({ name: "fedifaas-media" }),
+        MEDIA: bindings.r2({ name: "milight-media" }),
         INSTANCE_NAME: bindings.text(config.worker.instanceName),
         SOFTWARE_VERSION: bindings.text(config.worker.softwareVersion),
         // The canonical origin must be an absolute URL. Local development uses

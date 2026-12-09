@@ -57,7 +57,7 @@ export function serializeMeta(
     // AGPL §13: the official client renders this as the "Source" link and the
     // modified-version notice. Keep it on a public repository that contains the
     // deployed commit. See docs/licensing.md.
-    repositoryUrl: "https://github.com/aluqas/milight-ts",
+    repositoryUrl: "https://github.com/39la/milight",
     disableRegistration: !open,
     maxNoteTextLength: 5000,
     maxFileSize: 10 * 1024 * 1024,

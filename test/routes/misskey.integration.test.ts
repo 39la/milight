@@ -92,7 +92,7 @@ describe("instance endpoints", () => {
   it("serves meta and stats", async () => {
     const meta = await call<{ name: string; features: unknown }>("meta");
     expect(meta.status).toBe(200);
-    expect(meta.body.name).toBe("FedifaaS");
+    expect(meta.body.name).toBe("milight");
 
     expect((await call<{ notesCount: number }>("stats")).body.notesCount).toBe(
       0,

@@ -254,7 +254,7 @@ export async function loadNotificationViews(
   const viewsByPost = new Map(views.map((view) => [view.post.id, view]));
 
   // Misskey hard-deletes notes, so notifications pointing at a removed note
-  // disappear via the FK cascade. FedifaaS soft-deletes, so drop those rows
+  // disappear via the FK cascade. milight soft-deletes, so drop those rows
   // here; the client assumes note-based notifications always have a note.
   const noteTypes = new Set([
     "favourite",

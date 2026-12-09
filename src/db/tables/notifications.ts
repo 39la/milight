@@ -96,7 +96,7 @@ export async function listNotifications(
 
 /**
  * Drops notifications that point at a note. Mirrors the `post_id` FK cascade
- * Misskey gets from hard-deleting notes; FedifaaS soft-deletes, so the rows
+ * Misskey gets from hard-deleting notes; milight soft-deletes, so the rows
  * must be removed explicitly.
  */
 export async function deleteNotificationsByPostId(

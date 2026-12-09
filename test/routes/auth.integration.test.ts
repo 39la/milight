@@ -644,7 +644,7 @@ describe("passkey sign-in", () => {
   it("sets a session cookie and respects the return path", async () => {
     expect((await registerPasskey()).status).toBe(200);
     const cookie = await signIn("/oauth/authorize?x=1");
-    expect(cookie).toContain("fedifaas_session=");
+    expect(cookie).toContain("milight_session=");
   });
 
   it("sanitizes an absolute return path", async () => {

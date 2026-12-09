@@ -7,7 +7,7 @@ export interface InstanceStats {
 }
 
 // TODO: contact, rules, and some stats are placeholders, not live values.
-const SOFTWARE = "fedifaas";
+const SOFTWARE = "milight";
 
 function version(env: Env): string {
   return `${env.SOFTWARE_VERSION ?? "0.1.0"} (compatible; ${SOFTWARE})`;
@@ -18,7 +18,7 @@ export function serializeInstanceV1(
   origin: string,
   stats: InstanceStats,
 ): Record<string, unknown> {
-  const title = env.INSTANCE_NAME ?? "FediFaaS";
+  const title = env.INSTANCE_NAME ?? "milight";
   return {
     uri: origin,
     title,
@@ -55,12 +55,12 @@ export function serializeInstanceV2(
   origin: string,
   stats: InstanceStats,
 ): Record<string, unknown> {
-  const title = env.INSTANCE_NAME ?? "FediFaaS";
+  const title = env.INSTANCE_NAME ?? "milight";
   return {
     domain: new URL(origin).host,
     title,
     version: version(env),
-    source_url: "https://github.com/aluqas/fedifaas-ts",
+    source_url: "https://github.com/39la/milight",
     description: "",
     usage: {
       users: {

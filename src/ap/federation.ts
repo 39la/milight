@@ -152,7 +152,7 @@ builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => {
   const localPosts = await countLocalPosts(ctx.data.DB);
   return {
     software: {
-      name: "fedifaas",
+      name: "milight",
       version: ctx.data.SOFTWARE_VERSION ?? "0.1.0",
     },
     protocols: ["activitypub"],
@@ -160,7 +160,7 @@ builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => {
     openRegistrations: ctx.data.OPEN_REGISTRATIONS === "true",
     usage: { users: { total }, localPosts, localComments: 0 },
     metadata: {
-      nodeName: ctx.data.INSTANCE_NAME ?? "FediFaaS",
+      nodeName: ctx.data.INSTANCE_NAME ?? "milight",
     },
   };
 });
@@ -191,6 +191,6 @@ export async function buildFederation(
     queue: new WorkersMessageQueue(env.QUEUE),
     manuallyStartQueue: true,
     origin: resolveOrigin(env, request),
-    userAgent: `FediFaaS/${env.SOFTWARE_VERSION ?? "0.1.0"}`,
+    userAgent: `milight/${env.SOFTWARE_VERSION ?? "0.1.0"}`,
   });
 }

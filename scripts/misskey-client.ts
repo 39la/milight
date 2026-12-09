@@ -1,6 +1,6 @@
 /*
  * Pinned Misskey static client: fetch, patch, build, assemble, and serve it on
- * the same origin as the FedifaaS Worker.
+ * the same origin as the milight Worker.
  *
  *   bun scripts/misskey-client.ts                # build if needed, then serve
  *   bun scripts/misskey-client.ts --fetch        # re-fetch the pinned commit
@@ -85,7 +85,7 @@ const packageMode = has("--package") || has("--assemble-only");
 const viteDir = path.join(misskeyDir, "built/_frontend_vite_");
 const distDir = path.join(misskeyDir, "built/_frontend_dist_");
 const swDir = path.join(misskeyDir, "built/_sw_dist_");
-const patchMarker = path.join(misskeyDir, ".fedifaas-patches");
+const patchMarker = path.join(misskeyDir, ".milight-patches");
 
 const log = (m: string) => console.log(`[misskey-client] ${m}`);
 const exists = (p: string) =>
@@ -327,7 +327,7 @@ async function assemble(): Promise<void> {
   }
   const pkg = await readJson(path.join(misskeyDir, "package.json"));
   const version = cfg.version ?? pkg.version;
-  const siteName = cfg.siteName ?? process.env.INSTANCE_NAME ?? "FedifaaS";
+  const siteName = cfg.siteName ?? process.env.INSTANCE_NAME ?? "milight";
 
   log(`assembling ${outDir}`);
   await rm(outDir, { recursive: true, force: true });

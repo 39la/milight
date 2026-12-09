@@ -16,7 +16,7 @@ import { generateToken, hashToken } from "./crypto.ts";
  * API requests authenticate with bearer tokens, never this cookie.
  */
 
-export const SESSION_COOKIE = "fedifaas_session";
+export const SESSION_COOKIE = "milight_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function cookieOptions(origin: string) {

@@ -10,7 +10,7 @@ import { renderProfile } from "../ui/profile.ts";
 export const webRoutes = new Hono<AppEnv>();
 
 webRoutes.get("/", (c) => {
-  const name = c.env.INSTANCE_NAME ?? "FediFaaS";
+  const name = c.env.INSTANCE_NAME ?? "milight";
   return renderHome(c, name);
 });
 

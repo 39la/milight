@@ -73,7 +73,7 @@ export function parseAppRegistrationInput(
     ? parsed.output
     : { client_name: undefined, website: null };
   return {
-    name: (output.client_name ?? "FediFaaS client").slice(0, 100),
+    name: (output.client_name ?? "milight client").slice(0, 100),
     website: output.website ?? null,
     redirectUris: splitStringValues(values, [
       "redirect_uris",

@@ -52,14 +52,14 @@ wellKnownRoutes.get("/nodeinfo/2.0", async (c) => {
     JSON.stringify({
       version: "2.0",
       software: {
-        name: "fedifaas",
+        name: "milight",
         version: c.env.SOFTWARE_VERSION ?? "0.1.0",
       },
       protocols: ["activitypub"],
       services: { inbound: [], outbound: [] },
       openRegistrations: c.env.OPEN_REGISTRATIONS === "true",
       usage: { users: { total }, localPosts, localComments: 0 },
-      metadata: { nodeName: c.env.INSTANCE_NAME ?? "FediFaaS" },
+      metadata: { nodeName: c.env.INSTANCE_NAME ?? "milight" },
     }),
     200,
     {

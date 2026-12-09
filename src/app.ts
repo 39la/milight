@@ -132,7 +132,7 @@ export function createApp(): App {
   app.use(
     "/.well-known/*",
     cache({
-      cacheName: "fedifaas-well-known",
+      cacheName: "milight-well-known",
       cacheControl: "max-age=60",
       wait: true,
     }),
@@ -140,7 +140,7 @@ export function createApp(): App {
   app.use(
     "/nodeinfo/*",
     cache({
-      cacheName: "fedifaas-nodeinfo",
+      cacheName: "milight-nodeinfo",
       cacheControl: "max-age=300",
       wait: true,
     }),

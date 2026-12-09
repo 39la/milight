@@ -2,7 +2,7 @@
  * k6 load test for the HTTP surface.
  *
  *   k6 run scripts/load/k6.js
- *   BASE_URL=https://fedifaas.example k6 run scripts/load/k6.js
+ *   BASE_URL=https://milight.example k6 run scripts/load/k6.js
  *
  * `MISSKEY_TOKEN` skips the setup signup. Without it, setup creates one user
  * for the authenticated scenarios (and leaves that user behind).

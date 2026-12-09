@@ -61,9 +61,9 @@ export function loadConfig(mode: string | undefined): AppConfig {
           : openRegistrations === "true",
     },
     worker: {
-      name: "fedifaas",
-      queueName: "fedifaas-queue",
-      instanceName: "FedifaaS",
+      name: "milight",
+      queueName: "milight-queue",
+      instanceName: "milight",
       softwareVersion: "0.1.0",
       compatibilityDate: "2026-12-01",
     },

@@ -36,7 +36,7 @@ export function relyingParty(env: Env, request: Request): RelyingParty {
   return {
     rpId: url.hostname,
     origin: url.origin,
-    rpName: env.INSTANCE_NAME?.trim() || "FediFaaS",
+    rpName: env.INSTANCE_NAME?.trim() || "milight",
   };
 }
 

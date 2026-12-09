@@ -10,23 +10,23 @@ index 0000000000..f30b45c67f
 + */
 +
 +/**
-+ * Runtime feature gates for the FedifaaS static client.
++ * Runtime feature gates for the milight static client.
 + *
-+ * The static shell injects `window.__FEDIFAAS_CLIENT_CONFIG__`; a missing
++ * The static shell injects `window.__MILIGHT_CLIENT_CONFIG__`; a missing
 + * config or a missing key leaves the feature enabled, so an official build
 + * without the host still behaves normally.
 + */
 +
 +declare global {
 +	interface Window {
-+		__FEDIFAAS_CLIENT_CONFIG__?: {
++		__MILIGHT_CLIENT_CONFIG__?: {
 +			features?: Record<string, boolean>;
 +		};
 +	}
 +}
 +
 +export function isFeatureEnabled(name: string): boolean {
-+	return window.__FEDIFAAS_CLIENT_CONFIG__?.features?.[name] !== false;
++	return window.__MILIGHT_CLIENT_CONFIG__?.features?.[name] !== false;
 +}
 diff --git a/packages/frontend/src/navbar.ts b/packages/frontend/src/navbar.ts
 index c5b77c498a..a585a36f2e 100644
@@ -45,7 +45,7 @@ index c5b77c498a..a585a36f2e 100644
  	},
  });
 +
-+// FedifaaS: hide navigation entries for features the instance does not expose.
++// milight: hide navigation entries for features the instance does not expose.
 +// Direct URLs still resolve; route-level gating can be added when needed.
 +for (const key of Object.keys(navbarItemDef)) {
 +	if (!isFeatureEnabled(key)) {
