@@ -3,9 +3,34 @@ import { Hono } from "hono";
 import { countLocalPosts } from "../db/tables/posts.ts";
 import { countUsers } from "../db/tables/users.ts";
 import { resolveOrigin } from "../lib/origin.ts";
+import { relyingParty } from "../lib/webauthn.ts";
 import type { AppEnv } from "../types.ts";
 
 export const wellKnownRoutes = new Hono<AppEnv>();
+
+/**
+ * Related Origin Requests (WebAuthn Level 3 §5.11).
+ *
+ * Browsers fetch this document from the RP ID's own origin only, so other
+ * hosts answer 404. The document must not list origins already covered by the
+ * RP ID; `relatedOrigins` filters them out and is empty for single-origin
+ * deployments, in which case there is nothing to publish.
+ */
+wellKnownRoutes.get("/.well-known/webauthn", (c) => {
+  const rp = relyingParty(c.env, c.req.raw);
+  if (
+    new URL(c.req.url).hostname.toLowerCase() !== rp.rpId ||
+    rp.relatedOrigins.length === 0
+  ) {
+    return c.body("Not Found", 404, {
+      "Content-Type": "text/plain; charset=utf-8",
+    });
+  }
+  return c.body(JSON.stringify({ origins: rp.relatedOrigins }), 200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "public, max-age=3600",
+  });
+});
 
 wellKnownRoutes.get("/.well-known/host-meta", (c) => {
   const origin = resolveOrigin(c.env, c.req.raw);

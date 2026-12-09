@@ -5,6 +5,27 @@
  * This file contains declarations only.
  */
 
+/**
+ * WebAuthn relying-party settings.
+ *
+ * The RP ID scopes passkeys; it cannot be changed without invalidating every
+ * registered passkey. Allowed origins are the origins accepted in
+ * `clientDataJSON.origin`. Origins that the RP ID does not cover are published
+ * as related origins at `https://<rpId>/.well-known/webauthn`.
+ */
+export interface PasskeyConfig {
+  /** RP ID. Defaults to the hostname of `origin`. */
+  rpId?: string;
+  /** Name shown by authenticators. Defaults to `instanceName`. */
+  rpName?: string;
+  /**
+   * Extra origins accepted in WebAuthn responses, such as the workers.dev URL
+   * when the canonical origin is a custom domain. `origin` and `domains` are
+   * always included.
+   */
+  allowedOrigins?: string[];
+}
+
 /** Resource layout for one deployed environment. */
 export interface EnvironmentConfig {
   /** Worker name. Also the `<name>.<subdomain>.workers.dev` label. */
@@ -13,6 +34,20 @@ export interface EnvironmentConfig {
   instanceName: string;
   /** Canonical origin baked into the Worker. */
   origin: string;
+  /**
+   * Custom domains attached to the Worker (`cf` `domains`). Each one is served
+   * over HTTPS and accepted as a WebAuthn origin.
+   */
+  domains?: string[];
+  /**
+   * Keep `<workerName>.<account>.workers.dev` enabled. Defaults to false when
+   * `domains` is set, matching `cf`. A custom domain does not add the
+   * workers.dev origin to the Worker's bindings; list it in
+   * `passkey.allowedOrigins` when both should serve passkeys.
+   */
+  workersDev?: boolean;
+  /** WebAuthn relying-party settings. */
+  passkey?: PasskeyConfig;
   /** D1 database created with `cf d1 create`. */
   d1Id: string;
   /** KV namespace created with `cf kv namespaces create`. */

@@ -44,6 +44,28 @@ function encoderResults(credential) {
     ? credential.getClientExtensionResults()
     : {};
 }
+function rpIdCoversHost(rpId) {
+  const host = location.hostname;
+  return host === rpId || host.endsWith("." + rpId);
+}
+async function ensureRpIdUsable(rpId, instanceOrigin) {
+  if (!rpId || rpIdCoversHost(rpId)) return;
+  let capabilities;
+  try {
+    capabilities = await window.PublicKeyCredential.getClientCapabilities?.();
+  } catch {
+    return;
+  }
+  if (capabilities?.relatedOrigins === false) {
+    throw new Error(
+      "This browser cannot use passkeys on " +
+        location.host +
+        ". Open " +
+        instanceOrigin +
+        " instead.",
+    );
+  }
+}
 `;
 
 const SIGN_IN_SCRIPT = `${CLIENT_HELPERS}
@@ -68,6 +90,10 @@ button.addEventListener("click", async () => {
       throw new Error(optionsBody.error || "Could not start sign-in.");
     }
     const options = optionsBody.options;
+    await ensureRpIdUsable(
+      options.rpId,
+      optionsBody.instanceOrigin || location.origin,
+    );
     options.challenge = b64urlToBytes(options.challenge);
     options.allowCredentials = (options.allowCredentials || []).map((item) => ({
       ...item,
@@ -158,6 +184,10 @@ form.addEventListener("submit", async (event) => {
       throw new Error(optionsBody.error || "Could not start registration.");
     }
     const options = optionsBody.options;
+    await ensureRpIdUsable(
+      options.rp && options.rp.id,
+      optionsBody.instanceOrigin || location.origin,
+    );
     options.challenge = b64urlToBytes(options.challenge);
     options.user.id = b64urlToBytes(options.user.id);
     options.excludeCredentials = (options.excludeCredentials || []).map(

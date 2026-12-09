@@ -153,7 +153,14 @@ loginRoutes.post(
     });
     await deleteExpiredChallenges(c.env.DB, now);
 
-    return c.json({ id, options, name: name ?? null });
+    return c.json({
+      id,
+      options,
+      name: name ?? null,
+      // Lets the page explain that passkeys cannot cross origins in browsers
+      // without Related Origin Requests.
+      instanceOrigin: relyingParty(c.env, c.req.raw).origin,
+    });
   },
 );
 
@@ -214,7 +221,11 @@ loginRoutes.post(
       options.challenge,
       safeReturnTo(body.return_to),
     );
-    return c.json({ id, options });
+    return c.json({
+      id,
+      options,
+      instanceOrigin: relyingParty(c.env, c.req.raw).origin,
+    });
   },
 );
 

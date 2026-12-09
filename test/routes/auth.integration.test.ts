@@ -723,6 +723,14 @@ describe("passkey sign-in", () => {
     expect(cookie).toContain("milight_session=");
   });
 
+  it("reports the canonical origin for the related-origin fallback", async () => {
+    expect((await registerPasskey()).status).toBe(200);
+    const response = await request("/login/options", jsonInit({}));
+    expect(await json<{ instanceOrigin: string }>(response)).toMatchObject({
+      instanceOrigin: TEST_ORIGIN,
+    });
+  });
+
   it("sanitizes an absolute return path", async () => {
     expect((await registerPasskey()).status).toBe(200);
     const optionsResponse = await request(
@@ -817,6 +825,140 @@ describe("passkey sign-in", () => {
     const body = jsonInit({ credential, context });
     expect((await request("/api/signin-with-passkey", body)).status).toBe(200);
     expect((await request("/api/signin-with-passkey", body)).status).toBe(403);
+  });
+});
+
+describe("related origin requests", () => {
+  const CUSTOM_RP_ID = "milight.example.com";
+  const CUSTOM_ORIGIN = `https://${CUSTOM_RP_ID}`;
+  const WORKERS_DEV = "https://milight.saqula.workers.dev";
+
+  /** Binds the custom-domain RP over the real D1/KV bindings. */
+  function rorEnv(allowedOrigins: string[]): Env {
+    return {
+      ...env,
+      INSTANCE_ORIGIN: CUSTOM_ORIGIN,
+      PASSKEY_RP_ID: CUSTOM_RP_ID,
+      PASSKEY_ALLOWED_ORIGINS: JSON.stringify(allowedOrigins),
+    } as Env;
+  }
+
+  /** Registers a passkey from `baseUrl` with the custom-domain RP. */
+  async function registerAt(
+    baseUrl: string,
+    key: TestPasskey,
+    customEnv: Env,
+  ): Promise<Response> {
+    const optionsResponse = await app.request(
+      `${baseUrl}/login/register/options`,
+      jsonInit({ username: "bob", name: "ROR passkey" }),
+      customEnv,
+    );
+    expect(optionsResponse.status).toBe(200);
+    const { id, options } = await json<OptionId>(optionsResponse);
+    const keys = await createActorKeyJwks();
+    const response = await registrationResponse(key, {
+      challenge: options.challenge,
+      origin: baseUrl,
+    });
+    return await app.request(
+      `${baseUrl}/login/register/verify`,
+      jsonInit({ id, response, name: "ROR passkey", keys }),
+      customEnv,
+    );
+  }
+
+  it("publishes related origins only at the RP ID origin", async () => {
+    const ror = rorEnv([CUSTOM_ORIGIN, WORKERS_DEV]);
+
+    const atRpId = await app.request(
+      `${CUSTOM_ORIGIN}/.well-known/webauthn`,
+      {},
+      ror,
+    );
+    expect(atRpId.status).toBe(200);
+    expect(atRpId.headers.get("content-type")).toBe("application/json");
+    expect(await json(atRpId)).toEqual({ origins: [WORKERS_DEV] });
+
+    const elsewhere = await app.request(
+      `${WORKERS_DEV}/.well-known/webauthn`,
+      {},
+      ror,
+    );
+    expect(elsewhere.status).toBe(404);
+  });
+
+  it("hides origins that the RP ID already covers", async () => {
+    // A separate host keeps this out of the cache entry the previous test
+    // created for the same well-known URL.
+    const rpId = "covered.example.com";
+    const origin = `https://${rpId}`;
+    const ror = {
+      ...env,
+      INSTANCE_ORIGIN: origin,
+      PASSKEY_RP_ID: rpId,
+      PASSKEY_ALLOWED_ORIGINS: JSON.stringify([origin, `https://app.${rpId}`]),
+    } as Env;
+    const response = await app.request(
+      `${origin}/.well-known/webauthn`,
+      {},
+      ror,
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("verifies a ceremony from a related origin", async () => {
+    const ror = rorEnv([CUSTOM_ORIGIN, WORKERS_DEV]);
+    const key = await createTestPasskey(CUSTOM_RP_ID);
+    expect((await registerAt(CUSTOM_ORIGIN, key, ror)).status).toBe(200);
+
+    const optionsResponse = await app.request(
+      `${WORKERS_DEV}/login/options`,
+      jsonInit({}),
+      ror,
+    );
+    expect(optionsResponse.status).toBe(200);
+    const { id, options, instanceOrigin } = await json<{
+      id: string;
+      options: { challenge: string; rpId: string };
+      instanceOrigin: string;
+    }>(optionsResponse);
+    expect(options.rpId).toBe(CUSTOM_RP_ID);
+    expect(instanceOrigin).toBe(CUSTOM_ORIGIN);
+
+    const response = await assertionResponse(key, {
+      challenge: options.challenge,
+      origin: WORKERS_DEV,
+    });
+    const verify = await app.request(
+      `${WORKERS_DEV}/login/verify`,
+      jsonInit({ id, response }),
+      ror,
+    );
+    expect(verify.status).toBe(200);
+  });
+
+  it("rejects a ceremony from an origin that is not allowed", async () => {
+    const ror = rorEnv([CUSTOM_ORIGIN, WORKERS_DEV]);
+    const key = await createTestPasskey(CUSTOM_RP_ID);
+    expect((await registerAt(CUSTOM_ORIGIN, key, ror)).status).toBe(200);
+
+    const optionsResponse = await app.request(
+      `${CUSTOM_ORIGIN}/login/options`,
+      jsonInit({}),
+      ror,
+    );
+    const { id, options } = await json<OptionId>(optionsResponse);
+    const response = await assertionResponse(key, {
+      challenge: options.challenge,
+      origin: "https://evil.example",
+    });
+    const verify = await app.request(
+      `${CUSTOM_ORIGIN}/login/verify`,
+      jsonInit({ id, response }),
+      ror,
+    );
+    expect(verify.status).toBe(401);
   });
 });
 

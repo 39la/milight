@@ -23,7 +23,26 @@ export const config: DeployConfig = {
   production: {
     workerName: "milight",
     instanceName: "milight",
+    // Canonical origin. Switch this to the owned domain when attaching one:
+    // actor IDs, WebAuthn, and every absolute URL derive from it.
     origin: "https://milight.<your-subdomain>.workers.dev",
+    // Attach owned domains. Each one is served over HTTPS and accepted as a
+    // WebAuthn origin.
+    // domains: ["milight.example.com"],
+    // Keep the workers.dev URL alongside the custom domains. Defaults to false
+    // once `domains` is set.
+    // workersDev: true,
+    // Pin the WebAuthn relying party before the first passkey is registered.
+    // The RP ID defaults to the hostname of `origin`; changing it later
+    // invalidates every existing passkey.
+    // passkey: {
+    //   rpId: "milight.example.com",
+    //   rpName: "milight",
+    //   // Extra origins accepted in WebAuthn responses. Use this for the
+    //   // workers.dev URL when `origin` is a custom domain; origins outside the
+    //   // RP ID are published at /.well-known/webauthn.
+    //   allowedOrigins: ["https://milight.<your-subdomain>.workers.dev"],
+    // },
     d1Id: "<production D1 id>",
     oauthKvId: "<production KV namespace id>",
     mediaBucket: "milight-media",

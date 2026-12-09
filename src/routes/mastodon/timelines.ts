@@ -11,7 +11,7 @@ import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   pageOptions,
-  presentAnnounceEntry,
+  presentAnnounceEntries,
   requireUser,
   viewerOf,
 } from "./shared.ts";
@@ -49,21 +49,31 @@ timelinesRoutes.get("/home", async (c) => {
     postsToPresent.map((post, index) => [post.id, statuses[index]]),
   );
 
-  const out: unknown[] = [];
-  for (const entry of entries) {
-    if ("post" in entry) {
-      out.push(byId.get(entry.post.id));
-      continue;
-    }
-    const presented = await presentAnnounceEntry(
-      c.env.DB,
-      auth.origin,
-      entry.announce,
-      viewer,
-    );
-    if (presented != null) out.push(presented);
-  }
-  return c.json(out.filter((item) => item != null));
+  // Boosts are presented in one batch. Calling presentAnnounceEntry per boost
+  // adds several D1 round trips for every item on the page.
+  const announceEntries = entries.flatMap((entry) =>
+    "announce" in entry ? [entry.announce] : [],
+  );
+  const presentedAnnounces = await presentAnnounceEntries(
+    c.env.DB,
+    auth.origin,
+    announceEntries,
+    viewer,
+  );
+  const announceById = new Map(
+    presentedAnnounces.map((status) => [String(status.id), status]),
+  );
+
+  return c.json(
+    entries.flatMap((entry) => {
+      if ("post" in entry) {
+        const status = byId.get(entry.post.id);
+        return status == null ? [] : [status];
+      }
+      const status = announceById.get(entry.announce.id);
+      return status == null ? [] : [status];
+    }),
+  );
 });
 
 timelinesRoutes.get("/public", async (c) => {

@@ -20,6 +20,16 @@ export interface Env {
   /** Software version advertised through NodeInfo. */
   SOFTWARE_VERSION?: string;
 
+  /**
+   * WebAuthn RP ID. Defaults to the canonical origin's hostname. Changing it
+   * invalidates every passkey registered under the previous value.
+   */
+  PASSKEY_RP_ID?: string;
+  /** RP name shown by authenticators. Defaults to `INSTANCE_NAME`. */
+  PASSKEY_RP_NAME?: string;
+  /** JSON array of origins accepted in `clientDataJSON.origin`. */
+  PASSKEY_ALLOWED_ORIGINS?: string;
+
   /** `"true"` when `/login` accepts new accounts. */
   OPEN_REGISTRATIONS?: string;
   /** Base64-encoded 32-byte AES-GCM key used to encrypt actor private keys. */
