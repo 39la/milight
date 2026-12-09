@@ -831,7 +831,7 @@ describe("passkey sign-in", () => {
 describe("related origin requests", () => {
   const CUSTOM_RP_ID = "milight.example.com";
   const CUSTOM_ORIGIN = `https://${CUSTOM_RP_ID}`;
-  const WORKERS_DEV = "https://milight.saqula.workers.dev";
+  const WORKERS_DEV = "https://milight.example.workers.dev";
 
   /** Binds the custom-domain RP over the real D1/KV bindings. */
   function rorEnv(allowedOrigins: string[]): Env {

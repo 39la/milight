@@ -58,7 +58,11 @@ export async function relativeFetch(
   path: string,
   init?: RequestInit,
 ): Promise<Response> {
-  return await app.request(new URL(path, TEST_ORIGIN).toString(), init, env as Env);
+  return await app.request(
+    new URL(path, TEST_ORIGIN).toString(),
+    init,
+    env as Env,
+  );
 }
 
 export async function signup(
@@ -85,21 +89,41 @@ export async function post(
 }
 
 export async function successfulApiCall(
-  request: { endpoint: string; parameters: Record<string, unknown>; user?: UserToken },
+  request: {
+    endpoint: string;
+    parameters: Record<string, unknown>;
+    user?: UserToken;
+  },
   assertion: { status?: number } = {},
 ): Promise<any> {
-  const response = await api(request.endpoint, request.parameters, request.user);
+  const response = await api(
+    request.endpoint,
+    request.parameters,
+    request.user,
+  );
   const status = assertion.status ?? (response.body == null ? 204 : 200);
   assert.strictEqual(response.status, status, JSON.stringify(response.body));
   return response.body;
 }
 
 export async function failedApiCall(
-  request: { endpoint: string; parameters: Record<string, unknown>; user?: UserToken },
+  request: {
+    endpoint: string;
+    parameters: Record<string, unknown>;
+    user?: UserToken;
+  },
   assertion: { status: number; code: string; id: string },
 ): Promise<void> {
-  const response = await api(request.endpoint, request.parameters, request.user);
-  assert.strictEqual(response.status, assertion.status, JSON.stringify(response.body));
+  const response = await api(
+    request.endpoint,
+    request.parameters,
+    request.user,
+  );
+  assert.strictEqual(
+    response.status,
+    assertion.status,
+    JSON.stringify(response.body),
+  );
   assert.strictEqual(response.body?.error?.code, assertion.code);
   assert.strictEqual(response.body?.error?.id, assertion.id);
 }

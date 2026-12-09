@@ -34,7 +34,7 @@ describe("relyingParty", () => {
       PASSKEY_ALLOWED_ORIGINS: JSON.stringify([
         "https://app.milight.example.com",
         "https://milight.example.com/",
-        "https://milight.saqula.workers.dev",
+        "https://milight.example.workers.dev",
       ]),
     } as Env;
     expect(relyingParty(env, REQUEST)).toEqual({
@@ -44,9 +44,9 @@ describe("relyingParty", () => {
       origins: [
         "https://milight.example.com",
         "https://app.milight.example.com",
-        "https://milight.saqula.workers.dev",
+        "https://milight.example.workers.dev",
       ],
-      relatedOrigins: ["https://milight.saqula.workers.dev"],
+      relatedOrigins: ["https://milight.example.workers.dev"],
     });
   });
 
@@ -54,12 +54,12 @@ describe("relyingParty", () => {
     const env = {
       INSTANCE_ORIGIN: "https://milight.example.com",
       PASSKEY_ALLOWED_ORIGINS: JSON.stringify([
-        "https://milight.saqula.workers.dev",
+        "https://milight.example.workers.dev",
       ]),
     } as Env;
     expect(relyingParty(env, REQUEST).origins).toEqual([
       "https://milight.example.com",
-      "https://milight.saqula.workers.dev",
+      "https://milight.example.workers.dev",
     ]);
   });
 
@@ -74,7 +74,7 @@ describe("relyingParty", () => {
   it("rejects a malformed allowed-origin binding", () => {
     const env = {
       INSTANCE_ORIGIN: "https://milight.example.com",
-      PASSKEY_ALLOWED_ORIGINS: "https://milight.saqula.workers.dev",
+      PASSKEY_ALLOWED_ORIGINS: "https://milight.example.workers.dev",
     } as Env;
     expect(() => relyingParty(env, REQUEST)).toThrow(/PASSKEY_ALLOWED_ORIGINS/);
   });

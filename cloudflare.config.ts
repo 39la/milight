@@ -163,19 +163,28 @@ export default defineConfig(({ mode }) => {
       `${worker.workerName}: workersDev cannot be disabled without attached domains`,
     );
   }
+  const canonicalHost = new URL(passkey.canonical).hostname;
+  const onWorkersDev =
+    canonicalHost === "workers.dev" || canonicalHost.endsWith(".workers.dev");
+  const originIsAttached = domains.some(
+    (domain) =>
+      passkeyOrigin(`https://${domain}`, `${worker.workerName}.domains`) ===
+      passkey.canonical,
+  );
+  // A canonical origin that is neither workers.dev nor an attached domain is
+  // unreachable. This catches configuring `origin` for a custom domain
+  // without also adding it to `domains`.
+  if (environment !== "development" && !onWorkersDev && !originIsAttached) {
+    throw new Error(
+      `${worker.workerName}: origin (${worker.origin}) is neither a workers.dev URL ` +
+        "nor one of the attached domains",
+    );
+  }
   // Without workers.dev the Worker is only reachable on the domains it
   // attaches, so the canonical origin has to be one of them. This catches the
   // common mistake of attaching a domain without moving `origin` off
   // workers.dev, which would leave the RP ID's well-known unreachable.
-  if (
-    domains.length > 0 &&
-    worker.workersDev !== true &&
-    !domains.some(
-      (domain) =>
-        passkeyOrigin(`https://${domain}`, `${worker.workerName}.domains`) ===
-        passkey.canonical,
-    )
-  ) {
+  if (domains.length > 0 && worker.workersDev !== true && !originIsAttached) {
     throw new Error(
       `${worker.workerName}: origin (${worker.origin}) must be one of the attached domains ` +
         "when workersDev is not enabled; set workersDev: true to keep the workers.dev URL",
