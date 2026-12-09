@@ -48,13 +48,16 @@ export function serializeMeta(
 ): Record<string, unknown> {
   const open = env.OPEN_REGISTRATIONS === "true";
   return {
-    name: env.INSTANCE_NAME ?? "FediFaaS",
+    name: env.INSTANCE_NAME ?? "milight",
     version: env.SOFTWARE_VERSION ?? "0.1.0",
     uri: origin,
     description: "",
     // TODO: languages are not configurable yet.
     langs: ["ja", "en"],
-    repositoryUrl: "https://github.com/aluqas/fedifaas-ts",
+    // AGPL §13: the official client renders this as the "Source" link and the
+    // modified-version notice. Keep it on a public repository that contains the
+    // deployed commit. See docs/licensing.md.
+    repositoryUrl: "https://github.com/aluqas/milight-ts",
     disableRegistration: !open,
     maxNoteTextLength: 5000,
     maxFileSize: 10 * 1024 * 1024,
