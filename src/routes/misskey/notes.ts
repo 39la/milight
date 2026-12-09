@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import { misskeyError } from "../../api/misskey/errors.ts";
+import type { MisskeyNote } from "../../api/misskey/serializers.ts";
 import {
   noteCreateSchema,
   notesSearchSchema,
@@ -669,7 +670,7 @@ async function renderNoteOrThrow(
   c: Context<AppEnv>,
   post: PostRecord,
   viewerActorId: string | null,
-): Promise<Record<string, unknown>> {
+): Promise<MisskeyNote> {
   const note = await renderNote(c, post, viewerActorId);
   if (note == null) throw new Error(`note ${post.id} has no author`);
   return note;

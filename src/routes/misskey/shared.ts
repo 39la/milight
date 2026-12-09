@@ -7,6 +7,8 @@ import { parseUserRef } from "../../api/misskey/params.ts";
 import { presentMe } from "../../api/misskey/present.ts";
 import {
   serializeUser,
+  type MisskeyNote,
+  type MisskeyNotification,
   type MisskeyUser,
 } from "../../api/misskey/serializers.ts";
 import { listAchievements } from "../../db/tables/achievements.ts";
@@ -145,7 +147,7 @@ export async function renderNotes(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   posts: PostRecord[],
   viewerActorId: string | null = null,
-): Promise<Record<string, unknown>[]> {
+): Promise<MisskeyNote[]> {
   const views = await loadPostViews(c.env.DB, posts, {
     userId: null,
     actorId: viewerActorId,
@@ -157,7 +159,7 @@ export async function renderNote(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   post: PostRecord,
   viewerActorId: string | null = null,
-): Promise<Record<string, unknown> | null> {
+): Promise<MisskeyNote | null> {
   const [note] = await renderNotes(c, [post], viewerActorId);
   return note ?? null;
 }
@@ -173,7 +175,7 @@ export async function renderTimeline(
   announces: AnnounceWithPost[],
   viewerActorId: string | null,
   limit: number,
-): Promise<Record<string, unknown>[]> {
+): Promise<MisskeyNote[]> {
   if (announces.length === 0) {
     return (await renderNotes(c, posts, viewerActorId)).slice(0, limit);
   }
@@ -193,15 +195,15 @@ export async function renderTimeline(
     ).values(),
   ];
   const rendered = await renderNotes(c, allPosts, viewerActorId);
-  const viewById = new Map<string, Record<string, unknown>>(
+  const viewById = new Map<string, MisskeyNote>(
     rendered.map((note) => [String(note.id), note] as const),
   );
-  const notes: Record<string, unknown>[] = [];
+  const notes: MisskeyNote[] = [];
   for (const post of posts) {
     const note = viewById.get(post.id);
     if (note != null) notes.push(note);
   }
-  const originals = new Map<string, Record<string, unknown>>(
+  const originals = new Map<string, MisskeyNote>(
     visible.flatMap((post) => {
       const note = viewById.get(post.id);
       return note == null ? [] : [[post.id, note] as const];
@@ -212,7 +214,7 @@ export async function renderTimeline(
   ]);
   const actorById = new Map(actors.map((actor) => [actor.id, actor]));
 
-  const renotes: Record<string, unknown>[] = [];
+  const renotes: MisskeyNote[] = [];
   for (const announce of announces) {
     const actor = actorById.get(announce.actor_id);
     const original = originals.get(announce.post_id);
@@ -237,7 +239,7 @@ export async function renderNotifications(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   rows: NotificationRecord[],
   viewerActorId: string | null,
-): Promise<Record<string, unknown>[]> {
+): Promise<MisskeyNotification[]> {
   const views = await loadNotificationViews(c.env.DB, rows, {
     userId: null,
     actorId: viewerActorId,
@@ -250,7 +252,7 @@ export async function renderGroupedNotifications(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   rows: NotificationRecord[],
   viewerActorId: string | null,
-): Promise<Record<string, unknown>[]> {
+): Promise<MisskeyNotification[]> {
   const views = await loadNotificationViews(c.env.DB, rows, {
     userId: null,
     actorId: viewerActorId,

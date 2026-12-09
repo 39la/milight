@@ -1,7 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
+import type { Channels } from "misskey-js";
 
+import type {
+  MisskeyNote,
+  MisskeyNotification,
+} from "./api/misskey/serializers.ts";
 import { listFollowBetweenIds } from "./db/tables/follows.ts";
 import type { Env } from "./env.ts";
+
+/** Extract the payload of one `Channels` event handler. */
+type ChannelEventPayload<T> = T extends (payload: infer P) => void ? P : never;
+type MainNotification = ChannelEventPayload<
+  Channels["main"]["events"]["notification"]
+>;
+type MainMention = ChannelEventPayload<Channels["main"]["events"]["mention"]>;
+type TimelineNote = ChannelEventPayload<
+  Channels["homeTimeline"]["events"]["note"]
+>;
 
 /**
  * Realtime fan-out for both facades.
@@ -16,7 +31,7 @@ interface PublishPayload {
   /** Serialized Mastodon status for `event: update`; null for unsupported events. */
   mastodon: Record<string, unknown> | null;
   /** Serialized Misskey note for channel events. */
-  misskey: Record<string, unknown>;
+  misskey: MisskeyNote;
   actorId: string;
   replyToActorId: string | null;
   visibility: string;
@@ -26,8 +41,8 @@ interface PublishPayload {
 interface NotificationPayload {
   userId: string;
   type: string;
-  notification: Record<string, unknown>;
-  note: Record<string, unknown> | null;
+  notification: MisskeyNotification;
+  note: MisskeyNote | null;
 }
 
 interface Session {
@@ -178,9 +193,10 @@ export class StreamingHub extends DurableObject<Env> {
       if (!deliver) continue;
       if (!matchesChannelParams(payload, session.actorId, params)) continue;
 
+      const note: TimelineNote = payload.misskey;
       this.send(session, {
         type: "channel",
-        body: { id: channel, type: "note", body: payload.misskey },
+        body: { id: channel, type: "note", body: note },
       });
     }
   }
@@ -193,18 +209,20 @@ export class StreamingHub extends DurableObject<Env> {
       }
       if (!session.channels.has("main")) continue;
 
+      const notification: MainNotification = payload.notification;
       this.send(session, {
         type: "channel",
         body: {
           id: "main",
           type: "notification",
-          body: payload.notification,
+          body: notification,
         },
       });
       if (payload.type === "mention" && payload.note != null) {
+        const mention: MainMention = payload.note;
         this.send(session, {
           type: "channel",
-          body: { id: "main", type: "mention", body: payload.note },
+          body: { id: "main", type: "mention", body: mention },
         });
       }
     }

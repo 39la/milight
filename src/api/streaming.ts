@@ -112,6 +112,7 @@ export async function publishNotification(
     const view = views[0];
     if (view == null) return;
     const body = presentNotification(view);
+    if (body == null) return;
     const stub = env.STREAMING.get(env.STREAMING.idFromName("hub"));
     await stub.fetch("https://streaming.internal/notify", {
       method: "POST",
@@ -120,7 +121,7 @@ export async function publishNotification(
         userId: notification.user_id,
         type: notification.type,
         notification: body,
-        note: body.note ?? null,
+        note: "note" in body ? body.note : null,
       }),
     });
   } catch (error) {

@@ -18,6 +18,15 @@ export type MisskeyUser = entities.UserDetailedNotMe;
 export type MisskeyNote = entities.Note;
 export type MisskeyDriveFile = entities.DriveFile;
 
+/**
+ * Misskey models notification read state on the server but does not include it
+ * in the published DTO. FedifaaS returns it so one response can drive the
+ * unread badge and `readAllNotifications` flows.
+ */
+export type MisskeyNotification = entities.Notification & {
+  isRead: boolean;
+};
+
 export type { MisskeyCounts };
 
 export function serializeUser(

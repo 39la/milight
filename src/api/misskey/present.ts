@@ -11,6 +11,7 @@ import {
   serializeUser,
   type MisskeyDriveFile,
   type MisskeyNote,
+  type MisskeyNotification,
   type MisskeyUser,
 } from "./serializers.ts";
 
@@ -84,28 +85,53 @@ export function presentNotes(views: PostView[]): MisskeyNote[] {
 
 export function presentNotification(
   view: NotificationView,
-): Record<string, unknown> {
-  const type = misskeyNotificationType(view.notification.type);
-  return {
-    id: view.notification.id,
-    createdAt: view.notification.created_at,
-    type,
+): MisskeyNotification | null {
+  const notification = view.notification;
+  const base = {
+    id: notification.id,
+    createdAt: notification.created_at,
     userId: view.actor.id,
     user: presentUserWithoutCounts({ actor: view.actor }),
-    note: view.post == null ? null : presentNote(view.post),
-    reaction:
-      view.notification.type === "reaction" ||
-      view.notification.type === "favourite"
-        ? (view.notification.reaction ?? "⭐")
-        : null,
-    isRead: view.notification.read_at != null,
+    isRead: notification.read_at != null,
   };
+
+  switch (notification.type) {
+    case "favourite":
+    case "reaction": {
+      if (view.post == null) return null;
+      return {
+        ...base,
+        type: "reaction",
+        note: presentNote(view.post),
+        reaction: notification.reaction ?? "⭐",
+      };
+    }
+    case "reblog":
+      if (view.post == null) return null;
+      return { ...base, type: "renote", note: presentNote(view.post) };
+    case "mention":
+      if (view.post == null) return null;
+      return { ...base, type: "mention", note: presentNote(view.post) };
+    case "reply":
+      if (view.post == null) return null;
+      return { ...base, type: "reply", note: presentNote(view.post) };
+    case "quote":
+      if (view.post == null) return null;
+      return { ...base, type: "quote", note: presentNote(view.post) };
+    case "follow":
+      return { ...base, type: "follow" };
+    default:
+      return null;
+  }
 }
 
 export function presentNotifications(
   views: NotificationView[],
-): Record<string, unknown>[] {
-  return views.map((view) => presentNotification(view));
+): MisskeyNotification[] {
+  return views.flatMap((view) => {
+    const notification = presentNotification(view);
+    return notification == null ? [] : [notification];
+  });
 }
 
 /**
@@ -117,10 +143,11 @@ export function presentNotifications(
  */
 export function presentGroupedNotifications(
   views: NotificationView[],
-): Record<string, unknown>[] {
-  const out: Array<Record<string, unknown> & { noteId?: string | null }> = [];
+): MisskeyNotification[] {
+  type Grouped = MisskeyNotification & { noteId?: string | null };
+  const out: Grouped[] = [];
   const userLite = (actor: import("../../db/tables/actors.ts").ActorRecord) =>
-    presentUserWithoutCounts({ actor }) as unknown as Record<string, unknown>;
+    presentUserWithoutCounts({ actor });
 
   for (const view of views) {
     const notification = view.notification;
@@ -132,7 +159,7 @@ export function presentGroupedNotifications(
     ) {
       const last = out.at(-1);
       if (last?.type === "reaction:grouped" && last.noteId === postId) {
-        (last.reactions as Array<Record<string, unknown>>).push({
+        last.reactions.push({
           user: userLite(view.actor),
           reaction: notification.reaction ?? "⭐",
         });
@@ -150,6 +177,7 @@ export function presentGroupedNotifications(
             reaction: notification.reaction ?? "⭐",
           },
         ],
+        isRead: notification.read_at != null,
         noteId: postId,
       });
       continue;
@@ -158,9 +186,7 @@ export function presentGroupedNotifications(
     if (postId != null && notification.type === "reblog") {
       const last = out.at(-1);
       if (last?.type === "renote:grouped" && last.noteId === postId) {
-        (last.users as Array<Record<string, unknown>>).push(
-          userLite(view.actor),
-        );
+        last.users.push(userLite(view.actor));
         last.id = notification.id;
         continue;
       }
@@ -170,33 +196,17 @@ export function presentGroupedNotifications(
         type: "renote:grouped",
         note: presentNote(view.post!),
         users: [userLite(view.actor)],
+        isRead: notification.read_at != null,
         noteId: postId,
       });
       continue;
     }
 
-    out.push(presentNotification(view));
+    const single = presentNotification(view);
+    if (single != null) out.push(single);
   }
 
   return out.map(({ noteId: _noteId, ...rest }) => rest);
-}
-
-function misskeyNotificationType(type: string): string {
-  switch (type) {
-    case "favourite":
-    case "reaction":
-      return "reaction";
-    case "reblog":
-      return "renote";
-    case "mention":
-      return "mention";
-    case "reply":
-      return "reply";
-    case "quote":
-      return "quote";
-    default:
-      return "follow";
-  }
 }
 
 /** `/api/i` payload: the user plus account-level flags. */
@@ -300,9 +310,9 @@ export function presentRenoteNote(
     actor_id: string;
     uri: string;
   },
-  original: Record<string, unknown>,
+  original: MisskeyNote,
   actor: import("../../db/tables/actors.ts").ActorRecord,
-): Record<string, unknown> {
+): MisskeyNote {
   return {
     id: announce.id,
     createdAt: announce.created_at,
@@ -310,11 +320,12 @@ export function presentRenoteNote(
     user: presentUserWithoutCounts({ actor }),
     text: null,
     cw: null,
-    visibility: original.visibility ?? "public",
+    visibility: original.visibility,
     renoteCount: 0,
     repliesCount: 0,
     reactionCount: 0,
     reactions: {},
+    reactionAcceptance: null,
     myReaction: null,
     reactionEmojis: {},
     emojis: {},
@@ -325,7 +336,6 @@ export function presentRenoteNote(
     renote: original,
     uri: announce.uri,
     url: announce.uri,
-    updatedAt: null,
   };
 }
 
