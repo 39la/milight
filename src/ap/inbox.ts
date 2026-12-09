@@ -78,6 +78,15 @@ function activityUri(activity: Activity, origin: string): string {
   return activity.id?.href ?? `${origin}/activities/received/${ulid()}`;
 }
 
+/** Host comparison for actor/object ownership checks. */
+function hostOf(uri: string): string | null {
+  try {
+    return new URL(uri).host;
+  } catch {
+    return null;
+  }
+}
+
 async function record(
   ctx: Inbox,
   activity: Activity,
@@ -243,6 +252,20 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
   }
   const remoteUri = actorUri ?? attributionUri;
   if (remoteUri == null) return;
+
+  const objectUri = object.id?.href;
+  if (objectUri == null) return;
+  // A remote actor must not create objects under another host. Without this,
+  // a sender can target an existing local (or third-party) object URI.
+  const actorHost = hostOf(remoteUri);
+  const objectHost = hostOf(objectUri);
+  if (actorHost == null || objectHost == null || actorHost !== objectHost) {
+    return;
+  }
+
+  // A Create is insert-only. Edits arrive as Update, and a duplicate delivery
+  // must not replace an existing post (security.md S-04).
+  if ((await findPostByUri(ctx.data.DB, objectUri)) != null) return;
 
   const now = new Date().toISOString();
   // Fetch the profile only when this actor is new or was stored without one.

@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { env } from "cloudflare:test";
+import { ulid } from "ulid";
+import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { Create, Note, PUBLIC_COLLECTION } from "@fedify/vocab";
+
+import { app } from "../../src/app.ts";
+import { handleCreate } from "../../src/ap/inbox.ts";
+import {
+  postAudience,
+  postToAnnounce,
+  postToNote,
+} from "../../src/ap/objects.ts";
+import {
+  findActorByUri,
+  upsertRemoteActor,
+  type ActorRecord,
+} from "../../src/db/tables/actors.ts";
+import {
+  findPostByUri,
+  insertPost,
+  type PostRecord,
+} from "../../src/db/tables/posts.ts";
+import type { UserRecord } from "../../src/db/tables/users.ts";
+import {
+  createLocalPost,
+  PUBLIC_COLLECTION_URI,
+} from "../../src/domain/posts.ts";
+import {
+  resetDb,
+  seedLocalActor,
+  seedUser,
+  TEST_ORIGIN,
+} from "../helpers/db.ts";
+
+const ORIGIN = "https://example.test";
+
+function actor(overrides: Partial<ActorRecord> = {}): ActorRecord {
+  return {
+    id: "actor-1",
+    user_id: "user-1",
+    type: "Person",
+    preferred_username: "alice",
+    domain: null,
+    uri: `${ORIGIN}/users/alice`,
+    url: `${ORIGIN}/@alice`,
+    name: "Alice",
+    summary: "",
+    inbox_url: `${ORIGIN}/users/alice/inbox`,
+    shared_inbox_url: null,
+    followers_url: `${ORIGIN}/users/alice/followers`,
+    following_url: `${ORIGIN}/users/alice/following`,
+    outbox_url: null,
+    liked_url: null,
+    icon_url: null,
+    image_url: null,
+    created_at: "2026-12-09T00:00:00.000Z",
+    updated_at: "2026-12-09T00:00:00.000Z",
+    ...overrides,
+  } as ActorRecord;
+}
+
+function post(overrides: Partial<PostRecord> = {}): PostRecord {
+  return {
+    id: "post-1",
+    actor_id: "actor-1",
+    uri: `${ORIGIN}/users/alice/statuses/post-1`,
+    url: null,
+    type: "Note",
+    content_html: "<p>hello</p>",
+    content_source: "hello",
+    summary: null,
+    sensitive: 0,
+    visibility: "public",
+    language: null,
+    published_at: "2026-12-09T00:00:00.000Z",
+    edited_at: null,
+    in_reply_to_id: null,
+    in_reply_to_uri: null,
+    renote_id: null,
+    raw_json: null,
+    is_local: 1,
+    created_at: "2026-12-09T00:00:00.000Z",
+    updated_at: "2026-12-09T00:00:00.000Z",
+    deleted_at: null,
+    ...overrides,
+  } as PostRecord;
+}
+
+describe("postToNote", () => {
+  it("sets inReplyTo for replies", () => {
+    const replyUri = "https://remote.test/users/bob/statuses/1";
+    const note = postToNote(
+      post({ in_reply_to_uri: replyUri }),
+      actor(),
+      ORIGIN,
+    );
+    expect(note.replyTargetId?.href).toBe(replyUri);
+  });
+
+  it("omits inReplyTo for top-level posts", () => {
+    const note = postToNote(post(), actor(), ORIGIN);
+    expect(note.replyTargetId).toBeNull();
+  });
+
+  it("uses the post audience for the Note", () => {
+    const note = postToNote(post({ visibility: "public" }), actor(), ORIGIN);
+    expect(note.toIds.map((id) => id.href)).toContain(PUBLIC_COLLECTION_URI);
+    expect(note.ccIds.map((id) => id.href)).toContain(
+      `${ORIGIN}/users/alice/followers`,
+    );
+  });
+});
+
+describe("postToAnnounce", () => {
+  it("mirrors the original post's audience", () => {
+    const announce = postToAnnounce(
+      post({ visibility: "public" }),
+      actor(),
+      ORIGIN,
+      `${ORIGIN}/users/alice/activities/announce-1`,
+    );
+
+    expect(announce.id?.href).toBe(
+      `${ORIGIN}/users/alice/activities/announce-1`,
+    );
+    expect(announce.objectId?.href).toBe(
+      `${ORIGIN}/users/alice/statuses/post-1`,
+    );
+    expect(announce.toIds.map((id) => id.href)).toContain(
+      PUBLIC_COLLECTION_URI,
+    );
+    expect(announce.ccIds.map((id) => id.href)).toContain(
+      `${ORIGIN}/users/alice/followers`,
+    );
+  });
+
+  it("uses followers as the audience for a followers-only post", () => {
+    const audience = postAudience(
+      post({ visibility: "followers" }),
+      actor(),
+      ORIGIN,
+    );
+    expect(audience.to.href).toBe(`${ORIGIN}/users/alice/followers`);
+    expect(audience.cc).toBeUndefined();
+  });
+});
+
+type InboxContext = Parameters<typeof handleCreate>[0];
+
+function inboxContext(): InboxContext {
+  return {
+    data: { DB: env.DB },
+    origin: TEST_ORIGIN,
+    recipient: null,
+    lookupObject: async () => null,
+  } as unknown as InboxContext;
+}
+
+function createActivity(input: {
+  actorUri: string;
+  noteUri: string;
+  content: string;
+  attribution?: string | null;
+}): Create {
+  const actor = new URL(input.actorUri);
+  const note = new Note({
+    id: new URL(input.noteUri),
+    attribution:
+      input.attribution === undefined
+        ? actor
+        : input.attribution === null
+          ? null
+          : new URL(input.attribution),
+    content: input.content,
+  });
+  return new Create({
+    id: new URL(`${input.actorUri}/activities/${crypto.randomUUID()}`),
+    actor,
+    object: note,
+    to: PUBLIC_COLLECTION,
+  });
+}
+
+async function seedRemote(
+  username: string,
+  domain = "remote.test",
+): Promise<ActorRecord> {
+  const now = new Date().toISOString();
+  return await upsertRemoteActor(env.DB, {
+    id: ulid(),
+    preferred_username: username,
+    domain,
+    uri: `https://${domain}/users/${username}`,
+    inbox_url: `https://${domain}/users/${username}/inbox`,
+    followers_url: `https://${domain}/users/${username}/followers`,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+async function seedPost(
+  actor: ActorRecord,
+  uri: string,
+  content: string,
+): Promise<PostRecord> {
+  const now = new Date().toISOString();
+  return await insertPost(env.DB, {
+    id: ulid(),
+    actor_id: actor.id,
+    uri,
+    url: uri,
+    type: "Note",
+    content_html: content,
+    content_source: null,
+    summary: null,
+    sensitive: 0,
+    visibility: "public",
+    language: null,
+    published_at: now,
+    in_reply_to_uri: null,
+    renote_id: null,
+    raw_json: null,
+    is_local: 0,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+describe("handleCreate ownership checks", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+  it("does not replace a post owned by another actor", async () => {
+    const alice = await seedRemote("alice");
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/alice/statuses/1";
+    await seedPost(alice, uri, "<p>original</p>");
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "hacked",
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.content_html).toBe("<p>original</p>");
+    expect(stored?.actor_id).toBe(alice.id);
+  });
+
+  it("treats a duplicate Create as insert-only", async () => {
+    const alice = await seedRemote("alice");
+    const uri = "https://remote.test/users/alice/statuses/1";
+    await seedPost(alice, uri, "<p>original</p>");
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: alice.uri!,
+        noteUri: uri,
+        content: "edited",
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.content_html).toBe("<p>original</p>");
+  });
+
+  it("rejects an object whose host differs from the actor", async () => {
+    const uri = "https://remote.test/users/alice/statuses/new";
+    const activity = createActivity({
+      actorUri: "https://evil.test/users/alice",
+      noteUri: uri,
+      content: "spoofed",
+    });
+
+    await handleCreate(inboxContext(), activity);
+
+    expect(await findPostByUri(env.DB, uri)).toBeNull();
+    expect(
+      await findActorByUri(env.DB, "https://evil.test/users/alice"),
+    ).toBeNull();
+  });
+
+  it("rejects an attribution that differs from the sender", async () => {
+    const alice = await seedRemote("alice");
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/alice/statuses/new";
+    const activity = createActivity({
+      actorUri: bob.uri!,
+      noteUri: uri,
+      attribution: alice.uri!,
+      content: "spoofed",
+    });
+
+    await handleCreate(inboxContext(), activity);
+
+    expect(await findPostByUri(env.DB, uri)).toBeNull();
+  });
+
+  it("stores a valid new note", async () => {
+    const alice = await seedRemote("alice");
+    const uri = "https://remote.test/users/alice/statuses/new";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: alice.uri!,
+        noteUri: uri,
+        content: "hello",
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.content_html).toBe("hello");
+    expect(stored?.actor_id).toBe(alice.id);
+  });
+});
+
+describe("ActivityPub object visibility", () => {
+  let alice: UserRecord;
+
+  // Warming the federation outside the per-test timeout keeps the first
+  // request from paying for the vocabulary import and D1/Queue wiring.
+  beforeAll(async () => {
+    const { buildFederation } = await import("../../src/ap/federation.ts");
+    await buildFederation(env);
+  }, 120_000);
+
+  beforeEach(async () => {
+    await resetDb(env.DB);
+    alice = await seedUser(env.DB, { username: "alice", displayName: "Alice" });
+    await seedLocalActor(env.DB, alice);
+  });
+
+  async function fetchObject(path: string): Promise<Response> {
+    return await app.request(
+      `${TEST_ORIGIN}${path}`,
+      { headers: { accept: "application/activity+json" } },
+      env,
+    );
+  }
+
+  it("serves public notes without a signature", async () => {
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "public hello",
+      visibility: "public",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    const response = await fetchObject(
+      `/users/alice/statuses/${created.post.id}`,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { id?: string };
+    expect(body.id).toBe(created.post.uri);
+  }, 30_000);
+
+  it("does not expose followers-only notes to unsigned requests", async () => {
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "followers secret",
+      visibility: "followers",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    const response = await fetchObject(
+      `/users/alice/statuses/${created.post.id}`,
+    );
+    const text = await response.text();
+
+    expect(response.status).not.toBe(200);
+    expect(text).not.toContain("followers secret");
+  }, 30_000);
+
+  it("does not expose direct notes to unsigned requests", async () => {
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "direct secret",
+      visibility: "direct",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    const response = await fetchObject(
+      `/users/alice/statuses/${created.post.id}`,
+    );
+    const text = await response.text();
+
+    expect(response.status).not.toBe(200);
+    expect(text).not.toContain("direct secret");
+  }, 30_000);
+});

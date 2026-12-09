@@ -96,6 +96,81 @@ export async function listFollowerUris(
   return rows.flatMap((row) => (row.uri == null ? [] : [row.uri]));
 }
 
+/**
+ * Whether the account has at least one accepted remote follower.
+ *
+ * Local followers do not need ActivityPub delivery, so outbound paths use
+ * this instead of a generic follower count to avoid building Fedify for a
+ * fully local renote/post.
+ */
+export async function hasRemoteFollowers(
+  db: D1Database,
+  followeeId: string,
+): Promise<boolean> {
+  const row = await orm(db)
+    .select({ id: follows.id })
+    .from(follows)
+    .innerJoin(actors, eq(actors.id, follows.follower_id))
+    .where(
+      and(
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "accepted"),
+        isNotNull(actors.domain),
+      ),
+    )
+    .limit(1)
+    .get();
+  return row != null;
+}
+
+/**
+ * Followers with the inbox information Fedify needs to deliver an activity.
+ *
+ * A bare URI is enough for the followers collection document, but
+ * `sendActivity(..., "followers", ...)` resolves delivery targets from this
+ * dispatcher too; omitting the inbox makes Fedify skip every recipient.
+ */
+export interface FollowerRecipient {
+  uri: string;
+  inboxUrl: string | null;
+  sharedInboxUrl: string | null;
+}
+
+export async function listFollowerRecipients(
+  db: D1Database,
+  followeeId: string,
+  limit = 100,
+): Promise<FollowerRecipient[]> {
+  const rows = await orm(db)
+    .select({
+      uri: actors.uri,
+      inboxUrl: actors.inbox_url,
+      sharedInboxUrl: actors.shared_inbox_url,
+    })
+    .from(follows)
+    .innerJoin(actors, eq(actors.id, follows.follower_id))
+    .where(
+      and(
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "accepted"),
+        isNotNull(actors.uri),
+      ),
+    )
+    .orderBy(desc(follows.created_at))
+    .limit(limit);
+  return rows.flatMap((row) =>
+    row.uri == null
+      ? []
+      : [
+          {
+            uri: row.uri,
+            inboxUrl: row.inboxUrl,
+            sharedInboxUrl: row.sharedInboxUrl,
+          },
+        ],
+  );
+}
+
 export async function listFollowingUris(
   db: D1Database,
   followerId: string,

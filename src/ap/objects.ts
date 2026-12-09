@@ -1,4 +1,10 @@
-import { Create, Note, PUBLIC_COLLECTION, Tombstone } from "@fedify/vocab";
+import {
+  Announce,
+  Create,
+  Note,
+  PUBLIC_COLLECTION,
+  Tombstone,
+} from "@fedify/vocab";
 
 import type { ActorRecord } from "../db/tables/actors.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
@@ -14,12 +20,19 @@ export function followersUri(actor: ActorRecord, origin: string): string {
   return actor.followers_url ?? `${actorUri(actor, origin)}/followers`;
 }
 
-interface Audience {
+export interface Audience {
   to: URL;
   cc?: URL;
 }
 
-function noteAudience(
+/**
+ * Audience for a post's `Create` and for an `Announce` of it.
+ *
+ * `direct` has no recipient model yet, so the audience is a placeholder; the
+ * outbound path refuses to broadcast direct posts until mentions are stored.
+ * TODO: derive the audience from mention / specified recipients.
+ */
+export function postAudience(
   post: PostRecord,
   actor: ActorRecord,
   origin: string,
@@ -42,7 +55,7 @@ export function postToNote(
   actor: ActorRecord,
   origin: string,
 ): Note {
-  const audience = noteAudience(post, actor, origin);
+  const audience = postAudience(post, actor, origin);
   return new Note({
     id: new URL(post.uri),
     attribution: new URL(actorUri(actor, origin)),
@@ -52,6 +65,8 @@ export function postToNote(
     url: new URL(post.url ?? post.uri),
     published: Temporal.Instant.from(post.published_at),
     updated: post.edited_at ? Temporal.Instant.from(post.edited_at) : null,
+    replyTarget:
+      post.in_reply_to_uri == null ? null : new URL(post.in_reply_to_uri),
     to: audience.to,
     cc: audience.cc ?? null,
   });
@@ -62,12 +77,29 @@ export function postToCreate(
   actor: ActorRecord,
   origin: string,
 ): Create {
-  const audience = noteAudience(post, actor, origin);
+  const audience = postAudience(post, actor, origin);
   return new Create({
     id: new URL(`${actorUri(actor, origin)}/activities/${post.id}`),
     actor: new URL(actorUri(actor, origin)),
     object: postToNote(post, actor, origin),
     published: Temporal.Instant.from(post.published_at),
+    to: audience.to,
+    cc: audience.cc ?? null,
+  });
+}
+
+/** `Announce` of a local post, with the same audience as the original. */
+export function postToAnnounce(
+  post: PostRecord,
+  actor: ActorRecord,
+  origin: string,
+  announceUri: string,
+): Announce {
+  const audience = postAudience(post, actor, origin);
+  return new Announce({
+    id: new URL(announceUri),
+    actor: new URL(actorUri(actor, origin)),
+    object: new URL(post.uri),
     to: audience.to,
     cc: audience.cc ?? null,
   });

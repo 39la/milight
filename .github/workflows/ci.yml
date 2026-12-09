@@ -42,6 +42,7 @@ jobs:
 
       - run: bun run check
       - run: bun run test
+      - run: bun run test:federation
 
       - name: Bundle check
         run: bun run build

@@ -63,6 +63,11 @@ export async function findPostsByIds(
   return new Map(rows.flat().map((row) => [row.id, row]));
 }
 
+/**
+ * Inserts a remote post. Follows the insert-only rule: a duplicate URI (a
+ * retried `Create`, or a race) returns the stored row instead of replacing
+ * its content. Edits must go through `updateRemotePost`.
+ */
 export async function insertPost(
   db: D1Database,
   post: NewPost,
@@ -70,21 +75,16 @@ export async function insertPost(
   const [stored] = await orm(db)
     .insert(posts)
     .values(post)
-    .onConflictDoUpdate({
-      target: posts.uri,
-      set: {
-        content_html: post.content_html,
-        summary: post.summary,
-        sensitive: post.sensitive,
-        updated_at: post.updated_at,
-      },
-    })
+    .onConflictDoNothing({ target: posts.uri })
     .returning();
 
-  if (stored == null) {
+  if (stored != null) return stored;
+
+  const existing = await findPostByUri(db, post.uri);
+  if (existing == null) {
     throw new Error(`failed to store post ${post.uri}`);
   }
-  return stored;
+  return existing;
 }
 
 export async function listPostsByActor(

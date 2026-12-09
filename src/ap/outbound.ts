@@ -47,10 +47,21 @@ async function send(
   }
 }
 
-/** Nothing to deliver when the account has no accepted followers. */
-async function hasFollowers(env: Env, actorId: string): Promise<boolean> {
-  const { listFollowerUris } = await import("../db/tables/follows.ts");
-  return (await listFollowerUris(env.DB, actorId, 1)).length > 0;
+/** Nothing to deliver when the account has no accepted remote followers. */
+async function hasRemoteFollowers(env: Env, actorId: string): Promise<boolean> {
+  const follows = await import("../db/tables/follows.ts");
+  return await follows.hasRemoteFollowers(env.DB, actorId);
+}
+
+/**
+ * Direct posts have no recipient model yet. Broadcasting them to followers
+ * leaks the content (`docs/design/security.md` S-02), so keep them local
+ * until mentions / specified recipients are stored.
+ *
+ * TODO: replace with a real audience once mentions are modelled.
+ */
+function isBroadcastable(post: PostRecord): boolean {
+  return post.visibility !== "direct";
 }
 
 export async function sendPostCreate(
@@ -60,7 +71,8 @@ export async function sendPostCreate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!(await hasFollowers(env, actor.id))) return;
+  if (!isBroadcastable(post)) return;
+  if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { postToCreate } = await import("./objects.ts");
   await send(
     env,
@@ -78,7 +90,8 @@ export async function sendPostUpdate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!(await hasFollowers(env, actor.id))) return;
+  if (!isBroadcastable(post)) return;
+  if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { Update } = await import("@fedify/vocab");
   const { postToNote } = await import("./objects.ts");
   const update = new Update({
@@ -97,7 +110,8 @@ export async function sendPostDelete(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!(await hasFollowers(env, actor.id))) return;
+  if (!isBroadcastable(post)) return;
+  if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { Delete } = await import("@fedify/vocab");
   const { postToTombstone } = await import("./objects.ts");
   const del = new Delete({
@@ -238,20 +252,29 @@ export async function sendAnnounce(
   author: ActorRecord,
   announceUri: string,
 ): Promise<void> {
-  if (author.domain == null || author.uri == null || author.inbox_url == null)
-    return;
-  const { Announce } = await import("@fedify/vocab");
-  const announce = new Announce({
-    id: new URL(announceUri),
-    actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: new URL(post.uri),
-    to: new URL(author.uri),
-  });
+  if (!isBroadcastable(post)) return;
+
+  // Resolve delivery targets before loading @fedify/vocab: a fully local
+  // renote must not pay for the federation bundle.
+  const toFollowers = await hasRemoteFollowers(env, actor.id);
+  const toAuthor =
+    author.domain != null && author.uri != null && author.inbox_url != null;
+  if (!toFollowers && !toAuthor) return;
+
+  const { postToAnnounce } = await import("./objects.ts");
+  const announce = postToAnnounce(post, actor, origin, announceUri);
+
+  // Followers are the primary audience of an Announce; the author receives a
+  // copy so their instance can surface the reblog notification.
+  if (toFollowers) {
+    await send(env, origin, user.username, "followers", announce);
+  }
+  if (!toAuthor) return;
   await send(
     env,
     origin,
     user.username,
-    [{ id: new URL(author.uri), inboxId: new URL(author.inbox_url) }],
+    [{ id: new URL(author.uri!), inboxId: new URL(author.inbox_url!) }],
     announce,
   );
 }
@@ -265,24 +288,33 @@ export async function sendUndoAnnounce(
   author: ActorRecord,
   announceUri: string,
 ): Promise<void> {
-  if (author.domain == null || author.uri == null || author.inbox_url == null)
-    return;
-  const { Announce, Undo } = await import("@fedify/vocab");
+  if (!isBroadcastable(post)) return;
+
+  const toFollowers = await hasRemoteFollowers(env, actor.id);
+  const toAuthor =
+    author.domain != null && author.uri != null && author.inbox_url != null;
+  if (!toFollowers && !toAuthor) return;
+
+  const { Undo } = await import("@fedify/vocab");
+  const { postAudience, postToAnnounce } = await import("./objects.ts");
+  const audience = postAudience(post, actor, origin);
   const undo = new Undo({
     id: activityId(origin, user.username),
     actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: new Announce({
-      id: new URL(announceUri),
-      actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-      object: new URL(post.uri),
-    }),
-    to: new URL(author.uri),
+    object: postToAnnounce(post, actor, origin, announceUri),
+    to: audience.to,
+    cc: audience.cc ?? null,
   });
+
+  if (toFollowers) {
+    await send(env, origin, user.username, "followers", undo);
+  }
+  if (!toAuthor) return;
   await send(
     env,
     origin,
     user.username,
-    [{ id: new URL(author.uri), inboxId: new URL(author.inbox_url) }],
+    [{ id: new URL(author.uri!), inboxId: new URL(author.inbox_url!) }],
     undo,
   );
 }

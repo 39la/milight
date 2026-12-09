@@ -50,7 +50,12 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
     },
     test: {
-      include: ["test/**/*.test.ts"],
+      // Federation tests import @fedify/vocab; loading it in every Vitest
+      // worker exhausts the pool. They run separately via `test:federation`.
+      include:
+        process.env.FEDERATION_TESTS === "1"
+          ? ["test/ap/federation.ap-test.ts"]
+          : ["test/**/*.test.ts"],
       setupFiles: ["./test/setup.ts"],
       coverage: {
         provider: "istanbul",

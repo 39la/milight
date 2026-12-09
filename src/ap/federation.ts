@@ -20,9 +20,14 @@ import {
 
 import {
   findActorById,
+  findActorByUri,
   findLocalActorByUsername,
 } from "../db/tables/actors.ts";
-import { listFollowerUris, listFollowingUris } from "../db/tables/follows.ts";
+import {
+  listFollowerRecipients,
+  listFollowingUris,
+  type FollowerRecipient,
+} from "../db/tables/follows.ts";
 import { findActorKeys } from "../db/tables/keys.ts";
 import {
   countLocalPosts,
@@ -30,6 +35,7 @@ import {
   listPostsByActor,
 } from "../db/tables/posts.ts";
 import { countUsers, findUserByUsername } from "../db/tables/users.ts";
+import { canViewPost } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import {
@@ -51,12 +57,20 @@ import { postToCreate, postToNote, postToTombstone } from "./objects.ts";
 const builder = createFederationBuilder<Env>();
 
 /**
- * Fedify's followers/following dispatchers expect recipients rather than bare
- * URLs. `inboxId` is irrelevant here: the dispatcher only serializes `id` into
- * the collection, and only `sendActivity` uses the inbox.
+ * Fedify's followers dispatcher serves both the followers collection and the
+ * delivery targets for `sendActivity(..., "followers", ...)`. The inbox fields
+ * are therefore required: a recipient with `inboxId: null` is skipped during
+ * delivery.
  */
-function uriRecipient(uri: string): Recipient {
-  return { id: new URL(uri), inboxId: null };
+function followerRecipient(follower: FollowerRecipient): Recipient {
+  return {
+    id: new URL(follower.uri),
+    inboxId: follower.inboxUrl == null ? null : new URL(follower.inboxUrl),
+    endpoints:
+      follower.sharedInboxUrl == null
+        ? null
+        : { sharedInbox: new URL(follower.sharedInboxUrl) },
+  };
 }
 
 builder
@@ -116,8 +130,8 @@ builder.setFollowersDispatcher(
   async (ctx, identifier) => {
     const actor = await findLocalActorByUsername(ctx.data.DB, identifier);
     if (actor == null) return { items: [] };
-    const followers = await listFollowerUris(ctx.data.DB, actor.id);
-    return { items: followers.map(uriRecipient) };
+    const followers = await listFollowerRecipients(ctx.data.DB, actor.id);
+    return { items: followers.map(followerRecipient) };
   },
 );
 
@@ -131,21 +145,39 @@ builder.setFollowingDispatcher(
   },
 );
 
-builder.setObjectDispatcher(
-  Note,
-  "/users/{identifier}/statuses/{id}",
-  async (ctx, values) => {
+builder
+  .setObjectDispatcher(
+    Note,
+    "/users/{identifier}/statuses/{id}",
+    async (ctx, values) => {
+      const post = await findPostById(ctx.data.DB, values.id);
+      if (post == null) return null;
+
+      const actor = await findActorById(ctx.data.DB, post.actor_id);
+      if (actor == null) return null;
+      if (actor.preferred_username !== values.identifier) return null;
+
+      if (post.deleted_at != null) return postToTombstone(post);
+      return postToNote(post, actor, ctx.origin);
+    },
+  )
+  .authorize(async (ctx, values) => {
     const post = await findPostById(ctx.data.DB, values.id);
-    if (post == null) return null;
+    if (post == null) return false;
+    if (post.visibility === "public" || post.visibility === "unlisted") {
+      return true;
+    }
 
-    const actor = await findActorById(ctx.data.DB, post.actor_id);
-    if (actor == null) return null;
-    if (actor.preferred_username !== values.identifier) return null;
+    // Followers-only / direct objects require an authenticated GET. Fedify
+    // verifies the HTTP signature and resolves the signer; an unsigned or
+    // unverifiable request is denied.
+    const signer = await ctx.getSignedKeyOwner().catch(() => null);
+    const signerUri = signer?.id?.href;
+    if (signerUri == null) return false;
 
-    if (post.deleted_at != null) return postToTombstone(post);
-    return postToNote(post, actor, ctx.origin);
-  },
-);
+    const viewer = await findActorByUri(ctx.data.DB, signerUri);
+    return await canViewPost(ctx.data.DB, post, viewer?.id ?? null);
+  });
 
 builder.setNodeInfoDispatcher("/nodeinfo/2.1", async (ctx) => {
   const total = await countUsers(ctx.data.DB);
@@ -182,15 +214,53 @@ builder
     console.error("inbox listener failed", error);
   });
 
+/**
+ * Built federation instances, keyed by D1 binding and origin.
+ *
+ * `builder.build()` is not free: it wires the queue and the D1-backed KV
+ * store. Rebuilding it for every ActivityPub request and every outbound send
+ * wastes CPU, and in tests it dominates the request time. Bindings are stable
+ * per Worker instance, so the D1 object identifies the environment.
+ */
+const federations = new WeakMap<
+  D1Database,
+  Map<string, Promise<Federation<Env>>>
+>();
+
 export async function buildFederation(
   env: Env,
   request?: Request,
 ): Promise<Federation<Env>> {
-  return await builder.build({
-    kv: new WorkersD1KvStore(env.DB, { initialized: true }),
-    queue: new WorkersMessageQueue(env.QUEUE),
-    manuallyStartQueue: true,
-    origin: resolveOrigin(env, request),
-    userAgent: `milight/${env.SOFTWARE_VERSION ?? "0.1.0"}`,
-  });
+  const origin = resolveOrigin(env, request);
+  const build = () =>
+    builder.build({
+      kv: new WorkersD1KvStore(env.DB, { initialized: true }),
+      queue: new WorkersMessageQueue(env.QUEUE),
+      manuallyStartQueue: true,
+      origin,
+      userAgent: `milight/${env.SOFTWARE_VERSION ?? "0.1.0"}`,
+    });
+
+  // Without a canonical origin the key can vary with the request Host, so do
+  // not grow the cache from an HTTP-supplied value.
+  if (env.INSTANCE_ORIGIN == null) return await build();
+
+  let byOrigin = federations.get(env.DB);
+  if (byOrigin == null) {
+    byOrigin = new Map();
+    federations.set(env.DB, byOrigin);
+  }
+
+  const cached = byOrigin.get(origin);
+  if (cached != null) return await cached;
+
+  const built = build();
+  byOrigin.set(origin, built);
+
+  try {
+    return await built;
+  } catch (error) {
+    byOrigin.delete(origin);
+    throw error;
+  }
 }
