@@ -7,6 +7,7 @@ import { parseUserRef } from "../../api/misskey/params.ts";
 import { presentMe } from "../../api/misskey/present.ts";
 import {
   serializeUser,
+  type MisskeyMe,
   type MisskeyNote,
   type MisskeyNotification,
   type MisskeyUser,
@@ -43,7 +44,7 @@ export async function mePayload(
   memo: string | null = user.memo,
   knownActor?: ActorRecord | null,
   options: { fresh?: boolean } = {},
-): Promise<Record<string, unknown>> {
+): Promise<MisskeyMe> {
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = knownActor ?? (await ensureLocalActor(c.env.DB, user, origin));
   const counts = options.fresh

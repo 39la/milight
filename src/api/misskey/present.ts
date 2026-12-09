@@ -10,6 +10,7 @@ import {
   serializeNote,
   serializeUser,
   type MisskeyDriveFile,
+  type MisskeyMe,
   type MisskeyNote,
   type MisskeyNotification,
   type MisskeyUser,
@@ -209,18 +210,21 @@ export function presentGroupedNotifications(
   return out.map(({ noteId: _noteId, ...rest }) => rest);
 }
 
-/** `/api/i` payload: the user plus account-level flags. */
+/** `/api/i` payload: `MeDetailed` plus the values FedifaaS tracks locally. */
 export function presentMe(
   user: MisskeyUser,
   isAdmin: boolean,
   achievements: Array<{ name: string; unlocked_at: string }> = [],
   memo: string | null = null,
   profile: UserRecord | null = null,
-): Record<string, unknown> {
+): MisskeyMe {
   return {
     ...user,
+    avatarId: null,
+    bannerId: null,
     email: null,
     emailVerified: false,
+    followedMessage: null,
     isAdmin,
     isModerator: false,
     isSuspended: false,
@@ -230,18 +234,38 @@ export function presentMe(
     isCat: user.isCat,
     isDeleted: false,
     memo,
+    injectFeaturedNote: false,
+    receiveAnnouncementEmail: false,
+    alwaysMarkNsfw: false,
+    autoSensitive: false,
+    carefulBot: false,
+    autoAcceptFollowed: false,
+    followApprovalLocalSeconds: null,
+    followApprovalRemoteSeconds: null,
     noCrawle: profile?.no_crawle === 1,
     preventAiLearning: profile?.prevent_ai_learning === 1,
     isExplorable: profile == null ? true : profile.is_explorable === 1,
     hideOnlineStatus: profile?.hide_online_status === 1,
+    twoFactorBackupCodesStock: "none",
     twoFactorEnabled: false,
+    usePasswordLessLogin: false,
+    securityKeys: false,
     securityKeysList: [],
-    policies: MISSKEY_POLICIES,
+    policies: {
+      ...MISSKEY_POLICIES,
+      uploadableFileTypes: [...MISSKEY_POLICIES.uploadableFileTypes],
+    },
     // Defaults for the MeDetailed-only fields the official client reads
     // without optional chaining. Announcements and mutes are not implemented
     // yet, so empty values are accurate for now.
-    unreadAnnouncements: [],
+    notificationRecieveConfig: {},
+    emailNotificationTypes: [],
+    loggedInDays: 0,
     hasUnreadAnnouncement: false,
+    unreadAnnouncements: [],
+    hasUnreadAntenna: false,
+    hasUnreadChannel: false,
+    hasUnreadChatMessages: false,
     hasUnreadMentions: false,
     hasUnreadNotification: false,
     hasUnreadSpecifiedNotes: false,
@@ -251,7 +275,9 @@ export function presentMe(
     hardMutedWords: [],
     mutedInstances: [],
     achievements: achievements.map((achievement) => ({
-      name: achievement.name,
+      // TODO: `/i/claim-achievement` accepts unknown names for forward
+      // compatibility; those are outside Misskey's AchievementName union.
+      name: achievement.name as MisskeyMe["achievements"][number]["name"],
       unlockedAt: Date.parse(achievement.unlocked_at),
     })),
   };

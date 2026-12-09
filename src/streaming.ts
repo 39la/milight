@@ -17,6 +17,8 @@ type MainMention = ChannelEventPayload<Channels["main"]["events"]["mention"]>;
 type TimelineNote = ChannelEventPayload<
   Channels["homeTimeline"]["events"]["note"]
 >;
+/** The superset of timeline params the hub understands. */
+type TimelineParams = Channels["localTimeline"]["params"];
 
 /**
  * Realtime fan-out for both facades.
@@ -50,7 +52,7 @@ interface Session {
   actorId: string | null;
   ws: WebSocket;
   /** Channel name → connection params (`withRenotes`, `withReplies`, …). */
-  channels: Map<string, Record<string, unknown>>;
+  channels: Map<string, TimelineParams>;
   /** Client connection id → channel name, for targeted disconnects. */
   connectionChannels: Map<string, string>;
 }
@@ -121,12 +123,7 @@ export class StreamingHub extends DurableObject<Env> {
     }
     if (message.type === "connect" && message.body?.id != null) {
       const channel = message.body.channel ?? "main";
-      session.channels.set(
-        channel,
-        message.body.params != null && typeof message.body.params === "object"
-          ? message.body.params
-          : {},
-      );
+      session.channels.set(channel, timelineParams(message.body.params));
       session.connectionChannels.set(message.body.id, channel);
       this.send(session, {
         type: "connected",
@@ -269,6 +266,23 @@ export class StreamingHub extends DurableObject<Env> {
   }
 }
 
+/** Keep only the connection params this hub reads; JSON is untrusted. */
+function timelineParams(value: unknown): TimelineParams {
+  if (typeof value !== "object" || value == null) return {};
+  const params = value as Record<string, unknown>;
+  return {
+    ...(typeof params.withRenotes === "boolean"
+      ? { withRenotes: params.withRenotes }
+      : {}),
+    ...(typeof params.withReplies === "boolean"
+      ? { withReplies: params.withReplies }
+      : {}),
+    ...(typeof params.withFiles === "boolean"
+      ? { withFiles: params.withFiles }
+      : {}),
+  };
+}
+
 /**
  * Channel connection params from the client. Misskey's defaults are
  * `withRenotes: true`, `withReplies: false`, `withFiles: false`. Files are not
@@ -277,7 +291,7 @@ export class StreamingHub extends DurableObject<Env> {
 function matchesChannelParams(
   payload: PublishPayload,
   sessionActorId: string | null,
-  params: Record<string, unknown>,
+  params: TimelineParams,
 ): boolean {
   const note = payload.misskey;
   const withRenotes = params.withRenotes !== false;

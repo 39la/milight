@@ -17,6 +17,7 @@ import { htmlToText } from "../../lib/html.ts";
 export type MisskeyUser = entities.UserDetailedNotMe;
 export type MisskeyNote = entities.Note;
 export type MisskeyDriveFile = entities.DriveFile;
+export type MisskeyMe = entities.MeDetailed;
 
 /**
  * Misskey models notification read state on the server but does not include it
