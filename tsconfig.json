@@ -18,6 +18,8 @@
     "test",
     "scripts",
     "config.ts",
+    "config.dev.ts",
+    "config.types.ts",
     "cloudflare.config.ts",
     "drizzle.config.ts",
     "vite.config.ts",

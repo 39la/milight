@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { loadConfig } from "../../config.ts";
+import { testConfig } from "../../config.dev.ts";
 import {
   encryptActorKeys,
   loadActorKeyPairs,
@@ -8,7 +8,7 @@ import {
 } from "../../src/ap/keys.ts";
 import { createActorKeyJwks } from "../helpers/actor-keys.ts";
 
-const KEK = loadConfig("test").test.userKek;
+const KEK = testConfig.userKek;
 
 describe("actor keys", () => {
   it("encrypts client JWKs and imports them back for signing", async () => {

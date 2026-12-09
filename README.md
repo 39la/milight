@@ -1,5 +1,7 @@
 # milight
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/39la/milight)
+
 - Hono製のMisskey API/Mastodon API互換を目指す軽量Activitypubバックエンド
   - Activitypubでの連合が可能
   - Misskey APIの優先的な対応を目指しています。
@@ -7,10 +9,6 @@
 - Cloudflare Stackでのホスティングが可能です。
 - おひとりさまインスタンス、または数人程度の運用を想定しています。
   - スケールができないことはないと思うのですが、未確認です。
-
-:::messages
-実験的なPoCとして開発しています。
-:::
 
 ## 制限
 

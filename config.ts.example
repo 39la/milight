@@ -1,0 +1,41 @@
+/**
+ * Template for the git-ignored `config.ts`.
+ *
+ *   1. Copy this file to `config.ts`.
+ *   2. Create the resources in each environment:
+ *
+ *        cf d1 create --name milight
+ *        cf kv namespaces create --title milight-oauth
+ *        cf r2 buckets create --name milight-media
+ *        cf queues create --queue-name milight-queue
+ *
+ *      and the `milight-preview` equivalents.
+ *   3. Fill in the D1 / KV IDs and the worker origins.
+ *
+ * This file contains declarations only. Mode resolution, defaults, and binding
+ * construction live in `cloudflare.config.ts`; development settings live in
+ * `config.dev.ts`.
+ */
+
+import type { DeployConfig } from "./config.types.ts";
+
+export const config: DeployConfig = {
+  production: {
+    workerName: "milight",
+    instanceName: "milight",
+    origin: "https://milight.<your-subdomain>.workers.dev",
+    d1Id: "<production D1 id>",
+    oauthKvId: "<production KV namespace id>",
+    mediaBucket: "milight-media",
+    queueName: "milight-queue",
+  },
+  preview: {
+    workerName: "milight-preview",
+    instanceName: "milight-preview",
+    origin: "https://milight-preview.<your-subdomain>.workers.dev",
+    d1Id: "<preview D1 id>",
+    oauthKvId: "<preview KV namespace id>",
+    mediaBucket: "milight-preview-media",
+    queueName: "milight-preview-queue",
+  },
+};

@@ -8,8 +8,12 @@
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
+    "build:prod": "cf build --mode production",
+    "build:preview": "cf build --mode preview",
     "build:client": "bun scripts/misskey-client.ts --package --out .cloudflare/output/v1/workers/default/assets",
-    "deploy": "bun run build && bun run build:client && cf deploy --prebuilt",
+    "deploy": "bun run deploy:prod",
+    "deploy:prod": "bun run build:prod && bun run build:client && cf deploy --prebuilt --secrets-file .dev.vars.production",
+    "deploy:preview": "bun run build:preview && bun run build:client && cf deploy --prebuilt --secrets-file .dev.vars.preview",
     "check": "cf workers types && vp check && tsrs --noEmit --fast",
     "client": "bun scripts/misskey-client.ts",
     "profile:local": "bun scripts/profile-local.ts",

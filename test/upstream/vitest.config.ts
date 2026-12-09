@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 
-import { loadConfig } from "../../config.ts";
+import { testConfig } from "../../config.dev.ts";
 import * as schema from "../../src/db/schema.ts";
 
 /**
@@ -41,7 +41,6 @@ const e2eDir = path.join(misskeyDir, "packages/backend/test/e2e");
 if (!existsSync(e2eDir)) {
   throw new Error(`MISSKEY_DIR is not a Misskey checkout: ${misskeyDir}`);
 }
-const config = loadConfig("test");
 
 async function d1SchemaStatements(): Promise<string[]> {
   const empty = await generateSQLiteDrizzleJson({});
@@ -73,8 +72,8 @@ export default defineConfig({
             { name: "0000_schema.sql", queries: await d1SchemaStatements() },
           ],
           OPEN_REGISTRATIONS: "true",
-          USER_KEK: config.test.userKek,
-          INSTANCE_ORIGIN: config.test.origin,
+          USER_KEK: testConfig.userKek,
+          INSTANCE_ORIGIN: testConfig.origin,
         },
       },
     })),

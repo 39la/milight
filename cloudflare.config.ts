@@ -1,25 +1,96 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
-import { loadConfig } from "./config.ts";
+import { loadDevConfig } from "./config.dev.ts";
+import { config } from "./config.ts";
+import type { AppEnvironment, EnvironmentConfig } from "./config.types.ts";
+
+/**
+ * Deployment layout (resource IDs live in the git-ignored `config.ts`):
+ *
+ *   production  milight          https://milight.saqula.workers.dev
+ *   preview     milight-preview  https://milight-preview.saqula.workers.dev
+ *   development local Miniflare  (cf dev)
+ *
+ * The two deployed environments use separate D1, KV, R2, and Queue resources;
+ * only `USER_KEK` is a secret. Deploy with:
+ *
+ *   bun run deploy:prod
+ *   bun run deploy:preview
+ */
+
+const SOFTWARE_VERSION = "0.1.0";
+const COMPATIBILITY_DATE = "2026-12-01";
+
+// Asset-first routing keeps the SPA fast; anything that belongs to the API or
+// federation is sent to the Worker first.
+const RUN_WORKER_FIRST = [
+  "/api/*",
+  "/streaming*",
+  "/miauth/*",
+  "/oauth/*",
+  "/login*",
+  "/.well-known/*",
+  "/nodeinfo*",
+  "/users/*",
+  "/health*",
+  "/admin/*",
+  "/url*",
+  "/files/*",
+  "/emoji/*",
+  "/proxy/*",
+];
+
+function envString(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value == null || value === "" ? undefined : value;
+}
+
+/**
+ * `cf` uses `development` for `cf dev`, `preview` for
+ * `cf build/deploy --mode preview`, and no mode for API commands. Everything
+ * that is not explicitly local or preview is treated as production.
+ */
+function resolveEnvironment(mode: string | undefined): AppEnvironment {
+  if (mode === "development" || mode === "test") return "development";
+  if (mode === "preview") return "preview";
+  return "production";
+}
+
+/** Open registration by default in development; invite-only when deployed. */
+function openRegistrations(environment: AppEnvironment): boolean {
+  const override = envString("OPEN_REGISTRATIONS");
+  if (override != null) return override === "true";
+  return environment === "development";
+}
+
+function environmentFor(mode: string | undefined): {
+  environment: AppEnvironment;
+  worker: EnvironmentConfig;
+} {
+  const environment = resolveEnvironment(mode);
+  if (environment === "development") {
+    return { environment, worker: loadDevConfig().worker };
+  }
+  return { environment, worker: config[environment] };
+}
 
 export default defineConfig(({ mode }) => {
-  const config = loadConfig(mode);
+  const { environment, worker } = environmentFor(mode);
 
   return {
     worker: {
-      name: config.worker.name,
-      // Public test environment URL: https://milight.<subdomain>.workers.dev
+      name: worker.workerName,
       workersDev: true,
+      // Each environment already has its own Worker. Version preview URLs
+      // would mix historical builds with that Worker's live D1/KV/R2, so keep
+      // them off; use `bun run deploy:preview` for the isolated environment.
+      previewUrls: false,
       exports: {
         StreamingHub: exports.durableObject({ storage: "sqlite" }),
       },
-      compatibilityDate: config.worker.compatibilityDate,
+      compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: ["nodejs_compat"],
       entrypoint,
-      // The Misskey static client is assembled into the Build Output's
-      // `assets/` directory by `scripts/misskey-client.mjs --package`.
-      // Asset-first routing keeps the SPA fast; anything that belongs to the
-      // API or federation is explicitly sent to the Worker first.
       observability: {
         enabled: true,
         logs: {
@@ -37,55 +108,32 @@ export default defineConfig(({ mode }) => {
       },
       assets: {
         notFoundHandling: "single-page-application",
-        runWorkerFirst: [
-          "/api/*",
-          "/streaming*",
-          "/miauth/*",
-          "/oauth/*",
-          "/login*",
-          "/.well-known/*",
-          "/nodeinfo*",
-          "/users/*",
-          "/health*",
-          "/admin/*",
-          "/url*",
-          "/files/*",
-          "/emoji/*",
-          "/proxy/*",
-        ],
+        runWorkerFirst: RUN_WORKER_FIRST,
       },
       env: {
-        DB: bindings.d1({
-          name: config.worker.name,
-          id: config.local ? config.d1.localId : config.d1.productionId,
-        }),
+        DB: bindings.d1({ name: worker.workerName, id: worker.d1Id }),
         // OAuth clients, grants, codes, and access tokens. The provider stores
         // only hashes; see docs/design/auth.md.
-        OAUTH_KV: bindings.kv({
-          id: config.local
-            ? config.oauthKv.localId
-            : config.oauthKv.productionId,
-        }),
-        QUEUE: bindings.queue({ name: config.worker.queueName }),
+        OAUTH_KV: bindings.kv({ id: worker.oauthKvId }),
+        QUEUE: bindings.queue({ name: worker.queueName }),
         STREAMING: bindings.durableObject({
-          worker: config.worker.name,
+          worker: worker.workerName,
           exportName: "StreamingHub",
         }),
-        // Uploaded media. Create the bucket with `cf r2 buckets create`.
-        MEDIA: bindings.r2({ name: "milight-media" }),
-        INSTANCE_NAME: bindings.text(config.worker.instanceName),
-        SOFTWARE_VERSION: bindings.text(config.worker.softwareVersion),
-        // The canonical origin must be an absolute URL. Local development uses
-        // the Vite+ dev server; production supplies it as a secret.
-        INSTANCE_ORIGIN: config.local
-          ? bindings.text(config.origin)
-          : bindings.secret(),
-        OPEN_REGISTRATIONS: bindings.text(String(config.registration.open)),
+        MEDIA: bindings.r2({ name: worker.mediaBucket }),
+        INSTANCE_NAME: bindings.text(worker.instanceName),
+        SOFTWARE_VERSION: bindings.text(SOFTWARE_VERSION),
+        // Baked in per environment so a misconfigured shell cannot point the
+        // Worker at another origin. Change it in `config.ts` and redeploy.
+        INSTANCE_ORIGIN: bindings.text(worker.origin),
+        OPEN_REGISTRATIONS: bindings.text(
+          String(openRegistrations(environment)),
+        ),
         USER_KEK: bindings.secret(),
       },
       triggers: [
         triggers.queue({
-          name: config.worker.queueName,
+          name: worker.queueName,
           maxBatchSize: 10,
           maxBatchTimeout: 5,
           maxRetries: 5,

@@ -6,7 +6,8 @@ import {
 } from "drizzle-kit/api";
 import { defineConfig } from "vite-plus";
 
-import { loadConfig, type AppConfig } from "./config.ts";
+import { loadDevConfig } from "./config.dev.ts";
+import type { TestConfig } from "./config.types.ts";
 import * as schema from "./src/db/schema.ts";
 
 /** Builds the test database DDL from `src/db/schema.ts`. */
@@ -20,7 +21,7 @@ async function d1SchemaStatements(): Promise<string[]> {
  * The test database is built from `src/db/schema.ts`, not from a checked-in
  * migration directory. `test/setup.ts` applies the DDL.
  */
-function testPlugin(config: AppConfig) {
+function testPlugin(test: TestConfig) {
   return cloudflareTest(async () => ({
     config: true,
     miniflare: {
@@ -32,20 +33,20 @@ function testPlugin(config: AppConfig) {
           },
         ],
         OPEN_REGISTRATIONS: "true",
-        USER_KEK: config.test.userKek,
-        INSTANCE_ORIGIN: config.test.origin,
+        USER_KEK: test.userKek,
+        INSTANCE_ORIGIN: test.origin,
       },
     },
   }));
 }
 
 export default defineConfig(({ mode }) => {
-  const config = loadConfig(mode);
+  const dev = loadDevConfig();
 
   return {
-    plugins: [mode === "test" ? testPlugin(config) : cloudflare()],
+    plugins: [mode === "test" ? testPlugin(dev.test) : cloudflare()],
     server: {
-      port: config.port,
+      port: dev.port,
       strictPort: true,
     },
     test: {

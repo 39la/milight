@@ -20,7 +20,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { loadConfig } from "../config.ts";
+import { config as deployConfig } from "../config.ts";
 
 interface Header {
   name: string;
@@ -108,7 +108,7 @@ function parseBody(raw: string | undefined): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-const config = loadConfig("production");
+const config = deployConfig.production;
 const profileType = (flag("--profile-type") ?? "cpu") as "cpu" | "heap";
 if (profileType !== "cpu" && profileType !== "heap") {
   throw new Error("--profile-type must be cpu or heap");
@@ -127,7 +127,7 @@ if (durationMs < 1000 || durationMs > 50_000) {
 const options: Options = {
   url: url.replace(/\/$/, ""),
   version: flag("--version") ?? "latest-deployed",
-  worker: flag("--worker") ?? config.worker.name,
+  worker: flag("--worker") ?? config.workerName,
   profileType,
   path: flag("--path") ?? "/api/meta",
   method: (flag("--method") ?? "POST").toUpperCase(),

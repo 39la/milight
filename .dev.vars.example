@@ -1,3 +1,1 @@
-INSTANCE_ORIGIN=
-INSTANCE_NAME=
-USER_KEK=
+USER_KEK=replace-with-32-byte-base64
