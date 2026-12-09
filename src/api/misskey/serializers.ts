@@ -21,7 +21,7 @@ export type MisskeyMe = entities.MeDetailed;
 
 /**
  * Misskey models notification read state on the server but does not include it
- * in the published DTO. FedifaaS returns it so one response can drive the
+ * in the published DTO. milight returns it so one response can drive the
  * unread badge and `readAllNotifications` flows.
  */
 export type MisskeyNotification = entities.Notification & {

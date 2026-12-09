@@ -89,18 +89,3 @@ export const MISSKEY_ENDPOINTS = [
   "users/show",
   "v2/admin/emoji/list",
 ] as const satisfies readonly (keyof Endpoints)[];
-
-/**
- * Aliases that exist only in FedifaaS. The official client does not call
- * these, but keeping the route surface explicit makes it clear which names are
- * not covered by `Endpoints`.
- */
-export const FEDIFAAS_ENDPOINTS = [
-  "notifications",
-  "notifications/mark-as-read",
-] as const;
-
-export const IMPLEMENTED_ENDPOINTS = [
-  ...MISSKEY_ENDPOINTS,
-  ...FEDIFAAS_ENDPOINTS,
-] as const;

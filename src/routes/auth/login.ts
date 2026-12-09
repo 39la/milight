@@ -17,7 +17,7 @@ import {
   deleteExpiredChallenges,
   insertChallenge,
 } from "../../db/tables/passkeys.ts";
-import { findUserByUsername } from "../../db/tables/users.ts";
+import { findUserByUsername, recordLoginDay } from "../../db/tables/users.ts";
 import {
   registerPasskey,
   startAuthenticationChallenge,
@@ -157,6 +157,11 @@ loginRoutes.post(
 
     const rp = relyingParty(c.env, c.req.raw);
     await createLoginSession(c, result.user.id, rp.origin);
+    await recordLoginDay(
+      c.env.DB,
+      result.user,
+      new Date().toISOString().slice(0, 10),
+    );
     // Also mint a Misskey token: the official signup dialog runs this passkey
     // ceremony and then hands the token to `login()`.
     const token = await issueAccessToken(
@@ -203,5 +208,10 @@ loginRoutes.post("/login/verify", loginJson(signInVerifySchema), async (c) => {
 
   const rp = relyingParty(c.env, c.req.raw);
   await createLoginSession(c, result.user.id, rp.origin);
+  await recordLoginDay(
+    c.env.DB,
+    result.user,
+    new Date().toISOString().slice(0, 10),
+  );
   return c.json({ ok: true, redirect: result.redirect });
 });

@@ -7,6 +7,7 @@ import {
   verifyPasskeyLogin,
 } from "../../domain/passkeys.ts";
 import { issueAccessToken } from "../../domain/tokens.ts";
+import { recordLoginDay } from "../../db/tables/users.ts";
 import { MISSKEY_CLIENT_SCOPES } from "../../lib/scopes.ts";
 import { createAuthenticationOptions } from "../../lib/webauthn.ts";
 import { isRecord, readJsonObject, stringValue } from "../../lib/http.ts";
@@ -60,6 +61,11 @@ signinRoutes.post("/signin-with-passkey", async (c) => {
     );
   }
 
+  await recordLoginDay(
+    c.env.DB,
+    result.user,
+    new Date().toISOString().slice(0, 10),
+  );
   const token = await issueAccessToken(
     c.env.DB,
     result.user.id,

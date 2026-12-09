@@ -46,6 +46,7 @@ import { authenticateMisskey, type AuthSession } from "../../lib/token-auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
 import {
+  presentAchievements,
   presentRelation,
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
@@ -131,12 +132,7 @@ userRoutes.post(
     }
     if (actor.user_id == null) return c.json([]);
     const achievements = await listAchievements(c.env.DB, actor.user_id);
-    return c.json(
-      achievements.map((achievement) => ({
-        name: achievement.name,
-        unlockedAt: Date.parse(achievement.unlocked_at),
-      })),
-    );
+    return c.json(presentAchievements(achievements));
   },
 );
 
@@ -245,29 +241,39 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
     update.hideOnlineStatus = input.hideOnlineStatus;
   }
   if (input.memo !== undefined) update.memo = input.memo;
+  if (input.followedMessage !== undefined) {
+    update.followedMessage = input.followedMessage;
+  }
+  if (input.notificationRecieveConfig !== undefined) {
+    update.notificationRecieveConfig = input.notificationRecieveConfig;
+  }
 
   let iconUrl: string | null | undefined;
   if (input.avatarId !== undefined) {
     if (input.avatarId == null) {
       iconUrl = null;
+      update.avatarFileId = null;
     } else {
       const file = await findFileById(c.env.DB, input.avatarId);
       if (file == null || file.user_id !== session.user.id) {
         return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
       }
       iconUrl = file.url;
+      update.avatarFileId = file.id;
     }
   }
   let imageUrl: string | null | undefined;
   if (input.bannerId !== undefined) {
     if (input.bannerId == null) {
       imageUrl = null;
+      update.bannerFileId = null;
     } else {
       const file = await findFileById(c.env.DB, input.bannerId);
       if (file == null || file.user_id !== session.user.id) {
         return misskeyError(c, "NO_SUCH_FILE", "No such file.", 404);
       }
       imageUrl = file.url;
+      update.bannerFileId = file.id;
     }
   }
 

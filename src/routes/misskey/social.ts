@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 
 import { misskeyError } from "../../api/misskey/errors.ts";
-import { notificationTypesForClient } from "../../api/misskey/notifications.ts";
 import {
   presentHashtag,
   presentHashtagTrend,
@@ -10,8 +9,6 @@ import {
   followingSchema,
   hashtagSearchSchema,
   hashtagShowSchema,
-  notificationMarkReadSchema,
-  notificationsQuerySchema,
 } from "../../api/misskey/schemas.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
 import {
@@ -23,9 +20,7 @@ import { ensureLocalActor } from "../../domain/actors.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import {
   clearNotifications,
-  listNotifications,
   markAllNotificationsRead,
-  markNotificationRead,
 } from "../../db/tables/notifications.ts";
 import {
   findFollowBetween,
@@ -44,7 +39,6 @@ import type { AppEnv } from "../../types.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
 
 import {
-  renderNotifications,
   renderUsers,
   requireAuth,
   requireWriteScope,
@@ -139,33 +133,6 @@ socialRoutes.post("/following/list", async (c) => {
   return c.json(await renderUsers(c, ids));
 });
 
-socialRoutes.post(
-  "/notifications",
-  misskeyJson(notificationsQuerySchema),
-  async (c) => {
-    const params = await readParams(c);
-    const session = await requireAuth(c, params);
-    if (session instanceof Response) return session;
-    const input = c.req.valid("json");
-    const pagination = parsePagination(params, 20, 100);
-    const rows = await listNotifications(c.env.DB, session.user.id, {
-      limit: pagination.limit,
-      maxId: pagination.maxId,
-      sinceId: pagination.sinceId,
-      types: notificationTypesForClient(input.includeTypes),
-      excludeTypes: notificationTypesForClient(input.excludeTypes),
-    });
-    if (input.markAsRead !== false) {
-      await markAllNotificationsRead(
-        c.env.DB,
-        session.user.id,
-        new Date().toISOString(),
-      );
-    }
-    return c.json(await renderNotifications(c, rows, null));
-  },
-);
-
 socialRoutes.post("/notifications/mark-all-as-read", async (c) => {
   const params = await readParams(c);
   const session = await requireAuth(c, params);
@@ -179,34 +146,6 @@ socialRoutes.post("/notifications/mark-all-as-read", async (c) => {
   );
   return c.json({});
 });
-
-socialRoutes.post(
-  "/notifications/mark-as-read",
-  misskeyJson(notificationMarkReadSchema),
-  async (c) => {
-    const params = await readParams(c);
-    const session = await requireAuth(c, params);
-    if (session instanceof Response) return session;
-    const denied = requireWriteScope(c, session);
-    if (denied != null) return denied;
-
-    const updated = await markNotificationRead(
-      c.env.DB,
-      session.user.id,
-      c.req.valid("json").notificationId,
-      new Date().toISOString(),
-    );
-    if (!updated) {
-      return misskeyError(
-        c,
-        "NO_SUCH_NOTIFICATION",
-        "No such notification.",
-        404,
-      );
-    }
-    return c.json({});
-  },
-);
 
 socialRoutes.post("/notifications/flush", async (c) => {
   const params = await readParams(c);

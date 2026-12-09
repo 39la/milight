@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
+import { insertFile } from "../../src/db/tables/files.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   resetDb,
@@ -209,7 +210,7 @@ describe("reactions and favourites", () => {
     expect(list.body.map((item) => item.type)).toEqual(["👍"]);
 
     const notifications = await call<Array<{ type: string; reaction: string }>>(
-      "notifications",
+      "i/notifications",
       {},
       aliceToken,
     );
@@ -340,14 +341,14 @@ describe("notifications and hashtags", () => {
 
     await call("notifications/mark-all-as-read", {}, aliceToken);
     const read = await call<Array<{ isRead: boolean }>>(
-      "notifications",
+      "i/notifications",
       {},
       aliceToken,
     );
     expect(read.body.every((item) => item.isRead)).toBe(true);
 
     await call("notifications/flush", {}, aliceToken);
-    const empty = await call<unknown[]>("notifications", {}, aliceToken);
+    const empty = await call<unknown[]>("i/notifications", {}, aliceToken);
     expect(empty.body).toEqual([]);
   });
 
@@ -573,7 +574,7 @@ describe("correctness: renotes, children, reactions, social", () => {
     expect(again.body.error.code).toBe("ALREADY_REACTED");
 
     const notifications = await call<Array<{ type: string }>>(
-      "notifications",
+      "i/notifications",
       {},
       aliceToken,
     );
@@ -586,7 +587,7 @@ describe("correctness: renotes, children, reactions, social", () => {
     const note = await createNote(aliceToken, "favourite");
     await call("notes/favorites/create", { noteId: note.id }, bobToken);
     const notifications = await call<Array<{ type: string }>>(
-      "notifications",
+      "i/notifications",
       {},
       aliceToken,
     );
@@ -602,29 +603,6 @@ describe("correctness: renotes, children, reactions, social", () => {
     );
     expect(again.status).toBe(400);
     expect(again.body.error.code).toBe("ALREADY_FOLLOWING");
-  });
-
-  it("marks a single notification as read", async () => {
-    await call("following/create", { userId: alice.id }, bobToken);
-    const notifications = await call<Array<{ id: string; isRead: boolean }>>(
-      "notifications",
-      {},
-      aliceToken,
-    );
-    const id = notifications.body[0]!.id;
-    const marked = await call(
-      "notifications/mark-as-read",
-      { notificationId: id },
-      aliceToken,
-    );
-    expect(marked.status).toBe(200);
-
-    const after = await call<Array<{ id: string; isRead: boolean }>>(
-      "notifications",
-      {},
-      aliceToken,
-    );
-    expect(after.body[0]!.isRead).toBe(true);
   });
 
   it("returns relation flags from users/show", async () => {
@@ -779,6 +757,18 @@ describe("official Misskey client compatibility", () => {
     expect(await response.json()).toEqual([]);
   });
 
+  it("rejects unknown achievement names", async () => {
+    const result = await call(
+      "i/claim-achievement",
+      { name: "future-achievement" },
+      aliceToken,
+    );
+    expect(result.status).toBe(400);
+    expect((result.body as { error: { code: string } }).error.code).toBe(
+      "INVALID_PARAM",
+    );
+  });
+
   it("records achievement claims and exposes them via i", async () => {
     const claimed = await call(
       "i/claim-achievement",
@@ -923,6 +913,51 @@ describe("profile fields and quotes", () => {
       birthday: "2000-01-02",
       fields: [{ name: "site", value: "https://example.com" }],
     });
+  });
+
+  it("persists followedMessage and notification receive config", async () => {
+    const updated = await call<{
+      followedMessage: string | null;
+      notificationRecieveConfig: Record<string, { type: string }>;
+      loggedInDays: number;
+    }>(
+      "i/update",
+      {
+        followedMessage: "thanks for following",
+        notificationRecieveConfig: { reaction: { type: "never" } },
+      },
+      aliceToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.followedMessage).toBe("thanks for following");
+    expect(updated.body.notificationRecieveConfig).toEqual({
+      reaction: { type: "never" },
+    });
+    expect(updated.body.loggedInDays).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns the drive file ids used for avatar and banner", async () => {
+    const file = await insertFile(env.DB, {
+      id: crypto.randomUUID(),
+      userId: alice.id,
+      name: "avatar.png",
+      type: "image/png",
+      size: 3,
+      key: `files/${crypto.randomUUID()}`,
+      url: "http://localhost:8787/files/avatar.png",
+      isSensitive: false,
+      createdAt: new Date().toISOString(),
+    });
+    const updated = await call<{ avatarId: string | null }>(
+      "i/update",
+      { avatarId: file.id },
+      aliceToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.avatarId).toBe(file.id);
+
+    const me = await call<{ avatarId: string | null }>("i", {}, aliceToken);
+    expect(me.body.avatarId).toBe(file.id);
   });
 
   it("rejects an invalid birthday", async () => {

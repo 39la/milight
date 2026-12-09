@@ -3,8 +3,10 @@ import {
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
 import type { FileRecord } from "../../db/tables/files.ts";
+import type { CredentialRecord } from "../../db/tables/passkeys.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import type { NotificationView, PostView } from "../../domain/views.ts";
+import { isAchievementName } from "./achievements.ts";
 import { MISSKEY_POLICIES } from "./policies.ts";
 import {
   serializeNote,
@@ -210,21 +212,39 @@ export function presentGroupedNotifications(
   return out.map(({ noteId: _noteId, ...rest }) => rest);
 }
 
-/** `/api/i` payload: `MeDetailed` plus the values FedifaaS tracks locally. */
+/** Keeps only names the pinned `misskey-js` release knows about. */
+export function presentAchievements(
+  achievements: Array<{ name: string; unlocked_at: string }>,
+): MisskeyMe["achievements"] {
+  return achievements.flatMap((achievement) =>
+    isAchievementName(achievement.name)
+      ? [
+          {
+            name: achievement.name,
+            unlockedAt: Date.parse(achievement.unlocked_at),
+          },
+        ]
+      : [],
+  );
+}
+
+/** `/api/i` payload: `MeDetailed` plus the values milight tracks locally. */
 export function presentMe(
   user: MisskeyUser,
   isAdmin: boolean,
   achievements: Array<{ name: string; unlocked_at: string }> = [],
   memo: string | null = null,
   profile: UserRecord | null = null,
+  credentials: CredentialRecord[] = [],
+  loggedInDays = 0,
 ): MisskeyMe {
   return {
     ...user,
-    avatarId: null,
-    bannerId: null,
+    avatarId: profile?.avatar_file_id ?? null,
+    bannerId: profile?.banner_file_id ?? null,
     email: null,
     emailVerified: false,
-    followedMessage: null,
+    followedMessage: profile?.followed_message ?? null,
     isAdmin,
     isModerator: false,
     isSuspended: false,
@@ -249,8 +269,12 @@ export function presentMe(
     twoFactorBackupCodesStock: "none",
     twoFactorEnabled: false,
     usePasswordLessLogin: false,
-    securityKeys: false,
-    securityKeysList: [],
+    securityKeys: credentials.length > 0,
+    securityKeysList: credentials.map((credential) => ({
+      id: credential.id,
+      name: credential.name ?? "Passkey",
+      lastUsed: credential.last_used_at ?? credential.created_at,
+    })),
     policies: {
       ...MISSKEY_POLICIES,
       uploadableFileTypes: [...MISSKEY_POLICIES.uploadableFileTypes],
@@ -258,9 +282,9 @@ export function presentMe(
     // Defaults for the MeDetailed-only fields the official client reads
     // without optional chaining. Announcements and mutes are not implemented
     // yet, so empty values are accurate for now.
-    notificationRecieveConfig: {},
+    notificationRecieveConfig: profile?.notification_recieve_config ?? {},
     emailNotificationTypes: [],
-    loggedInDays: 0,
+    loggedInDays,
     hasUnreadAnnouncement: false,
     unreadAnnouncements: [],
     hasUnreadAntenna: false,
@@ -274,12 +298,7 @@ export function presentMe(
     mutedWords: [],
     hardMutedWords: [],
     mutedInstances: [],
-    achievements: achievements.map((achievement) => ({
-      // TODO: `/i/claim-achievement` accepts unknown names for forward
-      // compatibility; those are outside Misskey's AchievementName union.
-      name: achievement.name as MisskeyMe["achievements"][number]["name"],
-      unlockedAt: Date.parse(achievement.unlocked_at),
-    })),
+    achievements: presentAchievements(achievements),
   };
 }
 

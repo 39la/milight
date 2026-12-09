@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { MAX_NOTE_CHARS } from "../../domain/posts.ts";
+import { ACHIEVEMENT_NAMES } from "./achievements.ts";
 
 /**
  * Request schemas for the Misskey facade.
@@ -135,6 +136,20 @@ export const profileFieldSchema = v.object({
   value: v.pipe(v.string(), v.trim(), v.maxLength(2048)),
 });
 
+const notificationRecieveConfigValueSchema = v.union([
+  v.object({
+    type: v.picklist([
+      "all",
+      "following",
+      "follower",
+      "mutualFollow",
+      "followingOrFollower",
+      "never",
+    ]),
+  }),
+  v.object({ type: v.literal("list"), userListId: misskeyIdSchema }),
+]);
+
 export const iUpdateSchema = v.object({
   name: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(50))),
   description: v.optional(v.pipe(v.string(), v.maxLength(2048))),
@@ -158,6 +173,10 @@ export const iUpdateSchema = v.object({
   isExplorable: v.optional(booleanParamSchema),
   hideOnlineStatus: v.optional(booleanParamSchema),
   memo: v.optional(v.nullable(v.string())),
+  followedMessage: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(200)))),
+  notificationRecieveConfig: v.optional(
+    v.record(v.string(), notificationRecieveConfigValueSchema),
+  ),
   avatarId: v.optional(v.nullable(misskeyIdSchema)),
   bannerId: v.optional(v.nullable(misskeyIdSchema)),
 });
@@ -198,12 +217,8 @@ export const noteReactionCreateSchema = v.object({
   reaction: reactionSchema,
 });
 
-export const notificationMarkReadSchema = v.object({
-  notificationId: misskeyIdSchema,
-});
-
 export const achievementClaimSchema = v.object({
-  name: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+  name: v.picklist(ACHIEVEMENT_NAMES),
 });
 
 export const emojiCopySchema = v.object({

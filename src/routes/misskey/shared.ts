@@ -12,7 +12,6 @@ import {
   type MisskeyNotification,
   type MisskeyUser,
 } from "../../api/misskey/serializers.ts";
-import { listAchievements } from "../../db/tables/achievements.ts";
 import {
   findActorByHandle,
   findActorById,
@@ -21,6 +20,7 @@ import {
 } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
 import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts";
+import { loadMeExtras } from "../../db/read-models/me.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
@@ -50,15 +50,23 @@ export async function mePayload(
   const counts = options.fresh
     ? EMPTY_MISSKEY_COUNTS
     : await loadMisskeyCounts(c.env.DB, actor.id);
-  const achievements = options.fresh
-    ? []
-    : await listAchievements(c.env.DB, user.id);
+  const extras = options.fresh
+    ? {
+        achievements: [],
+        credentials: [],
+        loggedInDays: Math.max(1, user.logged_in_dates.length),
+      }
+    : await loadMeExtras(c.env.DB, user);
+  const { achievements, credentials } = extras;
+  const loggedInDays = Math.max(1, extras.loggedInDays);
   return presentMe(
     serializeUser(actor, counts, user),
     user.is_admin === 1,
     achievements,
     memo,
     user,
+    credentials,
+    loggedInDays,
   );
 }
 

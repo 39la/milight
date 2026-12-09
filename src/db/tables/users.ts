@@ -1,7 +1,11 @@
 import { and, asc, count, eq, inArray } from "drizzle-orm";
 
 import { batchRows, chunk, orm } from "../client.ts";
-import { users, type ProfileField } from "../schema.ts";
+import {
+  users,
+  type NotificationRecieveConfig,
+  type ProfileField,
+} from "../schema.ts";
 
 export type UserRecord = typeof users.$inferSelect;
 
@@ -90,7 +94,26 @@ export interface UserProfileUpdate {
   isExplorable?: boolean;
   hideOnlineStatus?: boolean;
   memo?: string | null;
+  followedMessage?: string | null;
+  notificationRecieveConfig?: NotificationRecieveConfig;
+  avatarFileId?: string | null;
+  bannerFileId?: string | null;
   now: string;
+}
+
+/** Records one UTC day on which the account logged in. */
+export async function recordLoginDay(
+  db: D1Database,
+  user: UserRecord,
+  day: string,
+): Promise<number> {
+  if (user.logged_in_dates.includes(day)) return user.logged_in_dates.length;
+  const dates = [...user.logged_in_dates, day];
+  await orm(db)
+    .update(users)
+    .set({ logged_in_dates: dates })
+    .where(eq(users.id, user.id));
+  return dates.length;
 }
 
 export async function updateUserProfile(
@@ -119,6 +142,16 @@ export async function updateUserProfile(
     set.hide_online_status = values.hideOnlineStatus ? 1 : 0;
   }
   if (values.memo !== undefined) set.memo = values.memo;
+  if (values.followedMessage !== undefined) {
+    set.followed_message = values.followedMessage;
+  }
+  if (values.notificationRecieveConfig !== undefined) {
+    set.notification_recieve_config = values.notificationRecieveConfig;
+  }
+  if (values.avatarFileId !== undefined)
+    set.avatar_file_id = values.avatarFileId;
+  if (values.bannerFileId !== undefined)
+    set.banner_file_id = values.bannerFileId;
   await orm(db).update(users).set(set).where(eq(users.id, id));
   return await findUserById(db, id);
 }

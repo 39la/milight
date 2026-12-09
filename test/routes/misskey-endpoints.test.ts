@@ -2,11 +2,7 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  FEDIFAAS_ENDPOINTS,
-  IMPLEMENTED_ENDPOINTS,
-  MISSKEY_ENDPOINTS,
-} from "../../src/api/misskey/endpoints.ts";
+import { MISSKEY_ENDPOINTS } from "../../src/api/misskey/endpoints.ts";
 import { emojiAdminV2Routes } from "../../src/routes/misskey/emojis.ts";
 import { misskeyRoutes } from "../../src/routes/misskey/index.ts";
 
@@ -26,11 +22,6 @@ function routedEndpoints(): string[] {
 
 describe("Misskey endpoint surface", () => {
   it("matches the routes registered under /api", () => {
-    expect(routedEndpoints()).toEqual([...IMPLEMENTED_ENDPOINTS].sort());
-  });
-
-  it("keeps FedifaaS-only aliases disjoint from upstream names", () => {
-    const upstream = new Set<string>(MISSKEY_ENDPOINTS);
-    expect(FEDIFAAS_ENDPOINTS.filter((name) => upstream.has(name))).toEqual([]);
+    expect(routedEndpoints()).toEqual([...MISSKEY_ENDPOINTS].sort());
   });
 });

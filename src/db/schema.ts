@@ -50,6 +50,23 @@ export interface ProfileField {
   value: string;
 }
 
+export type NotificationRecieveConfigValue =
+  | {
+      type:
+        | "all"
+        | "following"
+        | "follower"
+        | "mutualFollow"
+        | "followingOrFollower"
+        | "never";
+    }
+  | { type: "list"; userListId: string };
+
+export type NotificationRecieveConfig = Record<
+  string,
+  NotificationRecieveConfigValue
+>;
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   username: text("username").notNull().unique(),
@@ -71,6 +88,19 @@ export const users = sqliteTable("users", {
   is_explorable: integer("is_explorable").notNull().default(1),
   hide_online_status: integer("hide_online_status").notNull().default(0),
   memo: text("memo"),
+  followed_message: text("followed_message"),
+  notification_recieve_config: text("notification_recieve_config", {
+    mode: "json",
+  })
+    .$type<NotificationRecieveConfig>()
+    .notNull()
+    .default({}),
+  avatar_file_id: text("avatar_file_id"),
+  banner_file_id: text("banner_file_id"),
+  logged_in_dates: text("logged_in_dates", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default([]),
   is_admin: integer("is_admin").notNull().default(0),
   is_suspended: integer("is_suspended").notNull().default(0),
   created_at: text("created_at").notNull(),
