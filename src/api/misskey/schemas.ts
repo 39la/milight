@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import { MAX_NOTE_CHARS } from "../../domain/posts.ts";
-import { ACHIEVEMENT_NAMES } from "./achievements.ts";
+import { ACHIEVEMENT_NAMES } from "../../domain/achievements.ts";
 
 /**
  * Request schemas for the Misskey facade.

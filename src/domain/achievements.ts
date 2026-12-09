@@ -5,8 +5,9 @@ import type { entities } from "misskey-js";
 /**
  * Achievement IDs accepted by `/i/claim-achievement`.
  *
- * Upstream validates this as a JSON Schema enum; keeping the list here lets the
- * Valibot schema and the `/api/i` projection agree with `misskey-js`.
+ * Upstream validates this as a JSON Schema enum. `satisfies` keeps the list
+ * aligned with the pinned `misskey-js`, and the DB read layer uses
+ * `isAchievementName` so callers can treat stored rows as typed names.
  */
 export const ACHIEVEMENT_NAMES = [
   "notes1",
@@ -89,10 +90,10 @@ export const ACHIEVEMENT_NAMES = [
   "bubbleGameDoubleExplodingHead",
 ] as const satisfies readonly entities.AchievementName[];
 
+export type AchievementName = (typeof ACHIEVEMENT_NAMES)[number];
+
 const knownAchievementNames = new Set<string>(ACHIEVEMENT_NAMES);
 
-export function isAchievementName(
-  value: string,
-): value is entities.AchievementName {
+export function isAchievementName(value: string): value is AchievementName {
   return knownAchievementNames.has(value);
 }

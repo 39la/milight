@@ -1,5 +1,9 @@
 import { eq } from "drizzle-orm";
 
+import {
+  isAchievementName,
+  type AchievementName,
+} from "../../domain/achievements.ts";
 import { orm } from "../client.ts";
 import { achievements } from "../schema.ts";
 
@@ -9,7 +13,7 @@ import { achievements } from "../schema.ts";
  */
 
 export interface AchievementRecord {
-  name: string;
+  name: AchievementName;
   unlocked_at: string;
 }
 
@@ -17,19 +21,24 @@ export async function listAchievements(
   db: D1Database,
   userId: string,
 ): Promise<AchievementRecord[]> {
-  return await orm(db)
+  const rows = await orm(db)
     .select({
       name: achievements.name,
       unlocked_at: achievements.unlocked_at,
     })
     .from(achievements)
     .where(eq(achievements.user_id, userId));
+  return rows.flatMap((row) =>
+    isAchievementName(row.name)
+      ? [{ name: row.name, unlocked_at: row.unlocked_at }]
+      : [],
+  );
 }
 
 export async function claimAchievement(
   db: D1Database,
   userId: string,
-  name: string,
+  name: AchievementName,
   now = new Date(),
 ): Promise<void> {
   await orm(db)

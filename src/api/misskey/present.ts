@@ -3,10 +3,10 @@ import {
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
 import type { FileRecord } from "../../db/tables/files.ts";
+import type { AchievementRecord } from "../../db/tables/achievements.ts";
 import type { CredentialRecord } from "../../db/tables/passkeys.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import type { NotificationView, PostView } from "../../domain/views.ts";
-import { isAchievementName } from "./achievements.ts";
 import { MISSKEY_POLICIES } from "./policies.ts";
 import {
   serializeNote,
@@ -214,25 +214,19 @@ export function presentGroupedNotifications(
 
 /** Keeps only names the pinned `misskey-js` release knows about. */
 export function presentAchievements(
-  achievements: Array<{ name: string; unlocked_at: string }>,
+  achievements: AchievementRecord[],
 ): MisskeyMe["achievements"] {
-  return achievements.flatMap((achievement) =>
-    isAchievementName(achievement.name)
-      ? [
-          {
-            name: achievement.name,
-            unlockedAt: Date.parse(achievement.unlocked_at),
-          },
-        ]
-      : [],
-  );
+  return achievements.map((achievement) => ({
+    name: achievement.name,
+    unlockedAt: Date.parse(achievement.unlocked_at),
+  }));
 }
 
 /** `/api/i` payload: `MeDetailed` plus the values milight tracks locally. */
 export function presentMe(
   user: MisskeyUser,
   isAdmin: boolean,
-  achievements: Array<{ name: string; unlocked_at: string }> = [],
+  achievements: AchievementRecord[] = [],
   memo: string | null = null,
   profile: UserRecord | null = null,
   credentials: CredentialRecord[] = [],
