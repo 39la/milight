@@ -5,6 +5,8 @@ import { ulid } from "ulid";
 import { app } from "../../src/app.ts";
 import type { Env } from "../../src/env.ts";
 import { addAnnounce } from "../../src/db/tables/announces.ts";
+import { setReaction } from "../../src/db/tables/emoji-reactions.ts";
+import { upsertFollow } from "../../src/db/tables/follows.ts";
 import { insertNotification } from "../../src/db/tables/notifications.ts";
 import { insertPost } from "../../src/db/tables/posts.ts";
 import {
@@ -17,12 +19,12 @@ import {
 import { instrumentDb, type DbMetrics } from "../helpers/db-metrics.ts";
 
 /**
- * Query budgets for the hot loops.
+ * D1 round-trip budgets for the hot loops.
  *
  * D1 charges and waits per round trip, so the assertion is on `requests`
- * (a batch counts once), not on the number of SQL statements. The timeline
- * test also asserts that the count does not grow with the number of posts,
- * which is the N+1 regression guard.
+ * (a batch counts once), not on the number of SQL statements. The list tests
+ * also assert that the count does not grow with the number of rows, which is
+ * the N+1 regression guard.
  */
 
 async function timelineRequestCount(posts: number): Promise<DbMetrics> {
@@ -89,39 +91,215 @@ async function postJson(
   return { response, metrics: instrumented.metrics };
 }
 
-/** Seeds a local author and one public post. */
-async function seedBudgetPost(username: string): Promise<{
-  actorId: string;
-  postId: string;
-}> {
+/** Seeds a local account, actor, and token. */
+async function seedBudgetActor(username: string) {
   const user = await seedUser(env.DB, { username });
   const actor = await seedLocalActor(env.DB, user);
-  const now = new Date().toISOString();
+  const token = await seedAccessToken(env.DB, user.id);
+  return { user, actor, token };
+}
+
+/** Inserts one local post without going through the API. */
+async function insertBudgetPost(
+  actorId: string,
+  options: { content?: string; inReplyToId?: string } = {},
+): Promise<string> {
   const id = ulid();
-  const uri = `${TEST_ORIGIN}/users/${username}/statuses/${id}`;
+  const now = new Date().toISOString();
+  const uri = `${TEST_ORIGIN}/users/budget/statuses/${id}`;
   await insertPost(env.DB, {
     id,
-    actor_id: actor.id,
+    actor_id: actorId,
     uri,
     url: uri,
     type: "Note",
-    content_html: "<p>budget</p>",
-    content_source: "budget",
+    content_html: `<p>${options.content ?? "budget"}</p>`,
+    content_source: options.content ?? "budget",
     summary: null,
     sensitive: 0,
     visibility: "public",
     language: null,
     published_at: now,
-    in_reply_to_uri: null,
+    in_reply_to_id: options.inReplyToId ?? null,
+    in_reply_to_uri:
+      options.inReplyToId == null
+        ? null
+        : `${TEST_ORIGIN}/users/budget/statuses/${options.inReplyToId}`,
     raw_json: null,
     is_local: 1,
     created_at: now,
     updated_at: now,
   });
-  return { actorId: actor.id, postId: id };
+  return id;
 }
 
-describe("D1 query budgets", () => {
+/** Seeds an accepted follow between two local actors. */
+async function seedBudgetFollow(
+  followerId: string,
+  followeeId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await upsertFollow(env.DB, {
+    id: ulid(),
+    follower_id: followerId,
+    followee_id: followeeId,
+    state: "accepted",
+    uri: `${TEST_ORIGIN}/follows/${ulid()}`,
+    created_at: now,
+    accepted_at: now,
+  });
+}
+
+/** Seeds a local author and one public post. */
+async function seedBudgetPost(username: string): Promise<{
+  actorId: string;
+  postId: string;
+}> {
+  const { actor } = await seedBudgetActor(username);
+  return {
+    actorId: actor.id,
+    postId: await insertBudgetPost(actor.id),
+  };
+}
+
+/** GETs a path and returns the response plus the D1 calls it made. */
+async function getJson(
+  pathname: string,
+  token?: string,
+): Promise<{ response: Response; metrics: DbMetrics }> {
+  const instrumented = instrumentDb(env.DB);
+  const response = await app.request(
+    `${TEST_ORIGIN}${pathname}`,
+    token == null ? {} : { headers: { authorization: `Bearer ${token}` } },
+    { ...env, DB: instrumented.db } as Env,
+  );
+  return { response, metrics: instrumented.metrics };
+}
+
+async function childrenMetrics(replies: number): Promise<DbMetrics> {
+  const author = await seedBudgetActor(`budget_children_${ulid()}`);
+  const root = await insertBudgetPost(author.actor.id, { content: "root" });
+  for (let index = 0; index < replies; index++) {
+    await insertBudgetPost(author.actor.id, {
+      content: `reply ${index}`,
+      inReplyToId: root,
+    });
+  }
+
+  const { response, metrics } = await postJson("/api/notes/children", {
+    noteId: root,
+    limit: 100,
+  });
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+async function notificationListMetrics(count: number): Promise<DbMetrics> {
+  const viewer = await seedBudgetActor(`budget_notif_${ulid()}`);
+  const source = await seedBudgetPost(`budget_notif_src_${ulid()}`);
+  const now = new Date().toISOString();
+  for (let index = 0; index < count; index++) {
+    await insertNotification(env.DB, {
+      id: ulid(),
+      userId: viewer.user.id,
+      actorId: source.actorId,
+      type: "favourite",
+      postId: source.postId,
+      createdAt: now,
+    });
+  }
+
+  const { response, metrics } = await postJson(
+    "/api/i/notifications",
+    { limit: 100 },
+    viewer.token,
+  );
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+async function followerMetrics(count: number): Promise<DbMetrics> {
+  const target = await seedBudgetActor(`budget_follow_target_${ulid()}`);
+  for (let index = 0; index < count; index++) {
+    const follower = await seedBudgetActor(`budget_follower_${ulid()}`);
+    await seedBudgetFollow(follower.actor.id, target.actor.id);
+  }
+
+  const { response, metrics } = await postJson("/api/users/followers", {
+    userId: target.user.id,
+    limit: 100,
+  });
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+async function reactionMetrics(count: number): Promise<DbMetrics> {
+  const author = await seedBudgetActor(`budget_reaction_${ulid()}`);
+  const postId = await insertBudgetPost(author.actor.id);
+  const now = new Date().toISOString();
+  for (let index = 0; index < count; index++) {
+    const reactor = await seedBudgetActor(`budget_reactor_${ulid()}`);
+    await setReaction(env.DB, {
+      id: ulid(),
+      postId,
+      actorId: reactor.actor.id,
+      reaction: "👍",
+      createdAt: now,
+    });
+  }
+
+  const { response, metrics } = await postJson("/api/notes/reactions", {
+    noteId: postId,
+    limit: 100,
+  });
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+async function mastodonContextMetrics(replies: number): Promise<DbMetrics> {
+  const author = await seedBudgetActor(`budget_context_${ulid()}`);
+  const root = await insertBudgetPost(author.actor.id, { content: "root" });
+  for (let index = 0; index < replies; index++) {
+    await insertBudgetPost(author.actor.id, {
+      content: `reply ${index}`,
+      inReplyToId: root,
+    });
+  }
+
+  const { response, metrics } = await getJson(
+    `/api/v1/statuses/${root}/context`,
+  );
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+async function mastodonHomeMetrics(announces: number): Promise<DbMetrics> {
+  const viewer = await seedBudgetActor(`budget_home_${ulid()}`);
+  const now = new Date().toISOString();
+  for (let index = 0; index < announces; index++) {
+    const booster = await seedBudgetActor(`budget_booster_${ulid()}`);
+    await seedBudgetFollow(viewer.actor.id, booster.actor.id);
+    const postId = await insertBudgetPost(booster.actor.id, {
+      content: `boosted ${index}`,
+    });
+    await addAnnounce(env.DB, {
+      id: ulid(),
+      actorId: booster.actor.id,
+      postId,
+      uri: `${TEST_ORIGIN}/users/${booster.user.username}/activities/${ulid()}`,
+      createdAt: now,
+    });
+  }
+
+  const { response, metrics } = await getJson(
+    "/api/v1/timelines/home",
+    viewer.token,
+  );
+  expect(response.status).toBe(200);
+  return metrics;
+}
+
+describe("D1 round-trip budgets", () => {
   beforeEach(async () => {
     await resetDb(env.DB);
   });
@@ -268,31 +446,56 @@ describe("D1 query budgets", () => {
   });
 
   it("does not add requests as notifications grow", async () => {
-    const user = await seedUser(env.DB, { username: `budget_notif_${ulid()}` });
-    await seedLocalActor(env.DB, user);
-    const token = await seedAccessToken(env.DB, user.id);
-    const source = await seedBudgetPost(`budget_notif_src_${ulid()}`);
+    const small = await notificationListMetrics(2);
+    const large = await notificationListMetrics(20);
 
-    for (let index = 0; index < 10; index++) {
-      await insertNotification(env.DB, {
-        id: ulid(),
-        userId: user.id,
-        actorId: source.actorId,
-        type: "favourite",
-        postId: source.postId,
-        createdAt: new Date().toISOString(),
-      });
-    }
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(7);
+    expect(large.statements).toBeLessThanOrEqual(14);
+    expect(large.rowsRead).toBeLessThanOrEqual(100);
+  });
 
-    const { response, metrics } = await postJson(
-      "/api/i/notifications",
-      { limit: 20 },
-      token,
-    );
-    expect(response.status).toBe(200);
-    expect(metrics.requests).toBeLessThanOrEqual(7);
-    expect(metrics.statements).toBeLessThanOrEqual(14);
-    expect(metrics.rowsRead).toBeLessThanOrEqual(30);
+  it("does not add requests as note children grow", async () => {
+    const small = await childrenMetrics(2);
+    const large = await childrenMetrics(20);
+
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(8);
+    expect(large.statements).toBeLessThanOrEqual(12);
+  });
+
+  it("does not add requests as follower lists grow", async () => {
+    const small = await followerMetrics(2);
+    const large = await followerMetrics(20);
+
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(7);
+    expect(large.statements).toBeLessThanOrEqual(14);
+  });
+
+  it("does not add requests as note reactions grow", async () => {
+    const small = await reactionMetrics(2);
+    const large = await reactionMetrics(20);
+
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(4);
+    expect(large.statements).toBeLessThanOrEqual(4);
+  });
+
+  it("does not add requests as Mastodon context replies grow", async () => {
+    const small = await mastodonContextMetrics(2);
+    const large = await mastodonContextMetrics(20);
+
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(8);
+  });
+
+  it("does not add requests as Mastodon home boosts grow", async () => {
+    const small = await mastodonHomeMetrics(2);
+    const large = await mastodonHomeMetrics(20);
+
+    expect(large.requests).toBe(small.requests);
+    expect(large.requests).toBeLessThanOrEqual(12);
   });
 
   it("caches instance stats for the Mastodon instance endpoint", async () => {

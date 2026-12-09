@@ -1,5 +1,5 @@
 /**
- * D1 instrumentation for query-budget tests.
+ * D1 instrumentation for round-trip budget tests.
  *
  * D1 latency is dominated by the number of requests, not SQL execution. This
  * wrapper counts D1 calls (`requests`), SQL statements (including statements
