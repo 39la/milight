@@ -3,8 +3,10 @@
 import {
   findActorByHandle,
   findLocalActorByUsername,
+  type ActorRecord,
 } from "../db/tables/actors.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
+import { findCustomEmoji } from "../db/tables/emojis.ts";
 import { extractTags } from "../db/tables/tags.ts";
 import { htmlToText } from "../lib/html.ts";
 import type { Env } from "../env.ts";
@@ -16,19 +18,30 @@ import { isLocalMention, parseMentions } from "../domain/mentions.ts";
  * Hashtags use the instance tag page. Mentions resolve to a local actor or an
  * already-known remote actor; an unknown remote mention is skipped for now.
  *
- * TODO: resolve unknown remote mentions through WebFinger, and add custom
- * emoji tags once the emoji federation model exists.
+ * Unknown remote mentions are resolved through WebFinger. Custom emoji tags
+ * only include local, federatable emoji.
  */
 export interface NoteTag {
-  kind: "mention" | "hashtag";
+  kind: "mention" | "hashtag" | "emoji";
   name: string;
   href: string;
+  /** Local custom emoji image URL, for `kind: "emoji"`. */
+  iconUrl?: string;
+}
+
+export interface BuildNoteTagsOptions {
+  /** Test seam for resolving an unknown remote mention. */
+  resolveMention?: (
+    username: string,
+    host: string,
+  ) => Promise<ActorRecord | null>;
 }
 
 export async function buildNoteTags(
   env: Env,
   post: PostRecord,
   origin: string,
+  options: BuildNoteTagsOptions = {},
 ): Promise<NoteTag[]> {
   const text = post.content_source ?? htmlToText(post.content_html);
   const tags = new Map<string, NoteTag>();
@@ -42,13 +55,26 @@ export async function buildNoteTags(
     });
   }
 
+  const resolveMention =
+    options.resolveMention ??
+    (async (username: string, host: string) => {
+      const { resolveRemoteActorByAcct } = await import("./resolve.ts");
+      return await resolveRemoteActorByAcct(env, origin, username, host);
+    });
+
   const localHost = new URL(origin).host;
   for (const mention of parseMentions(text)) {
-    const actor = isLocalMention(mention, localHost)
-      ? await findLocalActorByUsername(env.DB, mention.username)
-      : mention.host == null
-        ? null
-        : await findActorByHandle(env.DB, mention.username, mention.host);
+    let actor: ActorRecord | null;
+    if (isLocalMention(mention, localHost)) {
+      actor = await findLocalActorByUsername(env.DB, mention.username);
+    } else if (mention.host == null) {
+      actor = null;
+    } else {
+      actor = await findActorByHandle(env.DB, mention.username, mention.host);
+      if (actor == null) {
+        actor = await resolveMention(mention.username, mention.host);
+      }
+    }
     if (actor?.uri == null) continue;
 
     tags.set(`mention:${actor.uri}`, {
@@ -58,6 +84,19 @@ export async function buildNoteTags(
           ? `@${mention.username}`
           : `@${mention.username}@${mention.host}`,
       href: actor.uri,
+    });
+  }
+
+  for (const match of text.matchAll(/:([A-Za-z0-9_+-]+):/g)) {
+    const name = match[1];
+    if (name == null) continue;
+    const emoji = await findCustomEmoji(env.DB, name);
+    if (emoji == null || emoji.local_only === 1) continue;
+    tags.set(`emoji:${name}`, {
+      kind: "emoji",
+      name: `:${name}:`,
+      href: emoji.url,
+      iconUrl: emoji.url,
     });
   }
 

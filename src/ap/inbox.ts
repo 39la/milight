@@ -243,15 +243,29 @@ async function notifyRemoteNote(
   ctx: Inbox,
   post: PostRecord,
   remote: ActorRecord,
-  note: { contentHtml: string; inReplyToUri: string | null },
+  note: {
+    contentHtml: string;
+    inReplyToUri: string | null;
+    quoteUri: string | null;
+  },
 ): Promise<void> {
-  const recipients = new Map<string, "reply" | "mention">();
+  const recipients = new Map<string, "reply" | "quote" | "mention">();
 
   if (note.inReplyToUri != null) {
     const parent = await findPostByUri(ctx.data.DB, note.inReplyToUri);
     if (parent != null) {
       const author = await findActorById(ctx.data.DB, parent.actor_id);
       if (author?.user_id != null) recipients.set(author.user_id, "reply");
+    }
+  }
+
+  if (note.quoteUri != null) {
+    const quoted = await findPostByUri(ctx.data.DB, note.quoteUri);
+    if (quoted != null) {
+      const author = await findActorById(ctx.data.DB, quoted.actor_id);
+      if (author?.user_id != null && !recipients.has(author.user_id)) {
+        recipients.set(author.user_id, "quote");
+      }
     }
   }
 
@@ -335,6 +349,11 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
   });
   if (note == null) return;
 
+  const quoted =
+    note.quoteUri == null
+      ? null
+      : await findPostByUri(ctx.data.DB, note.quoteUri);
+
   const post = await insertPost(ctx.data.DB, {
     id: ulid(),
     actor_id: remote.id,
@@ -349,7 +368,7 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
     language: null,
     published_at: note.publishedAt,
     in_reply_to_uri: note.inReplyToUri,
-    renote_id: null,
+    renote_id: quoted?.id ?? null,
     raw_json: note.rawJson,
     is_local: 0,
     created_at: now,
@@ -492,6 +511,7 @@ export async function handleEmojiReact(
     postId: post.id,
     actorId: actor.id,
     reaction,
+    uri: activityUri(react, ctx.origin),
     createdAt: new Date().toISOString(),
   });
   if (existing?.reaction !== reaction) {

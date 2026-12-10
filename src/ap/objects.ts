@@ -1,15 +1,21 @@
 import {
   Announce,
   Create,
+  Document,
+  Emoji,
+  EmojiReact,
   Hashtag,
+  Image,
   Mention,
   Note,
   PUBLIC_COLLECTION,
   Tombstone,
+  Undo,
 } from "@fedify/vocab";
 
 import type { ActorRecord } from "../db/tables/actors.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
+import type { NoteAttachment } from "./attachments.ts";
 import type { NoteTag } from "./tags.ts";
 
 export function actorUri(actor: ActorRecord, origin: string): string {
@@ -58,6 +64,8 @@ export function postToNote(
   actor: ActorRecord,
   origin: string,
   noteTags: readonly NoteTag[] = [],
+  noteAttachments: readonly NoteAttachment[] = [],
+  quoteUri: string | null = null,
 ): Note {
   const audience = postAudience(post, actor, origin);
   return new Note({
@@ -71,11 +79,35 @@ export function postToNote(
     updated: post.edited_at ? Temporal.Instant.from(post.edited_at) : null,
     replyTarget:
       post.in_reply_to_uri == null ? null : new URL(post.in_reply_to_uri),
-    tags: noteTags.map((tag) =>
-      tag.kind === "mention"
-        ? new Mention({ href: new URL(tag.href), name: tag.name })
-        : new Hashtag({ href: new URL(tag.href), name: tag.name }),
-    ),
+    quote: quoteUri == null ? null : new URL(quoteUri),
+    quoteUrl: quoteUri == null ? null : new URL(quoteUri),
+    attachments: noteAttachments.map((file) => {
+      const values = {
+        url: new URL(file.url),
+        mediaType: file.mediaType,
+        name: file.name,
+        width: file.width,
+        height: file.height,
+      };
+      return file.mediaType.startsWith("image/")
+        ? new Image(values)
+        : new Document(values);
+    }),
+    tags: noteTags.map((tag) => {
+      if (tag.kind === "mention") {
+        return new Mention({ href: new URL(tag.href), name: tag.name });
+      }
+      if (tag.kind === "emoji") {
+        return new Emoji({
+          name: tag.name,
+          icon:
+            tag.iconUrl == null
+              ? null
+              : new Image({ url: new URL(tag.iconUrl) }),
+        });
+      }
+      return new Hashtag({ href: new URL(tag.href), name: tag.name });
+    }),
     to: audience.to,
     cc: audience.cc ?? null,
   });
@@ -86,12 +118,21 @@ export function postToCreate(
   actor: ActorRecord,
   origin: string,
   noteTags: readonly NoteTag[] = [],
+  noteAttachments: readonly NoteAttachment[] = [],
+  quoteUri: string | null = null,
 ): Create {
   const audience = postAudience(post, actor, origin);
   return new Create({
     id: new URL(`${actorUri(actor, origin)}/activities/${post.id}`),
     actor: new URL(actorUri(actor, origin)),
-    object: postToNote(post, actor, origin, noteTags),
+    object: postToNote(
+      post,
+      actor,
+      origin,
+      noteTags,
+      noteAttachments,
+      quoteUri,
+    ),
     published: Temporal.Instant.from(post.published_at),
     to: audience.to,
     cc: audience.cc ?? null,
@@ -112,6 +153,48 @@ export function postToAnnounce(
     object: new URL(post.uri),
     to: audience.to,
     cc: audience.cc ?? null,
+  });
+}
+
+/** Outbound Misskey `EmojiReact` for a remote note. */
+export function emojiReactActivity(
+  actor: ActorRecord,
+  post: PostRecord,
+  reaction: string,
+  uri: string,
+  origin: string,
+  to: URL,
+): EmojiReact {
+  return new EmojiReact({
+    id: new URL(uri),
+    actor: new URL(actorUri(actor, origin)),
+    object: new URL(post.uri),
+    content: reaction,
+    to,
+  });
+}
+
+/** `Undo` of an earlier {@link EmojiReact}. */
+export function undoEmojiReactActivity(
+  actor: ActorRecord,
+  post: PostRecord,
+  reaction: string,
+  reactUri: string,
+  undoUri: string,
+  origin: string,
+  to: URL,
+): Undo {
+  const actorId = new URL(actorUri(actor, origin));
+  return new Undo({
+    id: new URL(undoUri),
+    actor: actorId,
+    object: new EmojiReact({
+      id: new URL(reactUri),
+      actor: actorId,
+      object: new URL(post.uri),
+      content: reaction,
+    }),
+    to,
   });
 }
 

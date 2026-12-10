@@ -15,11 +15,13 @@ type ReactionInsert = typeof reactions.$inferInsert;
 
 export type NewReaction = Omit<
   ReactionInsert,
-  "post_id" | "actor_id" | "created_at"
+  "post_id" | "actor_id" | "created_at" | "uri"
 > & {
   postId: string;
   actorId: string;
   createdAt: string;
+  /** ActivityPub activity URI for outbound reactions. */
+  uri?: string | null;
 };
 
 export async function setReaction(
@@ -33,11 +35,16 @@ export async function setReaction(
       post_id: input.postId,
       actor_id: input.actorId,
       reaction: input.reaction,
+      uri: input.uri ?? null,
       created_at: input.createdAt,
     })
     .onConflictDoUpdate({
       target: [reactions.post_id, reactions.actor_id],
-      set: { reaction: input.reaction, created_at: input.createdAt },
+      set: {
+        reaction: input.reaction,
+        uri: input.uri ?? null,
+        created_at: input.createdAt,
+      },
     });
 }
 

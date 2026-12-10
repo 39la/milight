@@ -2,7 +2,7 @@ import type { Activity } from "@fedify/vocab";
 import { ulid } from "ulid";
 
 import type { ActorRecord } from "../db/tables/actors.ts";
-import type { PostRecord } from "../db/tables/posts.ts";
+import { findPostById, type PostRecord } from "../db/tables/posts.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -64,6 +64,12 @@ function isBroadcastable(post: PostRecord): boolean {
   return post.visibility !== "direct";
 }
 
+/** URI of the quoted post, when this Note is a quote. */
+async function quoteUriFor(env: Env, post: PostRecord): Promise<string | null> {
+  if (post.renote_id == null) return null;
+  return (await findPostById(env.DB, post.renote_id))?.uri ?? null;
+}
+
 export async function sendPostCreate(
   env: Env,
   origin: string,
@@ -75,12 +81,18 @@ export async function sendPostCreate(
   if (!(await hasRemoteFollowers(env, actor.id))) return;
   const { postToCreate } = await import("./objects.ts");
   const { buildNoteTags } = await import("./tags.ts");
+  const { buildNoteAttachments } = await import("./attachments.ts");
+  const [tags, attachments, quoteUri] = await Promise.all([
+    buildNoteTags(env, post, origin),
+    buildNoteAttachments(env.DB, post.id, origin),
+    quoteUriFor(env, post),
+  ]);
   await send(
     env,
     origin,
     user.username,
     "followers",
-    postToCreate(post, actor, origin, await buildNoteTags(env, post, origin)),
+    postToCreate(post, actor, origin, tags, attachments, quoteUri),
   );
 }
 
@@ -96,15 +108,16 @@ export async function sendPostUpdate(
   const { Update } = await import("@fedify/vocab");
   const { postToNote } = await import("./objects.ts");
   const { buildNoteTags } = await import("./tags.ts");
+  const { buildNoteAttachments } = await import("./attachments.ts");
+  const [tags, attachments, quoteUri] = await Promise.all([
+    buildNoteTags(env, post, origin),
+    buildNoteAttachments(env.DB, post.id, origin),
+    quoteUriFor(env, post),
+  ]);
   const update = new Update({
     id: activityId(origin, user.username),
     actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: postToNote(
-      post,
-      actor,
-      origin,
-      await buildNoteTags(env, post, origin),
-    ),
+    object: postToNote(post, actor, origin, tags, attachments, quoteUri),
     to: new URL(post.uri),
   });
   await send(env, origin, user.username, "followers", update);
@@ -128,6 +141,69 @@ export async function sendPostDelete(
     to: new URL(post.uri),
   });
   await send(env, origin, user.username, "followers", del);
+}
+
+export async function sendEmojiReact(
+  env: Env,
+  origin: string,
+  user: { username: string },
+  actor: ActorRecord,
+  post: PostRecord,
+  author: ActorRecord,
+  reactUri: string,
+  reaction: string,
+): Promise<void> {
+  if (author.domain == null || author.uri == null || author.inbox_url == null) {
+    return;
+  }
+  const { emojiReactActivity } = await import("./objects.ts");
+  const react = emojiReactActivity(
+    actor,
+    post,
+    reaction,
+    reactUri,
+    origin,
+    new URL(author.uri),
+  );
+  await send(
+    env,
+    origin,
+    user.username,
+    [{ id: new URL(author.uri), inboxId: new URL(author.inbox_url) }],
+    react,
+  );
+}
+
+export async function sendUndoEmojiReact(
+  env: Env,
+  origin: string,
+  user: { username: string },
+  actor: ActorRecord,
+  post: PostRecord,
+  author: ActorRecord,
+  reactUri: string,
+  reaction: string,
+): Promise<void> {
+  if (author.domain == null || author.uri == null || author.inbox_url == null) {
+    return;
+  }
+  const { undoEmojiReactActivity } = await import("./objects.ts");
+  const undo = undoEmojiReactActivity(
+    actor,
+    post,
+    reaction,
+    reactUri,
+    activityId(origin, user.username).href,
+    origin,
+    new URL(author.uri),
+  );
+  await send(
+    env,
+    origin,
+    user.username,
+    [{ id: new URL(author.uri), inboxId: new URL(author.inbox_url) }],
+    undo,
+  );
 }
 
 export async function sendFollow(

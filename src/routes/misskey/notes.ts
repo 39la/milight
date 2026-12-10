@@ -521,10 +521,12 @@ noteRoutes.post(
 
     const changed = await setNoteReaction(
       c.env,
+      auth.origin,
       auth.user,
       auth.actor,
       note,
       input.reaction,
+      { background: requestBackground(c) },
     );
     if (!changed) {
       return misskeyError(c, "ALREADY_REACTED", "Already reacted.", 400);
@@ -547,7 +549,9 @@ noteRoutes.post("/notes/reactions/delete", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await clearNoteReaction(c.env, auth.actor, note);
+  await clearNoteReaction(c.env, auth.origin, auth.user, auth.actor, note, {
+    background: requestBackground(c),
+  });
   return c.json({});
 });
 

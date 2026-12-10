@@ -8,11 +8,14 @@ import { Create, Note, Person, PUBLIC_COLLECTION } from "@fedify/vocab";
 import { app } from "../../src/app.ts";
 import { handleCreate } from "../../src/ap/inbox.ts";
 import {
+  emojiReactActivity,
   postAudience,
   postToAnnounce,
   postToNote,
+  undoEmojiReactActivity,
 } from "../../src/ap/objects.ts";
 import { buildNoteTags } from "../../src/ap/tags.ts";
+import { buildNoteAttachments } from "../../src/ap/attachments.ts";
 import {
   findActorByUri,
   upsertRemoteActor,
@@ -29,6 +32,12 @@ import {
   type PostRecord,
 } from "../../src/db/tables/posts.ts";
 import { listNotifications } from "../../src/db/tables/notifications.ts";
+import { insertFile } from "../../src/db/tables/files.ts";
+import { upsertCustomEmoji } from "../../src/db/tables/emojis.ts";
+import {
+  findReaction,
+  setReaction,
+} from "../../src/db/tables/emoji-reactions.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   createLocalPost,
@@ -119,6 +128,20 @@ describe("postToNote", () => {
     );
   });
 
+  it("sets quote and quoteUrl for a quote post", () => {
+    const quoteUri = "https://remote.test/users/bob/statuses/1";
+    const note = postToNote(
+      post({ renote_id: "quoted" }),
+      actor(),
+      ORIGIN,
+      [],
+      [],
+      quoteUri,
+    );
+    expect(note.quoteId?.href).toBe(quoteUri);
+    expect(note.quoteUrl?.href).toBe(quoteUri);
+  });
+
   it("renders Mention and Hashtag tags", async () => {
     const note = postToNote(post(), actor(), ORIGIN, [
       {
@@ -192,6 +215,7 @@ function createActivity(input: {
   content: string;
   attribution?: string | null;
   inReplyTo?: string;
+  quote?: string;
 }): Create {
   const actor = new URL(input.actorUri);
   const note = new Note({
@@ -204,6 +228,8 @@ function createActivity(input: {
           : new URL(input.attribution),
     content: input.content,
     replyTarget: input.inReplyTo == null ? null : new URL(input.inReplyTo),
+    quote: input.quote == null ? null : new URL(input.quote),
+    quoteUrl: input.quote == null ? null : new URL(input.quote),
   });
   return new Create({
     id: new URL(`${input.actorUri}/activities/${crypto.randomUUID()}`),
@@ -623,15 +649,232 @@ describe("buildNoteTags", () => {
     expect(byName.get("@bob@remote.test")).toBe(bob.uri);
   });
 
-  it("skips unknown remote mentions", async () => {
+  it("resolves an unknown remote mention through the resolver", async () => {
     const alice = await seedUser(env.DB, { username: "alice" });
     await seedLocalActor(env.DB, alice);
-
     const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
       content: "hi @nobody@unknown.test",
     });
     if (!created.ok) throw new Error("failed to seed post");
 
-    expect(await buildNoteTags(env, created.post, TEST_ORIGIN)).toEqual([]);
+    const resolved = await upsertRemoteActor(env.DB, {
+      id: ulid(),
+      preferred_username: "nobody",
+      domain: "unknown.test",
+      uri: "https://unknown.test/users/nobody",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    const tags = await buildNoteTags(env, created.post, TEST_ORIGIN, {
+      resolveMention: async (username, host) =>
+        username === "nobody" && host === "unknown.test" ? resolved : null,
+    });
+
+    expect(tags).toContainEqual({
+      kind: "mention",
+      name: "@nobody@unknown.test",
+      href: "https://unknown.test/users/nobody",
+    });
+  });
+
+  it("adds federatable custom emoji tags", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const createdAt = new Date().toISOString();
+    await insertFile(env.DB, {
+      id: "emoji-file",
+      userId: alice.id,
+      name: "blobcat.png",
+      type: "image/png",
+      size: 1,
+      key: "emoji/blobcat.png",
+      url: "https://cdn.test/blobcat.png",
+      isSensitive: false,
+      createdAt,
+    });
+    await upsertCustomEmoji(env.DB, {
+      name: "blobcat",
+      fileId: "emoji-file",
+      aliases: [],
+      createdAt,
+    });
+
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "hello :blobcat:",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    expect(await buildNoteTags(env, created.post, TEST_ORIGIN)).toContainEqual({
+      kind: "emoji",
+      name: ":blobcat:",
+      href: "https://cdn.test/blobcat.png",
+      iconUrl: "https://cdn.test/blobcat.png",
+    });
+  });
+});
+
+describe("emoji reactions", () => {
+  const remoteAuthor = "https://remote.test/users/bob";
+
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+  const reactUri = `${ORIGIN}/users/alice/activities/react-1`;
+
+  it("builds EmojiReact and Undo activities", () => {
+    const target = post();
+    const react = emojiReactActivity(
+      actor(),
+      target,
+      "👍",
+      reactUri,
+      ORIGIN,
+      new URL(remoteAuthor),
+    );
+
+    expect(react.id?.href).toBe(reactUri);
+    expect(react.objectId?.href).toBe(target.uri);
+    expect(react.content?.toString()).toBe("👍");
+    expect(react.toIds.map((id) => id.href)).toContain(remoteAuthor);
+
+    const undo = undoEmojiReactActivity(
+      actor(),
+      target,
+      "👍",
+      reactUri,
+      `${ORIGIN}/users/alice/activities/undo-1`,
+      ORIGIN,
+      new URL(remoteAuthor),
+    );
+    expect(undo.objectId?.href).toBe(reactUri);
+  });
+
+  it("stores the activity URI on the reaction row", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "react to me",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    await setReaction(env.DB, {
+      id: "reaction-1",
+      postId: created.post.id,
+      actorId: aliceActor.id,
+      reaction: "👍",
+      uri: reactUri,
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(
+      (await findReaction(env.DB, created.post.id, aliceActor.id))?.uri,
+    ).toBe(reactUri);
+  });
+});
+
+describe("attachments", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("builds Image attachments and renders them on the Note", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    await insertFile(env.DB, {
+      id: "image-file",
+      userId: alice.id,
+      name: "photo.jpg",
+      type: "image/jpeg",
+      size: 10,
+      key: "media/photo.jpg",
+      url: "/media/photo.jpg",
+      width: 640,
+      height: 480,
+      isSensitive: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "with photo",
+      fileIds: ["image-file"],
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+
+    const attachments = await buildNoteAttachments(
+      env.DB,
+      created.post.id,
+      TEST_ORIGIN,
+    );
+    expect(attachments).toEqual([
+      {
+        url: `${TEST_ORIGIN}/media/photo.jpg`,
+        mediaType: "image/jpeg",
+        name: "photo.jpg",
+        width: 640,
+        height: 480,
+      },
+    ]);
+
+    const note = postToNote(
+      created.post,
+      aliceActor,
+      TEST_ORIGIN,
+      [],
+      attachments,
+    );
+    const rendered = [];
+    for await (const attachment of note.getAttachments()) {
+      const link = attachment as {
+        name?: { toString(): string };
+        urlId?: URL;
+        url?: URL;
+        href?: URL;
+      };
+      rendered.push({
+        name: link.name?.toString(),
+        url: link.urlId?.href ?? link.url?.href ?? link.href?.href,
+      });
+    }
+    expect(rendered).toEqual([
+      { name: "photo.jpg", url: `${TEST_ORIGIN}/media/photo.jpg` },
+    ]);
+  });
+});
+
+describe("inbound quotes", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("stores the quoted post and notifies its author", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const quoted = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "quote me",
+    });
+    if (!quoted.ok) throw new Error("failed to seed quoted post");
+
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/bob/statuses/quote";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "<p>quoting</p>",
+        quote: quoted.post.uri,
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.renote_id).toBe(quoted.post.id);
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 10,
+    });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]?.type).toBe("quote");
   });
 });

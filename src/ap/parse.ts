@@ -57,6 +57,7 @@ export interface RemoteNote {
   sensitive: boolean;
   publishedAt: string;
   inReplyToUri: string | null;
+  quoteUri: string | null;
   visibility: Visibility;
   rawJson: string;
 }
@@ -89,6 +90,7 @@ export async function parseRemoteNote(
     sensitive: note.sensitive ?? false,
     publishedAt: note.published?.toString() ?? options.now,
     inReplyToUri: note.replyTargetId?.href ?? null,
+    quoteUri: note.quoteId?.href ?? note.quoteUrl?.href ?? null,
     visibility: visibilityFromAudience(to, cc, options.followersUri),
     rawJson: JSON.stringify(await note.toJsonLd()),
   };

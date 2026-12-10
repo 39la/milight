@@ -54,6 +54,7 @@ import {
 import { loadActorKeyPairs } from "./keys.ts";
 import { postToCreate, postToNote, postToTombstone } from "./objects.ts";
 import { buildNoteTags } from "./tags.ts";
+import { buildNoteAttachments } from "./attachments.ts";
 
 const builder = createFederationBuilder<Env>();
 
@@ -119,14 +120,24 @@ builder.setOutboxDispatcher(
       visibilities: ["public", "unlisted"],
     });
     const items = await Promise.all(
-      posts.map(async (post) =>
-        postToCreate(
+      posts.map(async (post) => {
+        const [tags, attachments] = await Promise.all([
+          buildNoteTags(ctx.data, post, ctx.origin),
+          buildNoteAttachments(ctx.data.DB, post.id, ctx.origin),
+        ]);
+        const quoteUri =
+          post.renote_id == null
+            ? null
+            : ((await findPostById(ctx.data.DB, post.renote_id))?.uri ?? null);
+        return postToCreate(
           post,
           actor,
           ctx.origin,
-          await buildNoteTags(ctx.data, post, ctx.origin),
-        ),
-      ),
+          tags,
+          attachments,
+          quoteUri,
+        );
+      }),
     );
     return {
       items,
@@ -176,12 +187,15 @@ builder
       if (actor.preferred_username !== values.identifier) return null;
 
       if (post.deleted_at != null) return postToTombstone(post);
-      return postToNote(
-        post,
-        actor,
-        ctx.origin,
-        await buildNoteTags(ctx.data, post, ctx.origin),
-      );
+      const [tags, attachments] = await Promise.all([
+        buildNoteTags(ctx.data, post, ctx.origin),
+        buildNoteAttachments(ctx.data.DB, post.id, ctx.origin),
+      ]);
+      const quoteUri =
+        post.renote_id == null
+          ? null
+          : ((await findPostById(ctx.data.DB, post.renote_id))?.uri ?? null);
+      return postToNote(post, actor, ctx.origin, tags, attachments, quoteUri);
     },
   )
   .authorize(async (ctx, values) => {

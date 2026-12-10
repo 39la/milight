@@ -401,6 +401,8 @@ export const reactions = sqliteTable(
       .notNull()
       .references(() => actors.id, { onDelete: "cascade" }),
     reaction: text("reaction").notNull(),
+    /** ActivityPub `EmojiReact` URI, for the matching Undo. */
+    uri: text("uri"),
     created_at: text("created_at").notNull(),
   },
   (table) => [

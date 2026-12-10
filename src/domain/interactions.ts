@@ -2,9 +2,11 @@ import { ulid } from "ulid";
 
 import {
   sendAnnounce,
+  sendEmojiReact,
   sendFollow,
   sendLike,
   sendUndoAnnounce,
+  sendUndoEmojiReact,
   sendUndoLike,
   sendUnfollow,
 } from "../ap/outbound.ts";
@@ -279,6 +281,7 @@ export async function findTargetPost(
 
 export async function setNoteReaction(
   env: Env,
+  origin: string,
   user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
@@ -290,28 +293,88 @@ export async function setNoteReaction(
   const existing = await findReaction(env.DB, post.id, actor.id);
   if (existing?.reaction === reaction) return false;
   const now = new Date().toISOString();
+  const uri = `${origin}/users/${encodeURIComponent(user.username)}/activities/${ulid()}`;
   await setReaction(env.DB, {
     id: ulid(),
     postId: post.id,
     actorId: actor.id,
     reaction,
+    uri,
     createdAt: now,
   });
-  if (actor.user_id !== post.actor_id) {
-    await runWithBackground(
-      options.background,
-      () => notifyAuthor(env, "reaction", post, actor, now, reaction),
-      "reaction notification",
-    );
-  }
+
+  const author = await findActorById(env.DB, post.actor_id);
+  await runWithBackground(
+    options.background,
+    async () => {
+      if (actor.user_id !== post.actor_id) {
+        await notifyAuthor(env, "reaction", post, actor, now, reaction);
+      }
+      if (author != null && author.domain != null && author.uri != null) {
+        // Misskey replaces a reaction; tell the remote side to drop the old
+        // one before sending the new EmojiReact.
+        if (existing?.uri != null) {
+          await sendUndoEmojiReact(
+            env,
+            origin,
+            user,
+            actor,
+            post,
+            author,
+            existing.uri,
+            existing.reaction,
+          );
+        }
+        await sendEmojiReact(
+          env,
+          origin,
+          user,
+          actor,
+          post,
+          author,
+          uri,
+          reaction,
+        );
+      }
+    },
+    "reaction side effects",
+  );
   return true;
 }
 
 export async function clearNoteReaction(
   env: Env,
+  origin: string,
+  user: UserRecord,
   actor: ActorRecord,
   post: PostRecord,
+  options: InteractionOptions = {},
 ): Promise<boolean> {
-  const { deleteReaction } = await import("../db/tables/emoji-reactions.ts");
-  return await deleteReaction(env.DB, post.id, actor.id);
+  const { deleteReaction, findReaction } =
+    await import("../db/tables/emoji-reactions.ts");
+  const existing = await findReaction(env.DB, post.id, actor.id);
+  if (existing == null) return false;
+  await deleteReaction(env.DB, post.id, actor.id);
+
+  if (existing.uri != null) {
+    const author = await findActorById(env.DB, post.actor_id);
+    if (author?.domain != null) {
+      await runWithBackground(
+        options.background,
+        () =>
+          sendUndoEmojiReact(
+            env,
+            origin,
+            user,
+            actor,
+            post,
+            author,
+            existing.uri!,
+            existing.reaction,
+          ),
+        "reaction undo delivery",
+      );
+    }
+  }
+  return true;
 }
