@@ -26,7 +26,7 @@ export function activityType(activity: Activity): string {
     : typeId.href;
 }
 
-function urlOf(value: URL | { href: URL | null } | null): string | null {
+function urlOf(value: URL | { href?: URL | null } | null): string | null {
   if (value == null) return null;
   return value instanceof URL ? value.href : (value.href?.href ?? null);
 }
@@ -49,6 +49,21 @@ export function parseRemoteActor(actor: Actor): RemoteActorProfile {
   };
 }
 
+export interface RemoteAttachment {
+  url: string;
+  mediaType: string;
+  name: string;
+  width: number | null;
+  height: number | null;
+  isSensitive: boolean;
+}
+
+export interface RemoteEmoji {
+  /** Shortcode without colons. */
+  name: string;
+  url: string;
+}
+
 export interface RemoteNote {
   uri: string;
   url: string;
@@ -58,8 +73,91 @@ export interface RemoteNote {
   publishedAt: string;
   inReplyToUri: string | null;
   quoteUri: string | null;
+  attachments: RemoteAttachment[];
+  emojis: RemoteEmoji[];
   visibility: Visibility;
   rawJson: string;
+}
+
+function nameOf(value: unknown): string {
+  if (value == null) return "";
+  return (value as { toString(): string }).toString();
+}
+
+async function parseAttachments(note: Note): Promise<RemoteAttachment[]> {
+  const attachments: RemoteAttachment[] = [];
+  for await (const item of note.getAttachments({
+    suppressError: true,
+    dereference: false,
+  })) {
+    const value = item as {
+      urlId?: URL | null;
+      url?: URL | { href?: URL | null } | null;
+      href?: URL | null;
+      mediaType?: string | null;
+      name?: unknown;
+      width?: number | null;
+      height?: number | null;
+    };
+    const url =
+      value.urlId?.href ?? urlOf(value.url ?? null) ?? value.href?.href ?? null;
+    if (url == null) continue;
+    attachments.push({
+      url,
+      mediaType: value.mediaType ?? "application/octet-stream",
+      name: nameOf(value.name),
+      width: value.width ?? null,
+      height: value.height ?? null,
+      isSensitive: note.sensitive ?? false,
+    });
+  }
+  return attachments;
+}
+
+const EMOJI_TYPE = "http://joinmastodon.org/ns#Emoji";
+
+export async function parseRemoteEmojis(object: {
+  getTags: (options?: object) => AsyncIterable<unknown>;
+}): Promise<RemoteEmoji[]> {
+  const emojis = new Map<string, RemoteEmoji>();
+  for await (const tag of object.getTags({
+    suppressError: true,
+    dereference: false,
+  })) {
+    const typeId = (tag as { constructor?: { typeId?: URL } }).constructor
+      ?.typeId;
+    if (typeId?.href !== EMOJI_TYPE) continue;
+    const value = tag as {
+      name?: unknown;
+      toJsonLd?: () => Promise<Record<string, unknown>>;
+    };
+    const name = nameOf(value.name).replace(/^:+|:+$/g, "");
+    const json = (await value.toJsonLd?.()) ?? {};
+    const icon = json.icon;
+    const iconUrl =
+      typeof icon === "string"
+        ? icon
+        : icon instanceof URL
+          ? icon.href
+          : icon != null && typeof icon === "object"
+            ? ((icon as { url?: unknown }).url ?? (icon as { id?: unknown }).id)
+            : null;
+    const url =
+      typeof iconUrl === "string"
+        ? iconUrl
+        : iconUrl instanceof URL
+          ? iconUrl.href
+          : null;
+    if (name === "" || url == null) continue;
+    emojis.set(name, { name, url });
+  }
+  return [...emojis.values()];
+}
+
+export async function parseRemoteActorEmojis(
+  actor: Actor,
+): Promise<RemoteEmoji[]> {
+  return await parseRemoteEmojis(actor);
 }
 
 /**
@@ -79,6 +177,8 @@ export async function parseRemoteNote(
 
   const to = note.toIds.map((value) => value.href);
   const cc = note.ccIds.map((value) => value.href);
+  const attachments = await parseAttachments(note);
+  const emojis = await parseRemoteEmojis(note);
   const url =
     note.url instanceof URL ? note.url.href : (note.url?.href?.href ?? uri);
 
@@ -91,6 +191,8 @@ export async function parseRemoteNote(
     publishedAt: note.published?.toString() ?? options.now,
     inReplyToUri: note.replyTargetId?.href ?? null,
     quoteUri: note.quoteId?.href ?? note.quoteUrl?.href ?? null,
+    attachments,
+    emojis,
     visibility: visibilityFromAudience(to, cc, options.followersUri),
     rawJson: JSON.stringify(await note.toJsonLd()),
   };

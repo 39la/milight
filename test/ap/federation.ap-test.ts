@@ -3,10 +3,18 @@
 import { env } from "cloudflare:test";
 import { ulid } from "ulid";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { Create, Note, Person, PUBLIC_COLLECTION } from "@fedify/vocab";
+import {
+  Create,
+  Emoji,
+  EmojiReact,
+  Image,
+  Note,
+  Person,
+  PUBLIC_COLLECTION,
+} from "@fedify/vocab";
 
 import { app } from "../../src/app.ts";
-import { handleCreate } from "../../src/ap/inbox.ts";
+import { handleCreate, handleEmojiReact } from "../../src/ap/inbox.ts";
 import {
   emojiReactActivity,
   postAudience,
@@ -32,6 +40,15 @@ import {
   type PostRecord,
 } from "../../src/db/tables/posts.ts";
 import { listNotifications } from "../../src/db/tables/notifications.ts";
+import { listPostAttachments } from "../../src/db/tables/post-attachments.ts";
+import { listRemoteEmojiUrls } from "../../src/db/tables/remote-emojis.ts";
+import {
+  ANONYMOUS,
+  loadActorEmojis,
+  loadPostView,
+} from "../../src/domain/views.ts";
+import { presentNote } from "../../src/api/misskey/present.ts";
+import { presentStatus } from "../../src/api/mastodon/present.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
 import { upsertCustomEmoji } from "../../src/db/tables/emojis.ts";
 import {
@@ -216,6 +233,14 @@ function createActivity(input: {
   attribution?: string | null;
   inReplyTo?: string;
   quote?: string;
+  attachments?: Array<{
+    url: string;
+    mediaType: string;
+    name: string;
+    width?: number;
+    height?: number;
+  }>;
+  emojis?: Array<{ name: string; url: string }>;
 }): Create {
   const actor = new URL(input.actorUri);
   const note = new Note({
@@ -230,6 +255,23 @@ function createActivity(input: {
     replyTarget: input.inReplyTo == null ? null : new URL(input.inReplyTo),
     quote: input.quote == null ? null : new URL(input.quote),
     quoteUrl: input.quote == null ? null : new URL(input.quote),
+    attachments: (input.attachments ?? []).map(
+      (file) =>
+        new Image({
+          url: new URL(file.url),
+          mediaType: file.mediaType,
+          name: file.name,
+          width: file.width ?? null,
+          height: file.height ?? null,
+        }),
+    ),
+    tags: (input.emojis ?? []).map(
+      (emoji) =>
+        new Emoji({
+          name: `:${emoji.name}:`,
+          icon: new Image({ url: new URL(emoji.url) }),
+        }),
+    ),
   });
   return new Create({
     id: new URL(`${input.actorUri}/activities/${crypto.randomUUID()}`),
@@ -503,6 +545,33 @@ describe("remote resolution", () => {
 
     expect(result?.uri).toBe(actorUri);
     expect(await findActorByUri(env.DB, actorUri)).not.toBeNull();
+  });
+
+  it("stores custom emoji advertised by a remote actor", async () => {
+    const actorWithEmoji = new Person({
+      id: new URL(actorUri),
+      preferredUsername: "bob",
+      inbox: new URL(`${actorUri}/inbox`),
+      followers: new URL(`${actorUri}/followers`),
+      tags: [
+        new Emoji({
+          name: ":party:",
+          icon: new Image({
+            url: new URL("https://cdn.remote.test/party.png"),
+          }),
+        }),
+      ],
+    });
+
+    await resolveRemote(env, TEST_ORIGIN, actorUri, {
+      lookup: async () => actorWithEmoji,
+    });
+
+    const actor = await findActorByUri(env.DB, actorUri);
+    if (actor == null) throw new Error("missing actor");
+    expect(await loadActorEmojis(env.DB, actor)).toEqual({
+      party: "https://cdn.remote.test/party.png",
+    });
   });
 
   it("persists a remote note and its author", async () => {
@@ -876,5 +945,103 @@ describe("inbound quotes", () => {
     });
     expect(notifications).toHaveLength(1);
     expect(notifications[0]?.type).toBe("quote");
+  });
+});
+
+describe("inbound attachments and emoji", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("stores remote attachments and custom emoji on the note", async () => {
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/users/bob/statuses/media";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: uri,
+        content: "<p>hi :party:</p>",
+        attachments: [
+          {
+            url: "https://cdn.remote.test/pic.png",
+            mediaType: "image/png",
+            name: "pic.png",
+            width: 320,
+            height: 240,
+          },
+        ],
+        emojis: [{ name: "party", url: "https://cdn.remote.test/party.png" }],
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    if (stored == null) throw new Error("missing post");
+
+    const attachments = await listPostAttachments(env.DB, [stored.id]);
+    expect(attachments.get(stored.id)?.[0]?.url).toBe(
+      "https://cdn.remote.test/pic.png",
+    );
+
+    const emojis = await listRemoteEmojiUrls(env.DB, ["remote.test"]);
+    expect(emojis.get("remote.test")?.get("party")).toBe(
+      "https://cdn.remote.test/party.png",
+    );
+
+    const view = await loadPostView(env.DB, stored, ANONYMOUS);
+    if (view == null) throw new Error("missing view");
+    expect(view.files[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    expect(view.emojis?.["party"]).toBe("https://cdn.remote.test/party.png");
+
+    const misskey = presentNote(view);
+    expect(misskey.files?.[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    expect(misskey.emojis).toEqual({
+      party: "https://cdn.remote.test/party.png",
+    });
+
+    const mastodon = presentStatus(view, TEST_ORIGIN);
+    const media = mastodon.media_attachments as Array<{ url: string }>;
+    expect(media[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    const statusEmojis = mastodon.emojis as Array<{ shortcode: string }>;
+    expect(statusEmojis[0]?.shortcode).toBe("party");
+  });
+
+  it("stores a custom emoji advertised by an inbound reaction", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const post = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "react",
+    });
+    if (!post.ok) throw new Error("failed to seed post");
+    const bob = await seedRemote("bob");
+
+    const reaction = new EmojiReact({
+      id: new URL("https://remote.test/activities/react-1"),
+      actor: new URL(bob.uri!),
+      object: new URL(post.post.uri),
+      content: ":party:",
+      tags: [
+        new Emoji({
+          name: ":party:",
+          icon: new Image({
+            url: new URL("https://cdn.remote.test/party.png"),
+          }),
+        }),
+      ],
+    });
+
+    await handleEmojiReact(inboxContext(), reaction);
+
+    const emojis = await listRemoteEmojiUrls(env.DB, ["remote.test"]);
+    expect(emojis.get("remote.test")?.get("party")).toBe(
+      "https://cdn.remote.test/party.png",
+    );
+
+    const view = await loadPostView(env.DB, post.post, ANONYMOUS);
+    if (view == null) throw new Error("missing view");
+    expect(view.reactionEmojis?.["party"]).toBe(
+      "https://cdn.remote.test/party.png",
+    );
   });
 });

@@ -11,7 +11,12 @@ import {
 } from "../db/tables/posts.ts";
 import { ensureRemoteActor } from "../domain/actors.ts";
 import type { Env } from "../env.ts";
-import { parseRemoteActor, parseRemoteNote } from "./parse.ts";
+import {
+  parseRemoteActor,
+  parseRemoteActorEmojis,
+  parseRemoteNote,
+} from "./parse.ts";
+import { upsertRemoteEmojis } from "../db/tables/remote-emojis.ts";
 
 /**
  * Remote object resolution and persistence.
@@ -107,7 +112,16 @@ async function persistActor(
 ): Promise<ActorRecord | null> {
   const uri = object.id?.href;
   if (uri == null) return null;
-  return await ensureRemoteActor(db, uri, now, parseRemoteActor(object));
+  const actor = await ensureRemoteActor(db, uri, now, parseRemoteActor(object));
+  if (actor?.domain != null) {
+    await upsertRemoteEmojis(
+      db,
+      actor.domain,
+      await parseRemoteActorEmojis(object),
+      now,
+    );
+  }
+  return actor;
 }
 
 async function persistNote(

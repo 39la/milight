@@ -2,7 +2,7 @@ import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
 import { batchRows, chunk, orm, type Database } from "../client.ts";
 import { summarizeReactionRows } from "../rows/reactions.ts";
-import { reactions } from "../schema.ts";
+import { actors, reactions } from "../schema.ts";
 
 /**
  * Misskey emoji reactions. One row per actor and note; a second reaction
@@ -113,6 +113,20 @@ export async function summarizeReactions(
     chunk(postIds).map((part) => selectReactions(client, part)),
   );
   return summarizeReactionRows(rows.flat(), viewerActorId);
+}
+
+/** Domains of actors that reacted to these posts, for remote emoji lookup. */
+export async function listReactionActorDomains(
+  db: D1Database,
+  postIds: string[],
+): Promise<string[]> {
+  if (postIds.length === 0) return [];
+  const rows = await orm(db)
+    .selectDistinct({ domain: actors.domain })
+    .from(reactions)
+    .innerJoin(actors, eq(actors.id, reactions.actor_id))
+    .where(inArray(reactions.post_id, postIds));
+  return rows.flatMap((row) => (row.domain == null ? [] : [row.domain]));
 }
 
 export async function listNoteReactions(

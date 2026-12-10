@@ -34,6 +34,7 @@ export function serializeUser(
   actor: ActorRecord,
   counts: MisskeyCounts,
   profile?: UserRecord | null,
+  emojis: Record<string, string> = {},
 ): MisskeyUser {
   return {
     id: actor.id,
@@ -52,7 +53,7 @@ export function serializeUser(
     isLocked: profile?.is_locked === 1,
     isSilenced: false,
     isSuspended: false,
-    emojis: {},
+    emojis,
     onlineStatus: "unknown",
     badgeRoles: [],
     createdAt: actor.created_at,
@@ -106,6 +107,8 @@ export interface NoteContext {
   repliesCount?: number;
   renote?: MisskeyNote | null;
   files?: MisskeyDriveFile[];
+  emojis?: Record<string, string>;
+  reactionEmojis?: Record<string, string>;
 }
 
 export function serializeNote(
@@ -127,8 +130,8 @@ export function serializeNote(
     reactions: context.reactions ?? {},
     reactionAcceptance: null,
     myReaction: context.myReaction ?? null,
-    reactionEmojis: {},
-    emojis: {},
+    reactionEmojis: context.reactionEmojis ?? {},
+    emojis: context.emojis ?? {},
     fileIds: (context.files ?? []).map((file) => file.id),
     files: context.files ?? [],
     replyId: post.in_reply_to_id,

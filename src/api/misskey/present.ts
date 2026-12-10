@@ -3,6 +3,7 @@ import {
   type MisskeyCounts,
 } from "../../domain/accounts.ts";
 import type { FileRecord } from "../../db/tables/files.ts";
+import type { AttachmentView } from "../../domain/views.ts";
 import type { AchievementRecord } from "../../db/tables/achievements.ts";
 import type { CredentialRecord } from "../../db/tables/passkeys.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
@@ -45,32 +46,63 @@ export function presentDriveFile(file: FileRecord): MisskeyDriveFile {
   };
 }
 
-export function presentUser(view: {
-  actor: import("../../db/tables/actors.ts").ActorRecord;
-  counts: MisskeyCounts;
-  profile?: import("../../db/tables/users.ts").UserRecord | null;
-}): MisskeyUser {
-  return serializeUser(view.actor, view.counts, view.profile);
+export function presentUser(
+  view: {
+    actor: import("../../db/tables/actors.ts").ActorRecord;
+    counts: MisskeyCounts;
+    profile?: import("../../db/tables/users.ts").UserRecord | null;
+  },
+  emojis: Record<string, string> = {},
+): MisskeyUser {
+  return serializeUser(view.actor, view.counts, view.profile, emojis);
 }
 
-export function presentUserWithoutCounts(view: {
-  actor: import("../../db/tables/actors.ts").ActorRecord;
-  profile?: import("../../db/tables/users.ts").UserRecord | null;
-}): MisskeyUser {
-  return serializeUser(view.actor, EMPTY_MISSKEY_COUNTS, view.profile);
+export function presentUserWithoutCounts(
+  view: {
+    actor: import("../../db/tables/actors.ts").ActorRecord;
+    profile?: import("../../db/tables/users.ts").UserRecord | null;
+  },
+  emojis: Record<string, string> = {},
+): MisskeyUser {
+  return serializeUser(view.actor, EMPTY_MISSKEY_COUNTS, view.profile, emojis);
+}
+
+/** Attachment embedded in a Note. Remote files have no local R2 object. */
+export function presentAttachment(file: AttachmentView): MisskeyDriveFile {
+  return {
+    id: file.id,
+    createdAt: file.createdAt,
+    name: file.name,
+    type: file.type,
+    md5: "",
+    size: 0,
+    isSensitive: file.isSensitive,
+    blurhash: null,
+    properties:
+      file.width == null || file.height == null
+        ? {}
+        : { width: file.width, height: file.height },
+    url: file.url,
+    thumbnailUrl: file.url,
+    comment: null,
+    folderId: null,
+    userId: file.userId ?? "",
+  };
 }
 
 export function presentNote(view: PostView): MisskeyNote {
   return serializeNote(
     view.post,
-    presentUserWithoutCounts({ actor: view.actor }),
+    presentUserWithoutCounts({ actor: view.actor }, view.actorEmojis),
     {
       reactionCount: view.reactions.count,
       reactions: view.reactions.byEmoji,
       myReaction: view.reactions.myReaction,
       renoteCount: view.counts.reblogs,
       repliesCount: view.counts.replies,
-      files: view.files.map(presentDriveFile),
+      files: view.files.map(presentAttachment),
+      emojis: view.emojis,
+      reactionEmojis: view.reactionEmojis,
       renote:
         view.renote == null
           ? null

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { loadAccountCounts } from "../../domain/accounts.ts";
+import { loadActorEmojis } from "../../domain/views.ts";
 import { mastodonError } from "../../api/mastodon/errors.ts";
 import { presentAccount } from "../../api/mastodon/present.ts";
 import {
@@ -55,6 +56,7 @@ async function resolveAccount(
 ): Promise<{
   actor: ActorRecord;
   counts: Awaited<ReturnType<typeof loadAccountCounts>>;
+  emojis: Record<string, string>;
 } | null> {
   let actor: ActorRecord | null = await findActorById(db, idOrUsername);
   if (actor == null) {
@@ -64,7 +66,11 @@ async function resolveAccount(
     }
   }
   if (actor == null) return null;
-  return { actor, counts: await loadAccountCounts(db, actor.id) };
+  return {
+    actor,
+    counts: await loadAccountCounts(db, actor.id),
+    emojis: await loadActorEmojis(db, actor),
+  };
 }
 
 accountsRoutes.get("/verify_credentials", async (c) => {
@@ -83,7 +89,11 @@ accountsRoutes.get("/verify_credentials", async (c) => {
   const actor = await ensureLocalActor(c.env.DB, session.user, origin);
   return c.json({
     ...presentAccount(
-      { actor, counts: await loadAccountCounts(c.env.DB, actor.id) },
+      {
+        actor,
+        counts: await loadAccountCounts(c.env.DB, actor.id),
+        emojis: await loadActorEmojis(c.env.DB, actor),
+      },
       origin,
     ),
     source: serializeCredentialSource(actor),
@@ -115,7 +125,11 @@ accountsRoutes.get("/lookup", async (c) => {
     }
     return c.json(
       presentAccount(
-        { actor: remote, counts: await loadAccountCounts(c.env.DB, remote.id) },
+        {
+          actor: remote,
+          counts: await loadAccountCounts(c.env.DB, remote.id),
+          emojis: await loadActorEmojis(c.env.DB, remote),
+        },
         origin,
       ),
     );
@@ -131,7 +145,11 @@ accountsRoutes.get("/lookup", async (c) => {
 
   return c.json(
     presentAccount(
-      { actor, counts: await loadAccountCounts(c.env.DB, actor.id) },
+      {
+        actor,
+        counts: await loadAccountCounts(c.env.DB, actor.id),
+        emojis: await loadActorEmojis(c.env.DB, actor),
+      },
       origin,
     ),
   );
@@ -194,7 +212,11 @@ accountsRoutes.patch("/update_credentials", async (c) => {
     return mastodonError(c, "internal_error", "failed to update", 500);
   return c.json(
     presentAccount(
-      { actor, counts: await loadAccountCounts(c.env.DB, actor.id) },
+      {
+        actor,
+        counts: await loadAccountCounts(c.env.DB, actor.id),
+        emojis: await loadActorEmojis(c.env.DB, actor),
+      },
       auth.origin,
     ),
   );

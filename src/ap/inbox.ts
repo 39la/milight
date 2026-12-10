@@ -65,7 +65,15 @@ import {
 } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { ensureLocalActor, ensureRemoteActor } from "../domain/actors.ts";
-import { activityType, parseRemoteActor, parseRemoteNote } from "./parse.ts";
+import {
+  activityType,
+  parseRemoteActor,
+  parseRemoteActorEmojis,
+  parseRemoteEmojis,
+  parseRemoteNote,
+} from "./parse.ts";
+import { replacePostAttachments } from "../db/tables/post-attachments.ts";
+import { upsertRemoteEmojis } from "../db/tables/remote-emojis.ts";
 
 type Inbox = InboxContext<Env>;
 
@@ -148,6 +156,14 @@ export async function handleFollow(ctx: Inbox, follow: Follow): Promise<void> {
     remoteActor != null ? parseRemoteActor(remoteActor) : undefined,
   );
   if (remote == null) return;
+  if (remoteActor != null && remote.domain != null) {
+    await upsertRemoteEmojis(
+      ctx.data.DB,
+      remote.domain,
+      await parseRemoteActorEmojis(remoteActor),
+      now,
+    );
+  }
 
   await upsertFollow(ctx.data.DB, {
     id: ulid(),
@@ -375,6 +391,15 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
     updated_at: now,
   });
 
+  await replacePostAttachments(ctx.data.DB, post.id, note.attachments);
+  if (remote.domain != null) {
+    await upsertRemoteEmojis(ctx.data.DB, remote.domain, note.emojis, now);
+    if (remoteActor != null) {
+      const actorEmojis = await parseRemoteActorEmojis(remoteActor);
+      await upsertRemoteEmojis(ctx.data.DB, remote.domain, actorEmojis, now);
+    }
+  }
+
   try {
     await notifyRemoteNote(ctx, post, remote, note);
   } catch (error) {
@@ -413,12 +438,22 @@ async function remoteActorFor(
   const existing = await findActorByUri(ctx.data.DB, uri);
   if (existing != null) return existing;
   const actor = await lookupActor(ctx, uri);
-  return await ensureRemoteActor(
+  const now = new Date().toISOString();
+  const remote = await ensureRemoteActor(
     ctx.data.DB,
     uri,
-    new Date().toISOString(),
+    now,
     actor != null ? parseRemoteActor(actor) : undefined,
   );
+  if (remote?.domain != null && actor != null) {
+    await upsertRemoteEmojis(
+      ctx.data.DB,
+      remote.domain,
+      await parseRemoteActorEmojis(actor),
+      now,
+    );
+  }
+  return remote;
 }
 
 /** Notifies the local author of a post about a remote interaction. */
@@ -514,6 +549,14 @@ export async function handleEmojiReact(
     uri: activityUri(react, ctx.origin),
     createdAt: new Date().toISOString(),
   });
+  if (actor.domain != null) {
+    await upsertRemoteEmojis(
+      ctx.data.DB,
+      actor.domain,
+      await parseRemoteEmojis(react),
+      new Date().toISOString(),
+    );
+  }
   if (existing?.reaction !== reaction) {
     await notifyPostAuthor(ctx, post, actor, "reaction", reaction);
   }
@@ -533,12 +576,24 @@ export async function handleUpdate(ctx: Inbox, update: Update): Promise<void> {
   const post = await findPostByUri(ctx.data.DB, objectUri);
   if (sender == null || post == null || post.actor_id !== sender.id) return;
 
-  await updateRemotePost(ctx.data.DB, objectUri, {
-    content_html: object.content?.toString() ?? post.content_html,
-    summary: object.summary?.toString() ?? null,
-    sensitive: object.sensitive ? 1 : 0,
-    updated_at: new Date().toISOString(),
+  const now = new Date().toISOString();
+  const note = await parseRemoteNote(object, {
+    actorUri: senderUri,
+    followersUri: sender.followers_url,
+    now,
   });
+  if (note == null) return;
+
+  await updateRemotePost(ctx.data.DB, objectUri, {
+    content_html: note.contentHtml,
+    summary: note.summary,
+    sensitive: note.sensitive ? 1 : 0,
+    updated_at: now,
+  });
+  await replacePostAttachments(ctx.data.DB, post.id, note.attachments);
+  if (sender.domain != null) {
+    await upsertRemoteEmojis(ctx.data.DB, sender.domain, note.emojis, now);
+  }
 }
 
 export async function handleReject(ctx: Inbox, reject: Reject): Promise<void> {

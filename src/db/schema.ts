@@ -447,6 +447,49 @@ export const post_tags = sqliteTable(
   ],
 );
 
+/**
+ * Attachments received from a remote Note. Local uploads live in `note_files`
+ * and R2; remote media is only referenced by URL.
+ */
+export const post_attachments = sqliteTable(
+  "post_attachments",
+  {
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    url: text("url").notNull(),
+    media_type: text("media_type").notNull(),
+    name: text("name").notNull().default(""),
+    width: integer("width"),
+    height: integer("height"),
+    blurhash: text("blurhash"),
+    is_sensitive: integer("is_sensitive").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.post_id, table.position] }),
+    index("idx_post_attachments_post").on(table.post_id, table.position),
+  ],
+);
+
+/**
+ * Custom emoji discovered in remote Actor / Note / EmojiReact tags, keyed by
+ * the origin domain and shortcode.
+ */
+export const remote_emojis = sqliteTable(
+  "remote_emojis",
+  {
+    domain: text("domain").notNull(),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.domain, table.name] }),
+    index("idx_remote_emojis_domain").on(table.domain),
+  ],
+);
+
 /** Mastodon notifications for local users. */
 export const notifications = sqliteTable(
   "notifications",

@@ -52,7 +52,7 @@ import {
   presentRelation,
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
-import { loadRelationship } from "../../domain/views.ts";
+import { loadActorEmojis, loadRelationship } from "../../domain/views.ts";
 import {
   optionalActor,
   optionalActorId,
@@ -123,6 +123,7 @@ userRoutes.post("/users/show", async (c) => {
         actor,
         await loadMisskeyCounts(c.env.DB, actor.id),
         null,
+        await loadActorEmojis(c.env.DB, actor),
       );
     }
   }

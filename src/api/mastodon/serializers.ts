@@ -1,5 +1,6 @@
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
+import type { AttachmentView } from "../../domain/views.ts";
 
 export interface MastodonAccount {
   id: string;
@@ -38,6 +39,7 @@ export function serializeAccount(
   actor: ActorRecord,
   origin: string,
   counts: AccountCounts,
+  emojis: Record<string, string> = {},
 ): MastodonAccount {
   const local = actor.domain == null;
   const username = actor.preferred_username;
@@ -65,7 +67,7 @@ export function serializeAccount(
     statuses_count: counts.statuses,
     last_status_at: counts.lastStatusAt?.slice(0, 10) ?? null,
     noindex: false,
-    emojis: [],
+    emojis: serializeEmojis(emojis),
     roles: [],
     fields: [],
   };
@@ -106,6 +108,45 @@ export interface SerializeStatusOptions {
   tags?: Array<{ name: string; url: string }>;
   /** Author of the parent post, when this is a reply. */
   replyToActorId?: string | null;
+  files?: AttachmentView[];
+  emojis?: Record<string, string>;
+}
+
+function mediaType(file: AttachmentView): string {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("audio/")) return "audio";
+  return "unknown";
+}
+
+function serializeMediaAttachment(
+  file: AttachmentView,
+): Record<string, unknown> {
+  return {
+    id: file.id,
+    type: mediaType(file),
+    url: file.url,
+    preview_url: file.url,
+    remote_url: file.remote ? file.url : null,
+    text_url: null,
+    meta:
+      file.width == null || file.height == null
+        ? {}
+        : { original: { width: file.width, height: file.height } },
+    description: file.name === "" ? null : file.name,
+    blurhash: null,
+  };
+}
+
+function serializeEmojis(
+  emojis: Record<string, string> = {},
+): Array<Record<string, unknown>> {
+  return Object.entries(emojis).map(([shortcode, url]) => ({
+    shortcode,
+    url,
+    static_url: url,
+    visible_in_picker: false,
+  }));
 }
 
 const EMPTY_COUNTS: StatusCounts = { replies: 0, reblogs: 0, favourites: 0 };
@@ -146,10 +187,10 @@ export function serializeStatus(
     text: post.content_source,
     reblog: null,
     account,
-    media_attachments: [],
+    media_attachments: (options.files ?? []).map(serializeMediaAttachment),
     mentions: [],
     tags: options.tags ?? [],
-    emojis: [],
+    emojis: serializeEmojis(options.emojis),
     favourited: viewer.favourited,
     reblogged: viewer.reblogged,
     bookmarked: viewer.bookmarked,

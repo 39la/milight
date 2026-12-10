@@ -30,7 +30,7 @@ export function presentAccount(
   view: AccountView,
   origin: string,
 ): MastodonAccount {
-  return serializeAccount(view.actor, origin, view.counts);
+  return serializeAccount(view.actor, origin, view.counts, view.emojis ?? {});
 }
 
 export function presentStatus(
@@ -49,6 +49,8 @@ export function presentStatus(
         name: tag,
         url: `${origin}/tags/${encodeURIComponent(tag)}`,
       })),
+      files: view.files,
+      emojis: view.emojis,
     },
   );
 }

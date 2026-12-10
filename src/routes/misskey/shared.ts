@@ -59,8 +59,9 @@ export async function mePayload(
     : await loadMeExtras(c.env.DB, user);
   const { achievements, credentials } = extras;
   const loggedInDays = Math.max(1, extras.loggedInDays);
+  const actorEmojis = await loadActorEmojis(c.env.DB, actor);
   return presentMe(
-    serializeUser(actor, counts, user),
+    serializeUser(actor, counts, user, actorEmojis),
     user.is_admin === 1,
     achievements,
     memo,
@@ -124,7 +125,12 @@ export async function resolveUser(
   const counts = await loadMisskeyCounts(db, actor.id);
   const profile =
     actor.user_id == null ? null : await findUserById(db, actor.user_id);
-  return serializeUser(actor, counts, profile);
+  return serializeUser(
+    actor,
+    counts,
+    profile,
+    await loadActorEmojis(db, actor),
+  );
 }
 
 export async function loadStats(db: D1Database) {
@@ -142,6 +148,7 @@ import {
   presentUser,
 } from "../../api/misskey/present.ts";
 import {
+  loadActorEmojis,
   loadMisskeyUserViews,
   loadNotificationViews,
   loadPostViews,

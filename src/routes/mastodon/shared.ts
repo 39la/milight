@@ -12,6 +12,7 @@ import { findActorsByIds } from "../../db/tables/actors.ts";
 import {
   ANONYMOUS,
   accountViewWithoutCounts,
+  loadActorEmojiMaps,
   loadAccountView,
   loadAccountViews,
   loadPostView,
@@ -156,11 +157,17 @@ export async function presentAccounts(
 ) {
   const actors = await findActorsByIds(db, actorIds);
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
+  const emojiMaps = await loadActorEmojiMaps(db, actors);
   return actorIds.flatMap((id) => {
     const actor = byId.get(id);
     return actor == null
       ? []
-      : [presentAccount(accountViewWithoutCounts(actor), origin)];
+      : [
+          presentAccount(
+            accountViewWithoutCounts(actor, emojiMaps.get(actor.id)),
+            origin,
+          ),
+        ];
   });
 }
 

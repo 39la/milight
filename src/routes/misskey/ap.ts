@@ -11,6 +11,7 @@ import {
   type ActorRecord,
 } from "../../db/tables/actors.ts";
 import { findPostByUri } from "../../db/tables/posts.ts";
+import { loadActorEmojis } from "../../domain/views.ts";
 import { canViewPost } from "../../domain/visibility.ts";
 import { apUriSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson } from "../../api/misskey/validator.ts";
@@ -29,7 +30,12 @@ async function presentActor(
 ) {
   return c.json({
     type: "User",
-    object: serializeUser(actor, await loadMisskeyCounts(c.env.DB, actor.id)),
+    object: serializeUser(
+      actor,
+      await loadMisskeyCounts(c.env.DB, actor.id),
+      null,
+      await loadActorEmojis(c.env.DB, actor),
+    ),
   });
 }
 

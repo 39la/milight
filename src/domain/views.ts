@@ -2,11 +2,19 @@ import type { ActorRecord } from "../db/tables/actors.ts";
 import { findActorsByIds } from "../db/tables/actors.ts";
 import {
   listNoteReactions,
+  listReactionActorDomains,
   type ReactionSummary,
 } from "../db/tables/emoji-reactions.ts";
 import type { NotificationRecord } from "../db/tables/notifications.ts";
 import { findPostsByIds, type PostRecord } from "../db/tables/posts.ts";
 import type { FileRecord } from "../db/tables/files.ts";
+import {
+  listPostAttachments,
+  type PostAttachmentRecord,
+} from "../db/tables/post-attachments.ts";
+import { listRemoteEmojiUrls } from "../db/tables/remote-emojis.ts";
+import { listCustomEmojis } from "../db/tables/emojis.ts";
+import { htmlToText } from "../lib/html.ts";
 import { loadPostViewRelations } from "../db/read-models/post-page.ts";
 import { findFollowBetween } from "../db/tables/follows.ts";
 import { hasRelation } from "../db/tables/relations.ts";
@@ -38,6 +46,8 @@ export const ANONYMOUS: ViewerRef = { userId: null, actorId: null };
 export interface AccountView {
   actor: ActorRecord;
   counts: AccountCounts;
+  /** Custom emoji used by the profile: shortcode → URL. */
+  emojis?: Record<string, string>;
 }
 
 export interface PostCounts {
@@ -52,6 +62,21 @@ export interface PostViewerState {
   bookmarked: boolean;
 }
 
+/** Local R2 upload or remote URL attachment, in attachment order. */
+export interface AttachmentView {
+  id: string;
+  url: string;
+  type: string;
+  name: string;
+  width: number | null;
+  height: number | null;
+  isSensitive: boolean;
+  createdAt: string;
+  /** Local user or actor id; remote attachments use the note author. */
+  userId: string | null;
+  remote: boolean;
+}
+
 export interface PostView {
   post: PostRecord;
   actor: ActorRecord;
@@ -63,8 +88,62 @@ export interface PostView {
   viewer: PostViewerState;
   tags: string[];
   reactions: ReactionSummary;
-  /** Attached drive files, in attachment order. */
-  files: FileRecord[];
+  /** Attached files (local uploads and remote URLs), in order. */
+  files: AttachmentView[];
+  /** Custom emoji used in the note: shortcode → URL. */
+  emojis?: Record<string, string>;
+  /** Custom emoji used by reactions: shortcode → URL. */
+  reactionEmojis: Record<string, string>;
+  /** Custom emoji advertised by the author. */
+  actorEmojis: Record<string, string>;
+}
+
+function localAttachment(file: FileRecord): AttachmentView {
+  return {
+    id: file.id,
+    url: file.url,
+    type: file.type,
+    name: file.name,
+    width: file.width,
+    height: file.height,
+    isSensitive: file.is_sensitive === 1,
+    createdAt: file.created_at,
+    userId: file.user_id,
+    remote: false,
+  };
+}
+
+function remoteAttachment(
+  row: PostAttachmentRecord,
+  post: PostRecord,
+  actorId: string,
+): AttachmentView {
+  return {
+    id: `remote-${post.id}-${row.position}`,
+    url: row.url,
+    type: row.media_type,
+    name: row.name,
+    width: row.width,
+    height: row.height,
+    isSensitive: row.is_sensitive === 1,
+    createdAt: post.published_at,
+    userId: actorId,
+    remote: true,
+  };
+}
+
+const EMOJI_PATTERN = /:([A-Za-z0-9_+-]+):/g;
+
+function textUsesEmoji(text: string): boolean {
+  return /:[A-Za-z0-9_+-]+:/.test(text);
+}
+
+function usedEmojiNames(text: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of text.matchAll(EMOJI_PATTERN)) {
+    if (match[1] != null) names.add(match[1]);
+  }
+  return names;
 }
 
 export interface NotificationView {
@@ -105,8 +184,50 @@ export function newPostView(
     viewer: { favourited: false, reblogged: false, bookmarked: false },
     tags: options.tags ?? [],
     reactions: NO_REACTIONS,
-    files: options.files ?? [],
+    files: (options.files ?? []).map((file) => localAttachment(file)),
+    emojis: {},
+    reactionEmojis: {},
+    actorEmojis: {},
   };
+}
+
+function emojiMapFor(
+  post: PostRecord,
+  actor: ActorRecord,
+  local: Map<string, string>,
+  remote: Map<string, Map<string, string>>,
+): Record<string, string> {
+  const names = usedEmojiNames(
+    post.content_source ?? htmlToText(post.content_html),
+  );
+  const result: Record<string, string> = {};
+  const remoteMap = actor.domain == null ? null : remote.get(actor.domain);
+  for (const name of names) {
+    const url = local.get(name) ?? remoteMap?.get(name);
+    if (url != null) result[name] = url;
+  }
+  return result;
+}
+
+function reactionEmojiMap(
+  reactions: ReactionSummary,
+  local: Map<string, string>,
+  remote: Map<string, Map<string, string>>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const reaction of Object.keys(reactions.byEmoji)) {
+    if (!reaction.startsWith(":") || !reaction.endsWith(":")) continue;
+    const name = reaction.slice(1, -1);
+    let url = local.get(name);
+    if (url == null) {
+      for (const map of remote.values()) {
+        url = map.get(name);
+        if (url != null) break;
+      }
+    }
+    if (url != null) result[name] = url;
+  }
+  return result;
 }
 
 export async function loadPostViews(
@@ -143,6 +264,46 @@ export async function loadPostViews(
     ...new Set([...relations.renotes.values()].map((post) => post.actor_id)),
   ].filter((id) => !actorIds.includes(id));
   const renoteActors = await findActorsByIds(db, renoteActorIds);
+
+  const baseDomains = [
+    ...new Set(
+      [...relations.actors, ...renoteActors].flatMap((actor) =>
+        actor.domain == null ? [] : [actor.domain],
+      ),
+    ),
+  ];
+  const needsReactionEmoji = posts.some((post) =>
+    Object.keys(relations.reactions.get(post.id)?.byEmoji ?? {}).some(
+      (reaction) => reaction.startsWith(":") && reaction.endsWith(":"),
+    ),
+  );
+  const reactionDomains = needsReactionEmoji
+    ? await listReactionActorDomains(db, postIds)
+    : [];
+  const remoteDomains = [...new Set([...baseDomains, ...reactionDomains])];
+  const hasRemotePosts = posts.some((post) => post.is_local === 0);
+  const needsLocalEmoji =
+    posts.some((post) =>
+      textUsesEmoji(post.content_source ?? htmlToText(post.content_html)),
+    ) ||
+    posts.some((post) =>
+      Object.keys(relations.reactions.get(post.id)?.byEmoji ?? {}).some(
+        (reaction) => reaction.startsWith(":") && reaction.endsWith(":"),
+      ),
+    );
+  const [remoteAttachments, remoteEmojiByDomain, localEmojis] =
+    await Promise.all([
+      hasRemotePosts
+        ? listPostAttachments(db, postIds)
+        : Promise.resolve(new Map<string, PostAttachmentRecord[]>()),
+      remoteDomains.length === 0
+        ? Promise.resolve(new Map<string, Map<string, string>>())
+        : listRemoteEmojiUrls(db, remoteDomains),
+      needsLocalEmoji ? listCustomEmojis(db) : Promise.resolve([]),
+    ]);
+  const localEmojiByCode = new Map(
+    localEmojis.map((emoji) => [emoji.name, emoji.url]),
+  );
 
   const actorsById = new Map(
     [...relations.actors, ...renoteActors].map((actor) => [actor.id, actor]),
@@ -186,7 +347,26 @@ export async function loadPostViews(
         },
         tags: relations.tags.get(post.id) ?? [],
         reactions: relations.reactions.get(post.id) ?? NO_REACTIONS,
-        files: relations.files.get(post.id) ?? [],
+        files: [
+          ...(relations.files.get(post.id) ?? []).map((file) =>
+            localAttachment(file),
+          ),
+          ...(remoteAttachments.get(post.id) ?? []).map((row) =>
+            remoteAttachment(row, post, actor.id),
+          ),
+        ],
+        emojis: emojiMapFor(post, actor, localEmojiByCode, remoteEmojiByDomain),
+        reactionEmojis: reactionEmojiMap(
+          relations.reactions.get(post.id) ?? NO_REACTIONS,
+          localEmojiByCode,
+          remoteEmojiByDomain,
+        ),
+        actorEmojis: Object.fromEntries(
+          (actor.domain == null
+            ? []
+            : (remoteEmojiByDomain.get(actor.domain) ?? [])
+          ).entries(),
+        ),
       },
     ];
   });
@@ -208,7 +388,8 @@ export async function loadAccountView(
 ): Promise<AccountView | null> {
   const [actor] = await findActorsByIds(db, [actorId]);
   if (actor == null) return null;
-  return { actor, counts: await loadAccountCounts(db, actorId) };
+  const emojis = (await loadActorEmojiMaps(db, [actor])).get(actor.id) ?? {};
+  return { actor, counts: await loadAccountCounts(db, actorId), emojis };
 }
 
 /** Accounts in the requested order; unknown ids are dropped. */
@@ -219,18 +400,72 @@ export async function loadAccountViews(
   const actors = await findActorsByIds(db, actorIds);
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
   const stats = await loadAccountStatsForActors(db, actorIds);
+  const emojiMaps = await loadActorEmojiMaps(db, actors);
   const views: AccountView[] = [];
   for (const id of actorIds) {
     const actor = byId.get(id);
     if (actor == null) continue;
-    views.push({ actor, counts: stats.get(actor.id) ?? EMPTY_ACCOUNT_COUNTS });
+    views.push({
+      actor,
+      counts: stats.get(actor.id) ?? EMPTY_ACCOUNT_COUNTS,
+      emojis: emojiMaps.get(actor.id) ?? {},
+    });
   }
   return views;
 }
 
+/** Custom emoji used by one actor's profile. */
+export async function loadActorEmojis(
+  db: D1Database,
+  actor: ActorRecord,
+): Promise<Record<string, string>> {
+  return (await loadActorEmojiMaps(db, [actor])).get(actor.id) ?? {};
+}
+
+/** Custom emoji used by each actor's profile: actor id → shortcode → URL. */
+export async function loadActorEmojiMaps(
+  db: D1Database,
+  actors: ActorRecord[],
+): Promise<Map<string, Record<string, string>>> {
+  if (actors.length === 0) return new Map();
+  const localActors = actors.filter(
+    (actor) =>
+      actor.domain == null &&
+      (textUsesEmoji(actor.name) || textUsesEmoji(actor.summary)),
+  );
+  const domains = [
+    ...new Set(
+      actors.flatMap((actor) => (actor.domain == null ? [] : [actor.domain])),
+    ),
+  ];
+  const [remoteByDomain, localEmojis] = await Promise.all([
+    domains.length === 0
+      ? Promise.resolve(new Map<string, Map<string, string>>())
+      : listRemoteEmojiUrls(db, domains),
+    localActors.length === 0 ? Promise.resolve([]) : listCustomEmojis(db),
+  ]);
+  const localMap: Record<string, string> = Object.fromEntries(
+    localEmojis.map((emoji) => [emoji.name, emoji.url]),
+  );
+
+  const result = new Map<string, Record<string, string>>();
+  for (const actor of actors) {
+    result.set(
+      actor.id,
+      actor.domain == null
+        ? localMap
+        : Object.fromEntries(remoteByDomain.get(actor.domain) ?? []),
+    );
+  }
+  return result;
+}
+
 /** Accounts using the empty counts, for statuses embedded in pages. */
-export function accountViewWithoutCounts(actor: ActorRecord): AccountView {
-  return { actor, counts: EMPTY_ACCOUNT_COUNTS };
+export function accountViewWithoutCounts(
+  actor: ActorRecord,
+  emojis: Record<string, string> = {},
+): AccountView {
+  return { actor, counts: EMPTY_ACCOUNT_COUNTS, emojis };
 }
 
 export async function loadNotificationViews(
