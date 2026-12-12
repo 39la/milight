@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { ulid } from "ulid";
-import type { Actor, Note, Object as APObject } from "@fedify/vocab";
+import {
+  Note,
+  Question,
+  type Actor,
+  type Object as APObject,
+} from "@fedify/vocab";
 
 import { findActorByUri, type ActorRecord } from "../db/tables/actors.ts";
 import {
@@ -131,7 +136,7 @@ async function persistActor(
 
 async function persistNote(
   db: D1Database,
-  object: Note,
+  object: Note | Question,
   lookup: RemoteLookup,
   vocab: typeof import("@fedify/vocab"),
   now: string,
@@ -158,6 +163,9 @@ async function persistNote(
   const existing = await findPostByUri(db, uri);
   if (existing != null) return { type: "note", actor, post: existing };
 
+  if (!(object instanceof Note) && !(object instanceof Question)) {
+    return null;
+  }
   const note = await parseRemoteNote(object, {
     actorUri,
     followersUri: actor.followers_url,
@@ -172,12 +180,13 @@ async function persistNote(
       actor_id: actor.id,
       uri: note.uri,
       url: note.url,
-      type: "Note",
+      type: object instanceof Question ? "Question" : "Note",
       content_html: note.contentHtml,
       content_source: null,
       summary: note.summary,
       sensitive: note.sensitive ? 1 : 0,
       visibility: note.visibility,
+      poll: note.poll,
       language: null,
       published_at: note.publishedAt,
       in_reply_to_uri: note.inReplyToUri,

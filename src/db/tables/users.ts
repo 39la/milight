@@ -97,6 +97,7 @@ export interface UserProfileUpdate {
   followingVisibility?: "public" | "followers" | "private";
   followersVisibility?: "public" | "followers" | "private";
   publicReactions?: boolean;
+  alsoKnownAs?: string[];
   memo?: string | null;
   followedMessage?: string | null;
   notificationRecieveConfig?: NotificationRecieveConfig;
@@ -153,6 +154,9 @@ export async function updateUserProfile(
   }
   if (values.publicReactions !== undefined) {
     set.public_reactions = values.publicReactions ? 1 : 0;
+  }
+  if (values.alsoKnownAs !== undefined) {
+    set.also_known_as = values.alsoKnownAs;
   }
   if (values.memo !== undefined) set.memo = values.memo;
   if (values.followedMessage !== undefined) {

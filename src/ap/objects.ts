@@ -8,6 +8,7 @@ import {
   Image,
   Mention,
   Note,
+  Question,
   PUBLIC_COLLECTION,
   Tombstone,
   Undo,
@@ -116,6 +117,78 @@ export function postToNote(
   });
 }
 
+export function postToObject(
+  post: PostRecord,
+  actor: ActorRecord,
+  origin: string,
+  noteTags: readonly NoteTag[] = [],
+  noteAttachments: readonly NoteAttachment[] = [],
+  quoteUri: string | null = null,
+  audience: Audience = postAudience(post, actor, origin),
+): Note | Question {
+  if (post.poll == null) {
+    return postToNote(
+      post,
+      actor,
+      origin,
+      noteTags,
+      noteAttachments,
+      quoteUri,
+      audience,
+    );
+  }
+  const choices = post.poll.choices.map((text) => new Note({ name: text }));
+  return new Question({
+    id: new URL(post.uri),
+    attribution: new URL(actorUri(actor, origin)),
+    content: post.content_html,
+    summary: post.summary,
+    sensitive: post.sensitive === 1,
+    url: new URL(post.url ?? post.uri),
+    published: Temporal.Instant.from(post.published_at),
+    updated: post.edited_at ? Temporal.Instant.from(post.edited_at) : null,
+    replyTarget:
+      post.in_reply_to_uri == null ? null : new URL(post.in_reply_to_uri),
+    quote: quoteUri == null ? null : new URL(quoteUri),
+    quoteUrl: quoteUri == null ? null : new URL(quoteUri),
+    endTime:
+      post.poll.expiresAt == null
+        ? null
+        : Temporal.Instant.from(new Date(post.poll.expiresAt).toISOString()),
+    exclusiveOptions: post.poll.multiple ? [] : choices,
+    inclusiveOptions: post.poll.multiple ? choices : [],
+    attachments: noteAttachments.map((file) => {
+      const values = {
+        url: new URL(file.url),
+        mediaType: file.mediaType,
+        name: file.name,
+        width: file.width,
+        height: file.height,
+      };
+      return file.mediaType.startsWith("image/")
+        ? new Image(values)
+        : new Document(values);
+    }),
+    tags: noteTags.map((tag) => {
+      if (tag.kind === "mention") {
+        return new Mention({ href: new URL(tag.href), name: tag.name });
+      }
+      if (tag.kind === "emoji") {
+        return new Emoji({
+          name: tag.name,
+          icon:
+            tag.iconUrl == null
+              ? null
+              : new Image({ url: new URL(tag.iconUrl) }),
+        });
+      }
+      return new Hashtag({ href: new URL(tag.href), name: tag.name });
+    }),
+    to: audience.to,
+    cc: audience.cc ?? null,
+  });
+}
+
 export function postToCreate(
   post: PostRecord,
   actor: ActorRecord,
@@ -128,7 +201,7 @@ export function postToCreate(
   return new Create({
     id: new URL(`${actorUri(actor, origin)}/activities/${post.id}`),
     actor: new URL(actorUri(actor, origin)),
-    object: postToNote(
+    object: postToObject(
       post,
       actor,
       origin,

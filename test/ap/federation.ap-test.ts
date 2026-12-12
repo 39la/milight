@@ -11,6 +11,7 @@ import {
   Note,
   Person,
   PUBLIC_COLLECTION,
+  Question,
 } from "@fedify/vocab";
 
 import { app } from "../../src/app.ts";
@@ -19,6 +20,7 @@ import {
   emojiReactActivity,
   postAudience,
   postToAnnounce,
+  postToObject,
   postToNote,
   undoEmojiReactActivity,
 } from "../../src/ap/objects.ts";
@@ -1046,5 +1048,61 @@ describe("inbound attachments and emoji", () => {
     expect(view.reactionEmojis?.["party"]).toBe(
       "https://cdn.remote.test/party.png",
     );
+  });
+});
+
+describe("ActivityPub polls", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("serializes a poll as a Question", async () => {
+    const question = postToObject(
+      post({
+        poll: {
+          choices: ["one", "two"],
+          multiple: false,
+          expiresAt: Date.parse("2027-01-01T00:00:00.000Z"),
+        },
+      }),
+      actor(),
+      ORIGIN,
+    );
+    expect(question).toBeInstanceOf(Question);
+    if (!(question instanceof Question)) throw new Error("not a Question");
+    const choices: string[] = [];
+    for await (const choice of question.getExclusiveOptions()) {
+      choices.push(choice.name?.toString() ?? "");
+    }
+    expect(choices).toEqual(["one", "two"]);
+    expect(question.endTime?.toString()).toBe("2027-01-01T00:00:00Z");
+  });
+
+  it("stores an inbound Question with its poll", async () => {
+    const alice = await seedRemote("alice");
+    const uri = "https://remote.test/users/alice/statuses/question";
+    const actorUrl = new URL(alice.uri!);
+    const question = new Question({
+      id: new URL(uri),
+      attribution: actorUrl,
+      content: "poll",
+      exclusiveOptions: [new Note({ name: "one" }), new Note({ name: "two" })],
+      endTime: Temporal.Instant.from("2027-01-01T00:00:00.000Z"),
+    });
+    const create = new Create({
+      id: new URL(`${alice.uri}/activities/create-question`),
+      actor: actorUrl,
+      object: question,
+    });
+
+    await handleCreate(inboxContext(), create);
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.type).toBe("Question");
+    expect(stored?.poll).toEqual({
+      choices: ["one", "two"],
+      multiple: false,
+      expiresAt: Date.parse("2027-01-01T00:00:00.000Z"),
+    });
   });
 });

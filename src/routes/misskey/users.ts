@@ -378,6 +378,44 @@ async function iPayload(
   return await mePayload(c, profile, null, session.actor);
 }
 
+async function resolveAlsoKnownAs(
+  c: Context<AppEnv>,
+  values: readonly string[],
+  selfActorId: string,
+  origin: string,
+): Promise<string[] | Response> {
+  const localHost = new URL(origin).host.toLowerCase();
+  const ids = new Set<string>();
+  for (const value of values) {
+    const text = value.replace(/^@/, "");
+    const at = text.lastIndexOf("@");
+    const username = at > 0 ? text.slice(0, at) : text;
+    const host = at > 0 ? text.slice(at + 1).toLowerCase() : null;
+    let actor: import("../../db/tables/actors.ts").ActorRecord | null = null;
+    if (host == null || host === localHost) {
+      const user = await findUserByUsername(c.env.DB, username);
+      actor =
+        user == null ? null : await ensureLocalActor(c.env.DB, user, origin);
+    } else {
+      const { resolveRemoteActorByAcct } = await import("../../ap/resolve.ts");
+      actor = await resolveRemoteActorByAcct(c.env, origin, username, host);
+    }
+    if (actor == null) {
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    }
+    if (actor.id === selfActorId) {
+      return misskeyError(
+        c,
+        "FORBIDDEN_TO_SET_YOURSELF",
+        "You cannot set yourself as your own alias.",
+        400,
+      );
+    }
+    ids.add(actor.id);
+  }
+  return [...ids].slice(0, 10);
+}
+
 userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
   const params = await readParams(c);
   const session = await requireAuth(c, params);
@@ -387,6 +425,8 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
 
   const input = c.req.valid("json");
   const now = new Date().toISOString();
+  const origin = resolveOrigin(c.env, c.req.raw);
+  const selfActor = await ensureLocalActor(c.env.DB, session.user, origin);
 
   const update: import("../../db/tables/users.ts").UserProfileUpdate = { now };
   if (input.name !== undefined) update.displayName = input.name ?? "";
@@ -420,6 +460,27 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
   }
   if (input.publicReactions !== undefined) {
     update.publicReactions = input.publicReactions;
+  }
+  if (
+    input.avatarDecorations !== undefined &&
+    input.avatarDecorations.length > 0
+  ) {
+    return misskeyError(
+      c,
+      "RESTRICTED_BY_ROLE",
+      "This feature is restricted by your role.",
+      403,
+    );
+  }
+  if (input.alsoKnownAs !== undefined) {
+    const resolved = await resolveAlsoKnownAs(
+      c,
+      input.alsoKnownAs,
+      selfActor.id,
+      origin,
+    );
+    if (resolved instanceof Response) return resolved;
+    update.alsoKnownAs = resolved;
   }
   if (input.followedMessage !== undefined) {
     update.followedMessage = input.followedMessage;
@@ -490,8 +551,7 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
   }
 
   await updateUserProfile(c.env.DB, session.user.id, update);
-  const origin = resolveOrigin(c.env, c.req.raw);
-  const actor = await ensureLocalActor(c.env.DB, session.user, origin);
+  const actor = selfActor;
   await updateActorProfile(c.env.DB, actor.id, {
     name: input.name ?? undefined,
     summary: input.description ?? undefined,

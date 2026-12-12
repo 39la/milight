@@ -10,6 +10,7 @@ import {
   isActor,
   Like,
   Note,
+  Question,
   Reject,
   Undo,
   Update,
@@ -325,7 +326,7 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
   await record(ctx, create);
 
   const object = await create.getObject();
-  if (!(object instanceof Note)) return;
+  if (!(object instanceof Note) && !(object instanceof Question)) return;
 
   const actorUri = create.actorId?.href;
   const attributionUri = object.attributionId?.href;
@@ -389,12 +390,13 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
       actor_id: remote.id,
       uri: note.uri,
       url: note.url,
-      type: "Note",
+      type: object instanceof Question ? "Question" : "Note",
       content_html: note.contentHtml,
       content_source: null,
       summary: note.summary,
       sensitive: note.sensitive ? 1 : 0,
       visibility: note.visibility,
+      poll: note.poll,
       language: null,
       published_at: note.publishedAt,
       in_reply_to_uri: note.inReplyToUri,

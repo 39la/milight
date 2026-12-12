@@ -257,6 +257,26 @@ export const iUpdateSchema = v.object({
     v.picklist(["public", "followers", "private"]),
   ),
   publicReactions: v.optional(booleanParamSchema),
+  avatarDecorations: v.optional(
+    v.pipe(
+      v.array(
+        v.object({
+          id: misskeyIdSchema,
+          angle: v.optional(v.nullable(v.number())),
+          flipH: v.optional(v.nullable(booleanParamSchema)),
+          offsetX: v.optional(v.nullable(v.number())),
+          offsetY: v.optional(v.nullable(v.number())),
+        }),
+      ),
+      v.maxLength(16),
+    ),
+  ),
+  alsoKnownAs: v.optional(
+    v.pipe(
+      v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
+      v.maxLength(10),
+    ),
+  ),
   followedMessage: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(256)))),
   notificationRecieveConfig: v.optional(
     v.record(v.string(), notificationRecieveConfigValueSchema),

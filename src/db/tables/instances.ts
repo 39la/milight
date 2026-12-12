@@ -1,7 +1,7 @@
-import { and, count, eq, isNotNull, max, min } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, max, min } from "drizzle-orm";
 
 import { batch, orm } from "../client.ts";
-import { actors, posts } from "../schema.ts";
+import { actors, instances, posts } from "../schema.ts";
 
 /**
  * Known remote instances derived from actors we have already seen.
@@ -10,6 +10,73 @@ import { actors, posts } from "../schema.ts";
  * truth for federation. Counts are best-effort and only include public posts
  * that still exist.
  */
+
+export type InstanceMetadata = typeof instances.$inferSelect;
+
+export async function listInstanceMetadata(
+  db: D1Database,
+  domains: string[],
+): Promise<Map<string, InstanceMetadata>> {
+  if (domains.length === 0) return new Map();
+  const rows = await orm(db)
+    .select()
+    .from(instances)
+    .where(inArray(instances.domain, domains));
+  return new Map(rows.map((row) => [row.domain, row]));
+}
+
+export async function upsertInstanceMetadata(
+  db: D1Database,
+  input: typeof instances.$inferInsert,
+): Promise<void> {
+  await orm(db)
+    .insert(instances)
+    .values(input)
+    .onConflictDoUpdate({
+      target: instances.domain,
+      set: {
+        software_name: input.software_name ?? null,
+        software_version: input.software_version ?? null,
+        name: input.name ?? null,
+        description: input.description ?? null,
+        open_registrations: input.open_registrations ?? null,
+        users_count: input.users_count ?? null,
+        notes_count: input.notes_count ?? null,
+        icon_url: input.icon_url ?? null,
+        favicon_url: input.favicon_url ?? null,
+        theme_color: input.theme_color ?? null,
+        maintainer_name: input.maintainer_name ?? null,
+        maintainer_email: input.maintainer_email ?? null,
+        is_not_responding: input.is_not_responding ?? 0,
+        info_updated_at: input.info_updated_at,
+        latest_request_received_at: input.latest_request_received_at ?? null,
+      },
+    });
+}
+
+export async function markInstanceFailure(
+  db: D1Database,
+  domain: string,
+  now: string,
+  latestRequestReceivedAt: string | null,
+): Promise<void> {
+  await orm(db)
+    .insert(instances)
+    .values({
+      domain,
+      is_not_responding: 1,
+      info_updated_at: now,
+      latest_request_received_at: latestRequestReceivedAt,
+    })
+    .onConflictDoUpdate({
+      target: instances.domain,
+      set: {
+        is_not_responding: 1,
+        info_updated_at: now,
+        latest_request_received_at: latestRequestReceivedAt,
+      },
+    });
+}
 
 export interface KnownInstance {
   domain: string;

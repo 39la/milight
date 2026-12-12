@@ -102,6 +102,10 @@ export const users = sqliteTable("users", {
     .notNull()
     .default("public"),
   public_reactions: integer("public_reactions").notNull().default(1),
+  also_known_as: text("also_known_as", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default([]),
   memo: text("memo"),
   followed_message: text("followed_message"),
   notification_recieve_config: text("notification_recieve_config", {
@@ -560,6 +564,33 @@ export const remote_emojis = sqliteTable(
     primaryKey({ columns: [table.domain, table.name] }),
     index("idx_remote_emojis_domain").on(table.domain),
   ],
+);
+
+/**
+ * Cached NodeInfo / instance metadata. The actors table remains the source of
+ * truth for which instances are known; this table only fills in metadata.
+ */
+export const instances = sqliteTable(
+  "instances",
+  {
+    domain: text("domain").primaryKey(),
+    software_name: text("software_name"),
+    software_version: text("software_version"),
+    name: text("name"),
+    description: text("description"),
+    open_registrations: integer("open_registrations"),
+    users_count: integer("users_count"),
+    notes_count: integer("notes_count"),
+    icon_url: text("icon_url"),
+    favicon_url: text("favicon_url"),
+    theme_color: text("theme_color"),
+    maintainer_name: text("maintainer_name"),
+    maintainer_email: text("maintainer_email"),
+    is_not_responding: integer("is_not_responding").notNull().default(0),
+    info_updated_at: text("info_updated_at").notNull(),
+    latest_request_received_at: text("latest_request_received_at"),
+  },
+  (table) => [index("idx_instances_updated").on(table.info_updated_at)],
 );
 
 /** Mastodon notifications for local users. */

@@ -2,7 +2,14 @@ import { Hono } from "hono";
 
 import { federationInstancesSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
-import { listKnownInstances } from "../../db/tables/instances.ts";
+import {
+  listInstanceMetadata,
+  listKnownInstances,
+} from "../../db/tables/instances.ts";
+import {
+  applyInstanceMetadata,
+  refreshStaleInstances,
+} from "../../ap/instance-info.ts";
 import type { AppEnv } from "../../types.ts";
 
 /**
@@ -26,7 +33,6 @@ async function federationInstances(
     input.blocked === true ||
     input.suspended === true ||
     input.silenced === true ||
-    input.notResponding === true ||
     input.subscribing === true ||
     input.publishing === true
   ) {
@@ -38,34 +44,48 @@ async function federationInstances(
     host: input.host,
   });
   const page = instances.slice(offset, offset + limit);
+  const metadata = await listInstanceMetadata(
+    c.env.DB,
+    page.map((instance) => instance.domain),
+  );
+
+  // Refresh missing/stale NodeInfo in the background so the endpoint stays
+  // fast even when a remote instance is slow.
+  try {
+    c.executionCtx.waitUntil(
+      refreshStaleInstances(
+        c.env,
+        page.map((instance) => ({
+          domain: instance.domain,
+          latestRequestReceivedAt: instance.latestSeen,
+        })),
+      ),
+    );
+  } catch {
+    // Node/test runtimes may not expose a waitUntil context.
+  }
+
+  const filtered =
+    input.notResponding === true
+      ? page.filter(
+          (instance) => metadata.get(instance.domain)?.is_not_responding === 1,
+        )
+      : page;
 
   return c.json(
-    page.map((instance) => ({
+    filtered.map((instance) => ({
       id: instance.domain,
       firstRetrievedAt: instance.firstSeen,
       host: instance.domain,
-      usersCount: instance.users,
-      notesCount: instance.notes,
       followingCount: 0,
       followersCount: 0,
-      isNotResponding: false,
       isSuspended: false,
       suspensionState: "none",
       isBlocked: false,
-      softwareName: null,
-      softwareVersion: null,
-      openRegistrations: null,
-      name: null,
-      description: null,
-      maintainerName: null,
-      maintainerEmail: null,
       isSilenced: false,
       isMediaSilenced: false,
-      iconUrl: null,
-      faviconUrl: null,
-      themeColor: null,
-      infoUpdatedAt: instance.latestSeen,
       latestRequestReceivedAt: instance.latestSeen,
+      ...applyInstanceMetadata(instance, metadata.get(instance.domain) ?? null),
     })),
   );
 }

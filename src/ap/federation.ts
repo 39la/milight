@@ -24,6 +24,7 @@ import {
 import {
   findActorById,
   findActorByUri,
+  findActorsByIds,
   findLocalActorByUsername,
 } from "../db/tables/actors.ts";
 import {
@@ -56,7 +57,7 @@ import {
   handleUpdate,
 } from "./inbox.ts";
 import { loadActorKeyPairs } from "./keys.ts";
-import { postToCreate, postToNote, postToTombstone } from "./objects.ts";
+import { postToCreate, postToObject, postToTombstone } from "./objects.ts";
 import { buildNoteTags } from "./tags.ts";
 import { buildNoteAttachments } from "./attachments.ts";
 
@@ -85,13 +86,14 @@ builder
     if (user == null) return null;
 
     const keys = await ctx.getActorKeyPairs(identifier);
-    const [avatar, banner] = await Promise.all([
+    const [avatar, banner, aliases] = await Promise.all([
       user.avatar_file_id == null
         ? null
         : findFileById(ctx.data.DB, user.avatar_file_id),
       user.banner_file_id == null
         ? null
         : findFileById(ctx.data.DB, user.banner_file_id),
+      findActorsByIds(ctx.data.DB, user.also_known_as),
     ]);
     const ActorClass = user.is_bot === 1 ? Service : Person;
     return new ActorClass({
@@ -111,6 +113,9 @@ builder
       image: banner == null ? null : new Image({ url: new URL(banner.url) }),
       attachments: user.fields.map(
         (field) => new PropertyValue({ name: field.name, value: field.value }),
+      ),
+      aliases: aliases.flatMap((actor) =>
+        actor.uri == null ? [] : [new URL(actor.uri)],
       ),
       manuallyApprovesFollowers: user.is_locked === 1,
       discoverable: user.is_explorable === 1,
@@ -213,7 +218,7 @@ builder
         post.renote_id == null
           ? null
           : ((await findPostById(ctx.data.DB, post.renote_id))?.uri ?? null);
-      return postToNote(post, actor, ctx.origin, tags, attachments, quoteUri);
+      return postToObject(post, actor, ctx.origin, tags, attachments, quoteUri);
     },
   )
   .authorize(async (ctx, values) => {

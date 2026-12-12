@@ -122,6 +122,15 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
     return misskeyError(c, "INVALID_PARAM", "Invalid visibility.");
   }
 
+  if (input.poll?.expiresAt != null && input.poll.expiresAt <= Date.now()) {
+    return misskeyError(
+      c,
+      "CANNOT_CREATE_ALREADY_EXPIRED_POLL",
+      "Poll is already expired.",
+      400,
+    );
+  }
+
   const fileIds = input.fileIds ?? input.mediaIds ?? [];
   if (fileIds.length > 0) {
     const files = await findFilesByIds(c.env.DB, fileIds);

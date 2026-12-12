@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
+import { upsertInstanceMetadata } from "../../src/db/tables/instances.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   resetDb,
@@ -1439,5 +1440,87 @@ describe("audit regressions", () => {
       userId: alice.id,
     });
     expect(anonymous.body.memo).toBeNull();
+  });
+});
+
+describe("P0 and instance metadata parity", () => {
+  it("serves endpoints and server-info", async () => {
+    const endpoints = await call<string[]>("endpoints");
+    expect(endpoints.status).toBe(200);
+    expect(endpoints.body).toContain("notes/create");
+    expect(endpoints.body).toContain("server-info");
+
+    const info = await call<{ machine: string; cpu: { cores: number } }>(
+      "server-info",
+    );
+    expect(info.status).toBe(200);
+    expect(info.body.machine).toBe("?");
+    expect(info.body.cpu.cores).toBe(0);
+  });
+
+  it("returns cached NodeInfo metadata for a known instance", async () => {
+    await seedRemotePost(env.DB, {
+      username: "remote",
+      domain: "meta.example",
+      content: "hello",
+    });
+    await upsertInstanceMetadata(env.DB, {
+      domain: "meta.example",
+      software_name: "misskey",
+      software_version: "2026.12.0",
+      name: "Meta",
+      description: "metadata",
+      open_registrations: 1,
+      users_count: 12,
+      notes_count: 34,
+      icon_url: "https://meta.example/icon.png",
+      favicon_url: null,
+      theme_color: "#86b300",
+      maintainer_name: "admin",
+      maintainer_email: "admin@meta.example",
+      is_not_responding: 0,
+      info_updated_at: new Date().toISOString(),
+      latest_request_received_at: new Date().toISOString(),
+    });
+
+    const result = await call<
+      Array<{
+        host: string;
+        softwareName: string;
+        softwareVersion: string;
+        openRegistrations: boolean;
+        usersCount: number;
+        iconUrl: string;
+      }>
+    >("federation/instances", { limit: 10, host: "meta.example" });
+    expect(result.status).toBe(200);
+    expect(result.body[0]).toMatchObject({
+      host: "meta.example",
+      softwareName: "misskey",
+      softwareVersion: "2026.12.0",
+      openRegistrations: true,
+      usersCount: 12,
+      iconUrl: "https://meta.example/icon.png",
+    });
+  });
+
+  it("updates alsoKnownAs and rejects self", async () => {
+    const updated = await call<{ alsoKnownAs: string[] }>(
+      "i/update",
+      { alsoKnownAs: ["@bob"] },
+      aliceToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.alsoKnownAs).toEqual([bob.id]);
+
+    const self = await call(
+      "i/update",
+      { alsoKnownAs: ["@alice"] },
+      aliceToken,
+    );
+    expect(self.status).toBe(400);
+    expect((self.body as { error: { code: string } }).error.code).toBe(
+      "FORBIDDEN_TO_SET_YOURSELF",
+    );
   });
 });

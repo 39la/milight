@@ -153,7 +153,7 @@ export async function sendPostUpdate(
   if (targets != null && targets.length === 0) return;
   if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
   const { Update } = await import("@fedify/vocab");
-  const { postToNote } = await import("./objects.ts");
+  const { postToObject } = await import("./objects.ts");
   const { buildNoteTags } = await import("./tags.ts");
   const { buildNoteAttachments } = await import("./attachments.ts");
   const [tags, attachments, quoteUri] = await Promise.all([
@@ -165,7 +165,7 @@ export async function sendPostUpdate(
     new Update({
       id: activityId(origin, user.username),
       actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-      object: postToNote(
+      object: postToObject(
         post,
         actor,
         origin,

@@ -2,10 +2,12 @@ import {
   Hashtag,
   Mention,
   PropertyValue,
+  Question,
   type Activity,
   type Actor,
   type Note,
 } from "@fedify/vocab";
+import type { PollPayload } from "../db/schema.ts";
 
 import type { RemoteActorProfile } from "../domain/actors.ts";
 import { visibilityFromAudience, type Visibility } from "../domain/posts.ts";
@@ -103,6 +105,7 @@ export interface RemoteNote {
   emojis: RemoteEmoji[];
   tags: string[];
   mentions: string[];
+  poll: PollPayload | null;
   visibility: Visibility;
   rawJson: string;
 }
@@ -112,7 +115,9 @@ function nameOf(value: unknown): string {
   return (value as { toString(): string }).toString();
 }
 
-async function parseAttachments(note: Note): Promise<RemoteAttachment[]> {
+async function parseAttachments(
+  note: Note | Question,
+): Promise<RemoteAttachment[]> {
   const attachments: RemoteAttachment[] = [];
   for await (const item of note.getAttachments({
     suppressError: true,
@@ -193,8 +198,26 @@ export async function parseRemoteActorEmojis(
  * The caller supplies the sender URI, the actor's followers collection, and a
  * fallback timestamp so the result is deterministic.
  */
+async function pollChoices(
+  question: Question,
+): Promise<{ choices: string[]; multiple: boolean }> {
+  const exclusive: string[] = [];
+  const inclusive: string[] = [];
+  for await (const choice of question.getExclusiveOptions()) {
+    const name = nameOf((choice as { name?: unknown }).name);
+    if (name !== "") exclusive.push(name);
+  }
+  for await (const choice of question.getInclusiveOptions()) {
+    const name = nameOf((choice as { name?: unknown }).name);
+    if (name !== "") inclusive.push(name);
+  }
+  return inclusive.length > 0
+    ? { choices: inclusive, multiple: true }
+    : { choices: exclusive, multiple: false };
+}
+
 export async function parseRemoteNote(
-  note: Note,
+  note: Note | Question,
   options: { actorUri: string; followersUri: string | null; now: string },
 ): Promise<RemoteNote | null> {
   const uri = note.id?.href;
@@ -219,6 +242,17 @@ export async function parseRemoteNote(
   }
   const url =
     note.url instanceof URL ? note.url.href : (note.url?.href?.href ?? uri);
+  const poll =
+    note instanceof Question
+      ? await pollChoices(note).then(({ choices, multiple }) => ({
+          choices,
+          multiple,
+          expiresAt:
+            note.endTime == null
+              ? null
+              : Number(note.endTime.epochMilliseconds),
+        }))
+      : null;
 
   return {
     uri,
@@ -233,6 +267,7 @@ export async function parseRemoteNote(
     emojis,
     tags,
     mentions,
+    poll,
     visibility: visibilityFromAudience(to, cc, options.followersUri),
     rawJson: JSON.stringify(await note.toJsonLd()),
   };

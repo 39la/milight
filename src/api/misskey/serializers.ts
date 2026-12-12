@@ -91,7 +91,7 @@ export function serializeUser(
     verifiedLinks: [],
     movedTo: null,
     memo: null,
-    alsoKnownAs: null,
+    alsoKnownAs: profile?.also_known_as ?? [],
     lastFetchedAt: null,
     pinnedNoteIds: [],
     pinnedNotes: [],
