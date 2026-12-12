@@ -3,7 +3,7 @@
  *
  * The official client reads `instance.policies` and, once signed in,
  * `$i.policies` without optional chaining. Feature toggles must therefore
- * always be present. Values mirror Misskey's defaults except for Drive, chat,
+ * always be present. Values mirror Misskey's defaults except for chat,
  * search, invitation, and pinning, which this server does not implement yet.
  *
  * TODO: replace this fixed set with real role assignments when roles exist.
@@ -17,7 +17,7 @@ export const MISSKEY_POLICIES = {
   inviteLimit: 0,
   inviteLimitCycle: 60 * 24 * 7,
   inviteExpirationTime: 0,
-  canManageCustomEmojis: true,
+  canManageCustomEmojis: false,
   canManageAvatarDecorations: false,
   canSearchNotes: false,
   canSearchUsers: false,

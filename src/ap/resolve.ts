@@ -112,7 +112,12 @@ async function persistActor(
 ): Promise<ActorRecord | null> {
   const uri = object.id?.href;
   if (uri == null) return null;
-  const actor = await ensureRemoteActor(db, uri, now, parseRemoteActor(object));
+  const actor = await ensureRemoteActor(
+    db,
+    uri,
+    now,
+    await parseRemoteActor(object),
+  );
   if (actor?.domain != null) {
     await upsertRemoteEmojis(
       db,
@@ -160,26 +165,30 @@ async function persistNote(
   });
   if (note == null) return null;
 
-  const post = await insertPost(db, {
-    id: ulid(),
-    actor_id: actor.id,
-    uri: note.uri,
-    url: note.url,
-    type: "Note",
-    content_html: note.contentHtml,
-    content_source: null,
-    summary: note.summary,
-    sensitive: note.sensitive ? 1 : 0,
-    visibility: note.visibility,
-    language: null,
-    published_at: note.publishedAt,
-    in_reply_to_uri: note.inReplyToUri,
-    renote_id: null,
-    raw_json: note.rawJson,
-    is_local: 0,
-    created_at: now,
-    updated_at: now,
-  });
+  const post = await insertPost(
+    db,
+    {
+      id: ulid(),
+      actor_id: actor.id,
+      uri: note.uri,
+      url: note.url,
+      type: "Note",
+      content_html: note.contentHtml,
+      content_source: null,
+      summary: note.summary,
+      sensitive: note.sensitive ? 1 : 0,
+      visibility: note.visibility,
+      language: null,
+      published_at: note.publishedAt,
+      in_reply_to_uri: note.inReplyToUri,
+      renote_id: null,
+      raw_json: note.rawJson,
+      is_local: 0,
+      created_at: now,
+      updated_at: now,
+    },
+    { tags: note.tags, mentionActorUris: note.mentions },
+  );
 
   return { type: "note", actor, post };
 }

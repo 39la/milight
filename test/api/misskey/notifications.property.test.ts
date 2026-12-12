@@ -11,6 +11,8 @@ const CLIENT_NAMES = [
   "mention",
   "reply",
   "quote",
+  "receiveFollowRequest",
+  "followRequestAccepted",
 ] as const;
 const STORED_TYPES = [
   "reaction",
@@ -20,6 +22,8 @@ const STORED_TYPES = [
   "mention",
   "reply",
   "quote",
+  "receiveFollowRequest",
+  "followRequestAccepted",
 ] as const;
 
 describe("notificationTypesForClient (property)", () => {

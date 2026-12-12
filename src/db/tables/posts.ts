@@ -1,5 +1,6 @@
 import {
   and,
+  asc,
   count,
   desc,
   eq,
@@ -14,19 +15,40 @@ import {
 
 import { batchRows, chunk, orm, type Database, type Query } from "../client.ts";
 import type { PageIds } from "../pagination.ts";
-import { actors, posts } from "../schema.ts";
+import { actors, post_mentions, post_tags, posts } from "../schema.ts";
 
 export type PostRecord = typeof posts.$inferSelect;
 
 export type NewPost = typeof posts.$inferInsert;
 
-export type PostPageOptions = PageIds;
+export interface PostPageOptions extends PageIds {
+  /** `false` excludes replies; `undefined` leaves them in. */
+  withReplies?: boolean;
+  /** Only notes that have at least one attachment. */
+  onlyWithFiles?: boolean;
+}
 
 function pageConditions(options: PostPageOptions) {
   return [
     ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
     ...(options.sinceId == null ? [] : [gt(posts.id, options.sinceId)]),
+    ...(options.sinceDate == null
+      ? []
+      : [gt(posts.published_at, options.sinceDate)]),
+    ...(options.untilDate == null
+      ? []
+      : [lt(posts.published_at, options.untilDate)]),
+    ...(options.withReplies === false ? [isNull(posts.in_reply_to_id)] : []),
+    ...(options.onlyWithFiles
+      ? [
+          sql`exists (select 1 from note_files where note_files.post_id = ${posts.id})`,
+        ]
+      : []),
   ];
+}
+
+function postOrder(options: PostPageOptions) {
+  return options.ascending ? asc(posts.id) : desc(posts.id);
 }
 
 export async function findPostById(
@@ -71,6 +93,7 @@ export async function findPostsByIds(
 export async function insertPost(
   db: D1Database,
   post: NewPost,
+  extras: { tags?: string[]; mentionActorUris?: string[] } = {},
 ): Promise<PostRecord> {
   const [stored] = await orm(db)
     .insert(posts)
@@ -78,13 +101,35 @@ export async function insertPost(
     .onConflictDoNothing({ target: posts.uri })
     .returning();
 
-  if (stored != null) return stored;
+  const result =
+    stored ??
+    (await findPostByUri(db, post.uri)) ??
+    (() => {
+      throw new Error(`failed to store post ${post.uri}`);
+    })();
 
-  const existing = await findPostByUri(db, post.uri);
-  if (existing == null) {
-    throw new Error(`failed to store post ${post.uri}`);
+  const tags = [...new Set(extras.tags ?? [])];
+  const mentions = [...new Set(extras.mentionActorUris ?? [])];
+  if (tags.length > 0) {
+    await orm(db)
+      .insert(post_tags)
+      .values(tags.map((tag) => ({ post_id: result.id, tag })))
+      .onConflictDoNothing({ target: [post_tags.post_id, post_tags.tag] });
   }
-  return existing;
+  if (mentions.length > 0) {
+    await orm(db)
+      .insert(post_mentions)
+      .values(
+        mentions.map((actorUri) => ({
+          post_id: result.id,
+          actor_uri: actorUri,
+        })),
+      )
+      .onConflictDoNothing({
+        target: [post_mentions.post_id, post_mentions.actor_uri],
+      });
+  }
+  return result;
 }
 
 export async function listPostsByActor(
@@ -105,7 +150,7 @@ export async function listPostsByActor(
         ...pageConditions(options),
       ),
     )
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
 }
 
@@ -125,7 +170,7 @@ export async function listPostsRenoting(
         ...pageConditions(options),
       ),
     )
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
 }
 
@@ -145,7 +190,7 @@ export function listPublicPostsQuery(
         ...pageConditions(options),
       ),
     )
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
 }
 
@@ -162,6 +207,8 @@ export interface PublicNoteFilters extends PostPageOptions {
   host?: string;
   reply?: boolean;
   renote?: boolean;
+  /** Two-way media filter used by the `notes` endpoint. */
+  files?: boolean;
 }
 
 /**
@@ -191,6 +238,13 @@ export async function listPublicNotes(
       : [
           options.renote ? isNotNull(posts.renote_id) : isNull(posts.renote_id),
         ]),
+    ...(options.files === undefined
+      ? []
+      : [
+          options.files
+            ? sql`exists (select 1 from note_files where note_files.post_id = ${posts.id})`
+            : sql`not exists (select 1 from note_files where note_files.post_id = ${posts.id})`,
+        ]),
   ];
 
   const rows = await orm(db)
@@ -198,7 +252,7 @@ export async function listPublicNotes(
     .from(posts)
     .innerJoin(actors, eq(actors.id, posts.actor_id))
     .where(and(...conditions))
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
   return rows.map((row) => row.post);
 }
@@ -260,7 +314,7 @@ export function listHomePostsQueries(
           ...pageConditions(options),
         ),
       )
-      .orderBy(desc(posts.id))
+      .orderBy(postOrder(options))
       .limit(options.limit),
   );
 }
@@ -303,19 +357,30 @@ export async function listAncestors(
 export async function listDescendants(
   db: D1Database,
   postId: string,
-  options: { limit: number; maxId?: string },
+  options: PostPageOptions,
 ): Promise<PostRecord[]> {
   return await orm(db)
     .select()
     .from(posts)
     .where(
       and(
-        eq(posts.in_reply_to_id, postId),
+        or(
+          eq(posts.in_reply_to_id, postId),
+          and(
+            eq(posts.renote_id, postId),
+            or(
+              isNotNull(posts.content_source),
+              isNotNull(posts.summary),
+              isNotNull(posts.poll),
+              sql`exists (select 1 from note_files where note_files.post_id = ${posts.id})`,
+            ),
+          ),
+        ),
         isNull(posts.deleted_at),
-        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+        ...pageConditions(options),
       ),
     )
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
 }
 
@@ -337,61 +402,57 @@ export async function updatePostContent(
   return await findPostById(db, id);
 }
 
-/** Posts that reply to any of the given author's posts (Misskey "replies"). */
-export async function listRepliesToActor(
+/** Direct replies to one note, for Misskey `notes/replies`. */
+export async function listRepliesToPost(
   db: D1Database,
-  actorId: string,
-  options: { limit: number; maxId?: string },
-): Promise<PostRecord[]> {
-  const own = await orm(db)
-    .select({ id: posts.id })
-    .from(posts)
-    .where(and(eq(posts.actor_id, actorId), isNull(posts.deleted_at)));
-  if (own.length === 0) return [];
-
-  const client = orm(db);
-  const rows = await batchRows<PostRecord>(
-    db,
-    chunk(own.map((row) => row.id)).map((part) =>
-      client
-        .select()
-        .from(posts)
-        .where(
-          and(
-            inArray(posts.in_reply_to_id, part),
-            isNull(posts.deleted_at),
-            ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
-          ),
-        )
-        .orderBy(desc(posts.id))
-        .limit(options.limit),
-    ),
-  );
-  const byId = new Map(rows.flat().map((row) => [row.id, row]));
-  return [...byId.values()]
-    .sort((a, b) => b.id.localeCompare(a.id))
-    .slice(0, options.limit);
-}
-
-/** Local posts whose source mentions `@username`. */
-export async function listPostsMentioning(
-  db: D1Database,
-  username: string,
-  options: { limit: number; maxId?: string },
+  postId: string,
+  options: PostPageOptions,
 ): Promise<PostRecord[]> {
   return await orm(db)
     .select()
     .from(posts)
     .where(
       and(
-        eq(posts.is_local, 1),
+        eq(posts.in_reply_to_id, postId),
         isNull(posts.deleted_at),
-        sql`${posts.content_source} like ${`%@${username}%`}`,
-        ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+        ...pageConditions(options),
       ),
     )
-    .orderBy(desc(posts.id))
+    .orderBy(postOrder(options))
     .limit(options.limit);
+}
+
+/** Notes that mention the actor (or address it as a specified recipient). */
+export async function listPostsMentioningActor(
+  db: D1Database,
+  actorUri: string,
+  options: PostPageOptions & {
+    followingActorIds?: string[];
+    visibility?: string;
+  },
+): Promise<PostRecord[]> {
+  return await orm(db)
+    .select({ post: posts })
+    .from(post_mentions)
+    .innerJoin(posts, eq(posts.id, post_mentions.post_id))
+    .where(
+      and(
+        eq(post_mentions.actor_uri, actorUri),
+        isNull(posts.deleted_at),
+        ...pageConditions(options),
+        ...(options.followingActorIds == null
+          ? []
+          : options.followingActorIds.length === 0
+            ? [sql`0 = 1`]
+            : [inArray(posts.actor_id, options.followingActorIds)]),
+        ...(options.visibility == null
+          ? []
+          : [eq(posts.visibility, options.visibility)]),
+      ),
+    )
+    .orderBy(postOrder(options))
+    .limit(options.limit)
+    .then((rows) => rows.map((row) => row.post));
 }
 
 /** Applies a remote Update to an existing post. */

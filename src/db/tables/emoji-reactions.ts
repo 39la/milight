@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt } from "drizzle-orm";
 
 import { batchRows, chunk, orm, type Database } from "../client.ts";
 import { summarizeReactionRows } from "../rows/reactions.ts";
@@ -132,14 +132,30 @@ export async function listReactionActorDomains(
 export async function listNoteReactions(
   db: D1Database,
   postId: string,
-  limit: number,
+  options: {
+    limit: number;
+    maxId?: string;
+    sinceId?: string;
+    type?: string | null;
+  },
 ): Promise<ReactionRecord[]> {
   return await orm(db)
     .select()
     .from(reactions)
-    .where(eq(reactions.post_id, postId))
-    .orderBy(desc(reactions.created_at))
-    .limit(limit);
+    .where(
+      and(
+        eq(reactions.post_id, postId),
+        ...(options.maxId == null ? [] : [lt(reactions.id, options.maxId)]),
+        ...(options.sinceId == null ? [] : [gt(reactions.id, options.sinceId)]),
+        ...(options.type == null ? [] : [eq(reactions.reaction, options.type)]),
+      ),
+    )
+    .orderBy(
+      options.sinceId != null && options.maxId == null
+        ? asc(reactions.id)
+        : desc(reactions.id),
+    )
+    .limit(options.limit);
 }
 
 export async function listReactedPostIds(
@@ -164,4 +180,24 @@ export async function listReactedPostIds(
     .orderBy(desc(reactions.post_id))
     .limit(options.limit);
   return rows.map((row) => row.postId);
+}
+
+/** A user's reactions in newest-first order, for `users/reactions`. */
+export async function listReactionsByActor(
+  db: D1Database,
+  actorId: string,
+  options: { limit: number; maxId?: string; sinceId?: string },
+): Promise<ReactionRecord[]> {
+  return await orm(db)
+    .select()
+    .from(reactions)
+    .where(
+      and(
+        eq(reactions.actor_id, actorId),
+        ...(options.maxId == null ? [] : [lt(reactions.id, options.maxId)]),
+        ...(options.sinceId == null ? [] : [gt(reactions.id, options.sinceId)]),
+      ),
+    )
+    .orderBy(desc(reactions.id))
+    .limit(options.limit);
 }

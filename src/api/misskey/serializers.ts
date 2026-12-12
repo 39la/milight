@@ -1,10 +1,10 @@
+import { htmlToMfm, htmlToText } from "../../lib/html.ts";
 import type { entities } from "misskey-js";
 
 import type { MisskeyCounts } from "../../domain/accounts.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
-import { htmlToText } from "../../lib/html.ts";
 
 /**
  * Misskey's published API DTOs. These are type-only imports from the
@@ -30,27 +30,46 @@ export type MisskeyNotification = entities.Notification & {
 
 export type { MisskeyCounts };
 
+function visibilitySetting(
+  value: string | undefined,
+): "public" | "followers" | "private" {
+  return value === "followers" || value === "private" ? value : "public";
+}
+
 export function serializeUser(
   actor: ActorRecord,
   counts: MisskeyCounts,
   profile?: UserRecord | null,
   emojis: Record<string, string> = {},
 ): MisskeyUser {
+  const avatarUrl =
+    actor.icon_url ??
+    (actor.uri == null
+      ? ""
+      : `${new URL(actor.uri).origin}/identicon/${encodeURIComponent(
+          `${actor.preferred_username}@${actor.domain ?? new URL(actor.uri).host}`,
+        )}`);
+  const displayName =
+    profile == null
+      ? actor.name
+      : profile.display_name === ""
+        ? null
+        : profile.display_name;
   return {
     id: actor.id,
-    name: actor.name || actor.preferred_username,
+    name: displayName,
     username: actor.preferred_username,
     host: actor.domain,
     url: actor.url ?? actor.uri,
     uri: actor.uri,
-    avatarUrl: actor.icon_url ?? "",
+    avatarUrl,
     avatarBlurhash: null,
     bannerUrl: actor.image_url ?? null,
     bannerBlurhash: null,
     avatarDecorations: [],
     isBot: profile == null ? actor.type !== "Person" : profile.is_bot === 1,
     isCat: profile?.is_cat === 1,
-    isLocked: profile?.is_locked === 1,
+    isLocked: profile?.is_locked === 1 || actor.is_locked === 1,
     isSilenced: false,
     isSuspended: false,
     emojis,
@@ -58,11 +77,17 @@ export function serializeUser(
     badgeRoles: [],
     createdAt: actor.created_at,
     updatedAt: actor.updated_at,
-    description: profile?.bio ?? actor.summary,
-    location: profile?.location ?? "",
-    birthday: profile?.birthday ?? null,
+    description:
+      profile == null ? actor.summary : profile.bio === "" ? null : profile.bio,
+    location:
+      profile == null
+        ? null
+        : profile.location === ""
+          ? null
+          : profile.location,
+    birthday: profile?.birthday ?? actor.birthday ?? null,
     lang: profile?.lang ?? null,
-    fields: profile?.fields ?? [],
+    fields: profile?.fields ?? actor.fields,
     verifiedLinks: [],
     movedTo: null,
     memo: null,
@@ -72,9 +97,9 @@ export function serializeUser(
     pinnedNotes: [],
     pinnedPageId: null,
     pinnedPage: null,
-    publicReactions: true,
-    followingVisibility: "public",
-    followersVisibility: "public",
+    publicReactions: profile?.public_reactions !== 0,
+    followingVisibility: visibilitySetting(profile?.following_visibility),
+    followersVisibility: visibilitySetting(profile?.followers_visibility),
     chatScope: "none",
     canChat: false,
     roles: [],
@@ -109,6 +134,7 @@ export interface NoteContext {
   files?: MisskeyDriveFile[];
   emojis?: Record<string, string>;
   reactionEmojis?: Record<string, string>;
+  poll?: MisskeyNote["poll"];
 }
 
 export function serializeNote(
@@ -116,19 +142,31 @@ export function serializeNote(
   user: MisskeyUser,
   context: NoteContext = {},
 ): MisskeyNote {
+  const reactionAcceptance =
+    post.reaction_acceptance as MisskeyNote["reactionAcceptance"];
+  const text =
+    post.content_source ??
+    (post.is_local === 1
+      ? htmlToText(post.content_html)
+      : htmlToMfm(post.content_html));
   return {
     id: post.id,
     createdAt: post.published_at,
     userId: post.actor_id,
     user,
-    text: post.content_source ?? htmlToText(post.content_html),
+    text: text === "" ? null : text,
     cw: post.summary,
     visibility: misskeyVisibility(post.visibility),
+    localOnly: post.local_only === 1,
+    reactionAcceptance,
+    ...(post.visibility === "direct"
+      ? { visibleUserIds: post.visible_actor_ids }
+      : {}),
     renoteCount: context.renoteCount ?? 0,
     repliesCount: context.repliesCount ?? 0,
     reactionCount: context.reactionCount ?? 0,
     reactions: context.reactions ?? {},
-    reactionAcceptance: null,
+    ...(context.poll == null ? {} : { poll: context.poll, hasPoll: true }),
     myReaction: context.myReaction ?? null,
     reactionEmojis: context.reactionEmojis ?? {},
     emojis: context.emojis ?? {},
@@ -137,7 +175,8 @@ export function serializeNote(
     replyId: post.in_reply_to_id,
     renoteId: post.renote_id,
     ...(context.renote == null ? {} : { renote: context.renote }),
-    uri: post.uri,
-    url: post.url ?? post.uri,
+    ...(post.is_local === 1
+      ? {}
+      : { uri: post.uri, url: post.url ?? post.uri }),
   };
 }

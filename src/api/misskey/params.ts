@@ -35,6 +35,9 @@ export interface MisskeyPagination {
   limit: number;
   maxId?: string;
   sinceId?: string;
+  sinceDate?: string;
+  untilDate?: string;
+  ascending?: boolean;
 }
 
 export function parsePagination(
@@ -45,12 +48,21 @@ export function parsePagination(
   const limit = v.safeParse(integerParamSchema, params.limit);
   const untilId = v.safeParse(misskeyIdSchema, params.untilId);
   const sinceId = v.safeParse(misskeyIdSchema, params.sinceId);
+  const sinceDate = v.safeParse(integerParamSchema, params.sinceDate);
+  const untilDate = v.safeParse(integerParamSchema, params.untilDate);
   return {
     limit: limit.success
       ? Math.min(Math.max(Math.floor(limit.output), 1), max)
       : fallback,
     maxId: untilId.success ? untilId.output : undefined,
     sinceId: sinceId.success ? sinceId.output : undefined,
+    sinceDate: sinceDate.success
+      ? new Date(sinceDate.output).toISOString()
+      : undefined,
+    untilDate: untilDate.success
+      ? new Date(untilDate.output).toISOString()
+      : undefined,
+    ascending: sinceId.success && !untilId.success,
   };
 }
 

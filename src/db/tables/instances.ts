@@ -29,7 +29,7 @@ export type InstanceSort =
 
 export async function listKnownInstances(
   db: D1Database,
-  options: { limit: number; sort?: string | null },
+  options: { limit: number; sort?: string | null; host?: string },
 ): Promise<KnownInstance[]> {
   const [actorRows, postRows] = await batch(db, [
     orm(db)
@@ -71,7 +71,13 @@ export async function listKnownInstances(
 
   const sort = normalizeSort(options.sort);
   instances.sort((a, b) => compare(sort, a, b));
-  return instances.slice(0, options.limit);
+  const filtered =
+    options.host == null
+      ? instances
+      : instances.filter(
+          (instance) => instance.domain === options.host!.toLowerCase(),
+        );
+  return filtered.slice(0, options.limit);
 }
 
 function normalizeSort(sort: string | null | undefined): InstanceSort {

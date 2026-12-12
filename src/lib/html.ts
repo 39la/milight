@@ -40,3 +40,24 @@ export function htmlToText(html: string): string {
       .replace(/<[^>]+>/g, ""),
   ).trim();
 }
+
+/**
+ * Converts federated HTML into Misskey's plain-text/MFM vocabulary.
+ *
+ * Custom emoji are carried as `<img alt=":name:">`; links and mentions keep
+ * their MFM representation so remote notes do not lose them.
+ */
+export function htmlToMfm(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<img[^>]*alt="(:[^"]+:)"[^>]*>/gi, "$1")
+      .replace(
+        /<a[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/gi,
+        (_match, href: string, text: string) =>
+          text.startsWith("@") ? text : `[${text}](${href})`,
+      )
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>\s*<p>/gi, "\n\n")
+      .replace(/<[^>]+>/g, ""),
+  ).trim();
+}

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { misskeyUnknownEndpoint } from "../../api/misskey/errors.ts";
+import { MISSKEY_ENDPOINTS } from "../../api/misskey/endpoints.ts";
 import type { AppEnv } from "../../types.ts";
 import { achievementRoutes } from "./achievements.ts";
 import { apRoutes } from "./ap.ts";
@@ -35,5 +36,14 @@ misskeyRoutes.route("/", achievementRoutes);
 misskeyRoutes.route("/", noteRoutes);
 misskeyRoutes.route("/", socialRoutes);
 misskeyRoutes.route("/", apRoutes);
+
+// A wrong HTTP method on a known endpoint is 405, not "no such endpoint".
+misskeyRoutes.get("*", (c) => {
+  const path = c.req.path.replace(/^\/api\/?/, "");
+  if ((MISSKEY_ENDPOINTS as readonly string[]).includes(path)) {
+    return c.body(null, 405);
+  }
+  return misskeyUnknownEndpoint(c);
+});
 
 misskeyRoutes.all("*", misskeyUnknownEndpoint);

@@ -3,7 +3,11 @@ import { ulid } from "ulid";
 
 import { orm } from "../db/client.ts";
 import { posts } from "../db/schema.ts";
-import type { ActorRecord } from "../db/tables/actors.ts";
+import {
+  findActorByHandle,
+  findActorsByIds,
+  type ActorRecord,
+} from "../db/tables/actors.ts";
 import {
   findPostByUri,
   updatePostContent,
@@ -16,11 +20,12 @@ import {
   extractTags,
   insertPostTags,
 } from "../db/tables/tags.ts";
-import type { UserRecord } from "../db/tables/users.ts";
+import { findUserByUsername, type UserRecord } from "../db/tables/users.ts";
 import { escapeHtml } from "../lib/html.ts";
 import { ensureLocalActor } from "./actors.ts";
+import { parseMentions } from "./mentions.ts";
 
-export const MAX_NOTE_CHARS = 5000;
+export const MAX_NOTE_CHARS = 3000;
 
 export type Visibility = "public" | "unlisted" | "followers" | "direct";
 
@@ -33,6 +38,14 @@ export interface CreateLocalPostInput {
   inReplyToUri?: string;
   renoteId?: string;
   fileIds?: string[];
+  /** Misskey `localOnly`: never deliver this note over ActivityPub. */
+  localOnly?: boolean;
+  /** Actor ids that may read a `direct` (Misskey `specified`) note. */
+  visibleActorIds?: string[];
+  reactionAcceptance?: string | null;
+  noExtractMentions?: boolean;
+  noExtractHashtags?: boolean;
+  poll?: import("../db/schema.ts").PollPayload | null;
 }
 
 const VISIBILITIES: readonly Visibility[] = [
@@ -95,6 +108,34 @@ export type CreateLocalPostResult =
  * Creates a local post and its actor row. Validation failures are part of the
  * result union so the route can pick the namespace-specific status code.
  */
+async function resolveMentionActorUris(
+  db: D1Database,
+  origin: string,
+  content: string,
+  visibleActorIds: string[],
+  author: ActorRecord,
+): Promise<string[]> {
+  const localHost = new URL(origin).host.toLowerCase();
+  const uris = new Set<string>();
+  for (const mention of parseMentions(content)) {
+    if (mention.host == null || mention.host.toLowerCase() === localHost) {
+      const user = await findUserByUsername(db, mention.username);
+      if (user != null) {
+        uris.add((await ensureLocalActor(db, user, origin)).uri ?? "");
+      }
+      continue;
+    }
+    const actor = await findActorByHandle(db, mention.username, mention.host);
+    if (actor?.uri != null) uris.add(actor.uri);
+  }
+  for (const actor of await findActorsByIds(db, visibleActorIds)) {
+    if (actor.uri != null) uris.add(actor.uri);
+  }
+  uris.delete(author.uri ?? "");
+  uris.delete("");
+  return [...uris];
+}
+
 export async function createLocalPost(
   db: D1Database,
   user: UserRecord,
@@ -103,7 +144,10 @@ export async function createLocalPost(
   knownActor?: ActorRecord | null,
 ): Promise<CreateLocalPostResult> {
   if (input.content.trim() === "") {
-    return { ok: false, reason: "empty_content" };
+    // Misskey allows a note whose body is empty when it carries media.
+    if ((input.fileIds?.length ?? 0) === 0) {
+      return { ok: false, reason: "empty_content" };
+    }
   }
   if (Array.from(input.content).length > MAX_NOTE_CHARS) {
     return { ok: false, reason: "content_too_long" };
@@ -123,6 +167,15 @@ export async function createLocalPost(
       ? null
       : await findPostByUri(db, input.inReplyToUri);
 
+  const mentionActorUris = input.noExtractMentions
+    ? []
+    : await resolveMentionActorUris(
+        db,
+        origin,
+        input.content,
+        input.visibleActorIds ?? [],
+        actor,
+      );
   const post = await insertPostWithRelations(
     db,
     {
@@ -132,10 +185,14 @@ export async function createLocalPost(
       url: uri,
       type: "Note",
       content_html: renderNoteHtml(input.content),
-      content_source: input.content,
+      content_source: input.content === "" ? null : input.content,
       summary: input.summary ?? null,
       sensitive: input.sensitive ? 1 : 0,
       visibility,
+      local_only: input.localOnly ? 1 : 0,
+      visible_actor_ids: input.visibleActorIds ?? [],
+      reaction_acceptance: input.reactionAcceptance ?? null,
+      poll: input.poll ?? null,
       language: input.language ?? null,
       published_at: now,
       in_reply_to_id: parent?.id ?? null,
@@ -146,8 +203,9 @@ export async function createLocalPost(
       created_at: now,
       updated_at: now,
     },
-    extractTags(input.content),
+    input.noExtractHashtags ? [] : extractTags(input.content),
     input.fileIds ?? [],
+    mentionActorUris,
   );
 
   return { ok: true, post, actorUri: actor.uri };

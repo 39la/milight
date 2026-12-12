@@ -1082,7 +1082,7 @@ describe("Misskey authentication", () => {
     const response = await request("/api/i", { method: "POST" });
     expect(response.status).toBe(401);
     expect(await json<{ error: { code: string } }>(response)).toMatchObject({
-      error: { code: "AUTHENTICATION_REQUIRED" },
+      error: { code: "CREDENTIAL_REQUIRED" },
     });
   });
 });

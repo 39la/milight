@@ -73,6 +73,37 @@ export async function listPostIdsByTag(
   return rows.map((row) => row.postId);
 }
 
+/** Posts that contain every tag in a group (OR across groups). */
+export async function listPostIdsByTagQuery(
+  db: D1Database,
+  groups: string[][],
+  options: { limit: number; maxId?: string; sinceId?: string },
+): Promise<string[]> {
+  const found = new Set<string>();
+  for (const group of groups) {
+    const tags = [...new Set(group.map((tag) => tag.toLowerCase()))];
+    if (tags.length === 0) continue;
+    const rows = await orm(db)
+      .select({ postId: post_tags.post_id })
+      .from(post_tags)
+      .innerJoin(posts, eq(posts.id, post_tags.post_id))
+      .where(
+        and(
+          inArray(post_tags.tag, tags),
+          isNull(posts.deleted_at),
+          inArray(posts.visibility, ["public", "unlisted"]),
+          ...(options.maxId == null ? [] : [lt(posts.id, options.maxId)]),
+          ...(options.sinceId == null ? [] : [gt(posts.id, options.sinceId)]),
+        ),
+      )
+      .groupBy(post_tags.post_id)
+      .having(sql`count(distinct ${post_tags.tag}) = ${tags.length}`)
+      .limit(options.limit);
+    for (const row of rows) found.add(row.postId);
+  }
+  return [...found].sort((a, b) => b.localeCompare(a)).slice(0, options.limit);
+}
+
 export function extractTags(source: string): string[] {
   const found = new Set<string>();
   for (const match of source.matchAll(/#([\p{L}\p{N}_]+)/gu)) {
@@ -154,12 +185,17 @@ export async function searchTags(
   db: D1Database,
   query: string,
   limit: number,
+  offset = 0,
 ): Promise<string[]> {
+  const escaped = query.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`);
   const rows = await orm(db)
-    .selectDistinct({ tag: post_tags.tag })
+    .select({ tag: post_tags.tag, total: count() })
     .from(post_tags)
-    .where(like(post_tags.tag, `%${query.toLowerCase()}%`))
-    .limit(limit);
+    .where(like(post_tags.tag, `${escaped}%`))
+    .groupBy(post_tags.tag)
+    .orderBy(desc(count()))
+    .limit(limit)
+    .offset(offset);
   return rows.map((row) => row.tag);
 }
 

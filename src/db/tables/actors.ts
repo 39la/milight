@@ -1,9 +1,68 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 
 import { batchRows, chunk, orm } from "../client.ts";
-import { actors } from "../schema.ts";
+import { actors, users, type ProfileField } from "../schema.ts";
 
 export type ActorRecord = typeof actors.$inferSelect;
+
+export interface DirectoryOptions {
+  origin: "combined" | "local" | "remote";
+  hostname?: string | null;
+  state: "all" | "alive";
+}
+
+/**
+ * Actors eligible for the user directory (`users` endpoint). Local accounts
+ * must be explorable and not suspended; remote actors are included as-is.
+ */
+export async function listDirectoryActors(
+  db: D1Database,
+  options: DirectoryOptions,
+): Promise<ActorRecord[]> {
+  const conditions = [
+    options.origin === "local"
+      ? isNull(actors.domain)
+      : options.origin === "remote"
+        ? isNotNull(actors.domain)
+        : undefined,
+    options.hostname === undefined
+      ? undefined
+      : options.hostname === null
+        ? isNull(actors.domain)
+        : eq(actors.domain, options.hostname.toLowerCase()),
+    options.state === "alive"
+      ? gt(
+          actors.updated_at,
+          new Date(Date.now() - 5 * 86_400_000).toISOString(),
+        )
+      : undefined,
+  ].filter((condition) => condition != null);
+  const rows = await orm(db)
+    .select({ actor: actors })
+    .from(actors)
+    .leftJoin(users, eq(users.id, actors.user_id))
+    .where(
+      and(
+        ...conditions,
+        or(
+          isNotNull(actors.domain),
+          and(eq(users.is_explorable, 1), eq(users.is_suspended, 0)),
+        ),
+      ),
+    )
+    .orderBy(asc(actors.id));
+  return rows.map((row) => row.actor);
+}
 
 export async function findActorById(
   db: D1Database,
@@ -172,6 +231,9 @@ export interface RemoteActorInput {
   liked_url?: string | null;
   icon_url?: string | null;
   image_url?: string | null;
+  fields?: ProfileField[];
+  is_locked?: boolean;
+  birthday?: string | null;
 }
 
 /**
@@ -202,6 +264,11 @@ export async function upsertRemoteActor(
     ...(actor.liked_url !== undefined ? { liked_url: actor.liked_url } : {}),
     ...(actor.icon_url !== undefined ? { icon_url: actor.icon_url } : {}),
     ...(actor.image_url !== undefined ? { image_url: actor.image_url } : {}),
+    ...(actor.fields !== undefined ? { fields: actor.fields } : {}),
+    ...(actor.is_locked !== undefined
+      ? { is_locked: actor.is_locked ? 1 : 0 }
+      : {}),
+    ...(actor.birthday !== undefined ? { birthday: actor.birthday } : {}),
   };
 
   await orm(db)
@@ -223,6 +290,9 @@ export async function upsertRemoteActor(
       liked_url: actor.liked_url ?? null,
       icon_url: actor.icon_url ?? null,
       image_url: actor.image_url ?? null,
+      fields: actor.fields ?? [],
+      is_locked: actor.is_locked ? 1 : 0,
+      birthday: actor.birthday ?? null,
       created_at: actor.created_at,
       updated_at: actor.updated_at,
     })

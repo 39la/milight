@@ -19,9 +19,24 @@ export type MisskeyErrorCode =
   | "NOT_IMPLEMENTED"
   | "AUTHENTICATION_REQUIRED"
   | "AUTHENTICATION_FAILED"
+  | "CREDENTIAL_REQUIRED"
   | "PERMISSION_DENIED"
   | "ALREADY_FOLLOWING"
+  | "NOT_FOLLOWING"
+  | "ALREADY_FAVORITED"
+  | "NOT_FAVORITED"
+  | "NOT_REACTED"
+  | "NO_POLL"
+  | "INVALID_CHOICE"
+  | "ALREADY_VOTED"
+  | "ALREADY_EXPIRED"
+  | "ALREADY_FAVORITED_POLL"
+  | "FOLLOWEE_IS_YOURSELF"
+  | "FORBIDDEN"
+  | "REACTIONS_NOT_PUBLIC"
   | "ALREADY_REACTED"
+  | "CANNOT_RENOTE_DUE_TO_VISIBILITY"
+  | "BOTH_WITH_REPLIES_AND_WITH_FILES"
   | "NO_SUCH_NOTIFICATION"
   | "INVALID_PARAM"
   | "NO_SUCH_USER"
@@ -31,6 +46,12 @@ export type MisskeyErrorCode =
   | "NO_SUCH_ANNOUNCEMENT"
   | "NO_SUCH_HASHTAG"
   | "NO_SUCH_FILE"
+  | "NO_SUCH_AVATAR"
+  | "NO_SUCH_BANNER"
+  | "AVATAR_NOT_AN_IMAGE"
+  | "BANNER_NOT_AN_IMAGE"
+  | "AVATAR_IS_SENSITIVE"
+  | "BANNER_IS_SENSITIVE"
   | "NO_SUCH_SESSION"
   | "NO_SUCH_KEY"
   | "INTERNAL_ERROR";
@@ -43,6 +64,7 @@ export type MisskeyErrorCode =
 const MISSKEY_ERROR_IDS: Partial<Record<MisskeyErrorCode, string>> = {
   AUTHENTICATION_REQUIRED: "b0a7f5f8-dc2f-4171-b91f-de88ad238e14",
   AUTHENTICATION_FAILED: "b0a7f5f8-dc2f-4171-b91f-de88ad238e14",
+  CREDENTIAL_REQUIRED: "1384574d-a912-4b81-8601-c7b1c4085df1",
 };
 
 export function misskeyError(
@@ -53,7 +75,18 @@ export function misskeyError(
 ) {
   const requestId = c.get("requestId") ?? crypto.randomUUID();
   const id = MISSKEY_ERROR_IDS[code] ?? requestId;
-  return c.json({ error: { code, message, id, requestId } }, status);
+  return c.json(
+    {
+      error: {
+        code,
+        message,
+        id,
+        kind: code === "INTERNAL_ERROR" ? "server" : "client",
+        requestId,
+      },
+    },
+    status,
+  );
 }
 
 export function misskeyNotImplemented(c: Context<AppEnv>) {

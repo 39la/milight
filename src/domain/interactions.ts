@@ -26,7 +26,7 @@ import {
 } from "../db/tables/announces.ts";
 import { addFavourite, removeFavourite } from "../db/tables/favourites.ts";
 import { addBookmark, removeBookmark } from "../db/tables/bookmarks.ts";
-import type { UserRecord } from "../db/tables/users.ts";
+import { findUserById, type UserRecord } from "../db/tables/users.ts";
 import { runWithBackground, type Background } from "../lib/background.ts";
 import type { Env } from "../env.ts";
 
@@ -67,6 +67,8 @@ async function notifyAuthor(
 
 export interface InteractionOptions {
   background?: Background;
+  /** Keep the interaction off ActivityPub. */
+  localOnly?: boolean;
 }
 
 export async function favouritePost(
@@ -151,6 +153,7 @@ export async function reblogPost(
     postId: post.id,
     uri,
     createdAt: now,
+    localOnly: options.localOnly === true,
   });
   const announce = inserted ?? (await findAnnounce(env.DB, actor.id, post.id));
   if (announce == null) return null;
@@ -161,7 +164,9 @@ export async function reblogPost(
         await notifyAuthor(env, "reblog", post, actor, now);
         const author = await findActorById(env.DB, post.actor_id);
         if (author != null) {
-          await sendAnnounce(env, origin, user, actor, post, author, uri);
+          if (announce.local_only === 0) {
+            await sendAnnounce(env, origin, user, actor, post, author, uri);
+          }
         }
       },
       "reblog side effects",
@@ -184,7 +189,11 @@ export async function unreblogPost(
     options.background,
     async () => {
       const author = await findActorById(env.DB, post.actor_id);
-      if (author != null && author.domain != null) {
+      if (
+        existing.local_only === 0 &&
+        author != null &&
+        author.domain != null
+      ) {
         await sendUndoAnnounce(
           env,
           origin,
@@ -228,18 +237,24 @@ export async function followActor(
   user: UserRecord,
   actor: ActorRecord,
   target: ActorRecord,
+  options: { withReplies?: boolean } = {},
 ): Promise<void> {
   const now = new Date().toISOString();
   const local = target.domain == null;
+  const targetUser =
+    target.user_id == null ? null : await findUserById(env.DB, target.user_id);
+  const needsApproval = local && targetUser?.is_locked === 1;
+  const accepted = local && !needsApproval;
   const uri = `${origin}/users/${encodeURIComponent(user.username)}/activities/${ulid()}`;
   await upsertFollow(env.DB, {
     id: ulid(),
     follower_id: actor.id,
     followee_id: target.id,
-    state: local ? "accepted" : "pending",
+    state: accepted ? "accepted" : "pending",
     uri,
+    with_replies: options.withReplies ? 1 : 0,
     created_at: now,
-    accepted_at: local ? now : null,
+    accepted_at: accepted ? now : null,
   });
 
   if (local && target.user_id != null) {
@@ -247,7 +262,7 @@ export async function followActor(
       id: notificationId(),
       userId: target.user_id,
       actorId: actor.id,
-      type: "follow",
+      type: accepted ? "follow" : "receiveFollowRequest",
       postId: null,
       createdAt: now,
     });

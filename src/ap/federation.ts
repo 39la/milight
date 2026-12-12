@@ -12,6 +12,9 @@ import {
   Like,
   Note,
   Person,
+  PropertyValue,
+  Image,
+  Service,
   Reject,
   Undo,
   Update,
@@ -35,6 +38,7 @@ import {
   listPostsByActor,
 } from "../db/tables/posts.ts";
 import { countUsers, findUserByUsername } from "../db/tables/users.ts";
+import { findFileById } from "../db/tables/files.ts";
 import { canViewPost } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
 import { resolveOrigin } from "../lib/origin.ts";
@@ -81,7 +85,16 @@ builder
     if (user == null) return null;
 
     const keys = await ctx.getActorKeyPairs(identifier);
-    return new Person({
+    const [avatar, banner] = await Promise.all([
+      user.avatar_file_id == null
+        ? null
+        : findFileById(ctx.data.DB, user.avatar_file_id),
+      user.banner_file_id == null
+        ? null
+        : findFileById(ctx.data.DB, user.banner_file_id),
+    ]);
+    const ActorClass = user.is_bot === 1 ? Service : Person;
+    return new ActorClass({
       id: ctx.getActorUri(identifier),
       preferredUsername: user.username,
       name: user.display_name || user.username,
@@ -94,8 +107,13 @@ builder
       endpoints: new Endpoints({ sharedInbox: ctx.getInboxUri() }),
       publicKey: keys[0]?.cryptographicKey ?? null,
       assertionMethods: keys.map((key) => key.multikey),
-      manuallyApprovesFollowers: false,
-      discoverable: true,
+      icon: avatar == null ? null : new Image({ url: new URL(avatar.url) }),
+      image: banner == null ? null : new Image({ url: new URL(banner.url) }),
+      attachments: user.fields.map(
+        (field) => new PropertyValue({ name: field.name, value: field.value }),
+      ),
+      manuallyApprovesFollowers: user.is_locked === 1,
+      discoverable: user.is_explorable === 1,
     });
   })
   .setKeyPairsDispatcher(async (ctx, identifier) => {

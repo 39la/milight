@@ -18,14 +18,29 @@ async function federationInstances(
   c: import("hono").Context<AppEnv>,
   input: import("valibot").InferOutput<typeof federationInstancesSchema>,
 ) {
-  const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
+  const limit = Math.min(Math.max(input.limit ?? 30, 1), 100);
+  const offset = Math.max(input.offset ?? 0, 0);
+  // Moderation flags are not modelled; a filter for a non-default state has
+  // no rows to return.
+  if (
+    input.blocked === true ||
+    input.suspended === true ||
+    input.silenced === true ||
+    input.notResponding === true ||
+    input.subscribing === true ||
+    input.publishing === true
+  ) {
+    return c.json([]);
+  }
   const instances = await listKnownInstances(c.env.DB, {
-    limit,
+    limit: Math.min(offset + limit, 100),
     sort: input.sort,
+    host: input.host,
   });
+  const page = instances.slice(offset, offset + limit);
 
   return c.json(
-    instances.map((instance) => ({
+    page.map((instance) => ({
       id: instance.domain,
       firstRetrievedAt: instance.firstSeen,
       host: instance.domain,

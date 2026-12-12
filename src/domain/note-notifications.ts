@@ -61,6 +61,13 @@ export async function notifyNoteRecipients(
   await notifyPostAuthor(targets.replyTo, "reply");
   await notifyPostAuthor(targets.quoteOf, "quote");
 
+  if (note.visibility === "direct") {
+    for (const actorId of note.visible_actor_ids) {
+      const target = await findActorById(env.DB, actorId);
+      if (target?.user_id != null) await notify(target.user_id, "mention");
+    }
+  }
+
   const host = new URL(origin).host;
   for (const mention of parseMentions(note.content_source ?? "")) {
     if (!isLocalMention(mention, host)) continue;

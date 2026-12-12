@@ -19,7 +19,7 @@ import { ensureLocalActor } from "../../domain/actors.ts";
 import { authenticateMisskey } from "../../lib/token-auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
-import { renderNote } from "./shared.ts";
+import { credentialError, renderNote } from "./shared.ts";
 
 /** ActivityPub object lookup (`ap/get`, `ap/show`). */
 export const apRoutes = new Hono<AppEnv>();
@@ -94,12 +94,7 @@ async function handleLookup(c: import("hono").Context<AppEnv>) {
   const params = await readParams(c);
   const session = await authenticateMisskey(c, params);
   if (session == null) {
-    return misskeyError(
-      c,
-      "AUTHENTICATION_REQUIRED",
-      "Authentication required.",
-      401,
-    );
+    return credentialError(c, params);
   }
 
   const uri = params.uri;

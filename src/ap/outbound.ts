@@ -2,6 +2,7 @@ import type { Activity } from "@fedify/vocab";
 import { ulid } from "ulid";
 
 import type { ActorRecord } from "../db/tables/actors.ts";
+import { findActorsByIds } from "../db/tables/actors.ts";
 import { findPostById, type PostRecord } from "../db/tables/posts.ts";
 import type { Env } from "../env.ts";
 
@@ -54,14 +55,34 @@ async function hasRemoteFollowers(env: Env, actorId: string): Promise<boolean> {
 }
 
 /**
- * Direct posts have no recipient model yet. Broadcasting them to followers
- * leaks the content (`docs/design/security.md` S-02), so keep them local
- * until mentions / specified recipients are stored.
- *
- * TODO: replace with a real audience once mentions are modelled.
+ * `localOnly` posts never leave the instance. Direct posts are delivered, but
+ * only to the actors in `visible_actor_ids`; they are never broadcast to
+ * followers.
  */
 function isBroadcastable(post: PostRecord): boolean {
-  return post.visibility !== "direct";
+  return post.local_only === 0;
+}
+
+interface DeliveryTarget {
+  id: URL;
+  inboxId: URL;
+}
+
+/** Remote recipients of a `direct` (Misskey `specified`) note. */
+async function directTargets(
+  env: Env,
+  post: PostRecord,
+): Promise<DeliveryTarget[]> {
+  const actors = await findActorsByIds(env.DB, post.visible_actor_ids);
+  return actors.flatMap((actor) =>
+    actor.domain == null || actor.uri == null || actor.inbox_url == null
+      ? []
+      : [{ id: new URL(actor.uri), inboxId: new URL(actor.inbox_url) }],
+  );
+}
+
+function directAudience(targets: DeliveryTarget[]): { to: URL } {
+  return { to: targets[0]!.id };
 }
 
 /** URI of the quoted post, when this Note is a quote. */
@@ -78,7 +99,10 @@ export async function sendPostCreate(
   actor: ActorRecord,
 ): Promise<void> {
   if (!isBroadcastable(post)) return;
-  if (!(await hasRemoteFollowers(env, actor.id))) return;
+  const targets =
+    post.visibility === "direct" ? await directTargets(env, post) : null;
+  if (targets != null && targets.length === 0) return;
+  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
   const { postToCreate } = await import("./objects.ts");
   const { buildNoteTags } = await import("./tags.ts");
   const { buildNoteAttachments } = await import("./attachments.ts");
@@ -87,6 +111,26 @@ export async function sendPostCreate(
     buildNoteAttachments(env.DB, post.id, origin),
     quoteUriFor(env, post),
   ]);
+  if (targets != null) {
+    for (const target of targets) {
+      await send(
+        env,
+        origin,
+        user.username,
+        [target],
+        postToCreate(
+          post,
+          actor,
+          origin,
+          tags,
+          attachments,
+          quoteUri,
+          directAudience([target]),
+        ),
+      );
+    }
+    return;
+  }
   await send(
     env,
     origin,
@@ -104,7 +148,10 @@ export async function sendPostUpdate(
   actor: ActorRecord,
 ): Promise<void> {
   if (!isBroadcastable(post)) return;
-  if (!(await hasRemoteFollowers(env, actor.id))) return;
+  const targets =
+    post.visibility === "direct" ? await directTargets(env, post) : null;
+  if (targets != null && targets.length === 0) return;
+  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
   const { Update } = await import("@fedify/vocab");
   const { postToNote } = await import("./objects.ts");
   const { buildNoteTags } = await import("./tags.ts");
@@ -114,13 +161,34 @@ export async function sendPostUpdate(
     buildNoteAttachments(env.DB, post.id, origin),
     quoteUriFor(env, post),
   ]);
-  const update = new Update({
-    id: activityId(origin, user.username),
-    actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: postToNote(post, actor, origin, tags, attachments, quoteUri),
-    to: new URL(post.uri),
-  });
-  await send(env, origin, user.username, "followers", update);
+  const updateFor = (audience?: { to: URL }) =>
+    new Update({
+      id: activityId(origin, user.username),
+      actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
+      object: postToNote(
+        post,
+        actor,
+        origin,
+        tags,
+        attachments,
+        quoteUri,
+        audience,
+      ),
+      to: audience?.to ?? new URL(post.uri),
+    });
+  if (targets != null) {
+    for (const target of targets) {
+      await send(
+        env,
+        origin,
+        user.username,
+        [target],
+        updateFor(directAudience([target])),
+      );
+    }
+    return;
+  }
+  await send(env, origin, user.username, "followers", updateFor());
 }
 
 export async function sendPostDelete(
@@ -131,16 +199,32 @@ export async function sendPostDelete(
   actor: ActorRecord,
 ): Promise<void> {
   if (!isBroadcastable(post)) return;
-  if (!(await hasRemoteFollowers(env, actor.id))) return;
+  const targets =
+    post.visibility === "direct" ? await directTargets(env, post) : null;
+  if (targets != null && targets.length === 0) return;
+  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
   const { Delete } = await import("@fedify/vocab");
   const { postToTombstone } = await import("./objects.ts");
-  const del = new Delete({
-    id: activityId(origin, user.username),
-    actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
-    object: postToTombstone(post),
-    to: new URL(post.uri),
-  });
-  await send(env, origin, user.username, "followers", del);
+  const deleteFor = (audience?: { to: URL }) =>
+    new Delete({
+      id: activityId(origin, user.username),
+      actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
+      object: postToTombstone(post),
+      to: audience?.to ?? new URL(post.uri),
+    });
+  if (targets != null) {
+    for (const target of targets) {
+      await send(
+        env,
+        origin,
+        user.username,
+        [target],
+        deleteFor(directAudience([target])),
+      );
+    }
+    return;
+  }
+  await send(env, origin, user.username, "followers", deleteFor());
 }
 
 export async function sendEmojiReact(
@@ -399,5 +483,83 @@ export async function sendUndoAnnounce(
     user.username,
     [{ id: new URL(author.uri!), inboxId: new URL(author.inbox_url!) }],
     undo,
+  );
+}
+
+/** Sends `Accept{Follow}` to a remote follower. */
+export async function sendAccept(
+  env: Env,
+  origin: string,
+  user: { username: string },
+  actor: ActorRecord,
+  follower: ActorRecord,
+  followUri: string | null,
+): Promise<void> {
+  if (
+    follower.domain == null ||
+    follower.uri == null ||
+    follower.inbox_url == null ||
+    actor.uri == null ||
+    followUri == null
+  ) {
+    return;
+  }
+  const { Accept, Follow } = await import("@fedify/vocab");
+  const follow = new Follow({
+    id: new URL(followUri),
+    actor: new URL(follower.uri),
+    object: new URL(actor.uri),
+  });
+  const accept = new Accept({
+    id: activityId(origin, user.username),
+    actor: new URL(actor.uri),
+    object: follow,
+    to: new URL(follower.uri),
+  });
+  await send(
+    env,
+    origin,
+    user.username,
+    [{ id: new URL(follower.uri), inboxId: new URL(follower.inbox_url) }],
+    accept,
+  );
+}
+
+/** Sends `Reject{Follow}` to a remote follower. */
+export async function sendReject(
+  env: Env,
+  origin: string,
+  user: { username: string },
+  actor: ActorRecord,
+  follower: ActorRecord,
+  followUri: string | null,
+): Promise<void> {
+  if (
+    follower.domain == null ||
+    follower.uri == null ||
+    follower.inbox_url == null ||
+    actor.uri == null ||
+    followUri == null
+  ) {
+    return;
+  }
+  const { Follow, Reject } = await import("@fedify/vocab");
+  const follow = new Follow({
+    id: new URL(followUri),
+    actor: new URL(follower.uri),
+    object: new URL(actor.uri),
+  });
+  const reject = new Reject({
+    id: activityId(origin, user.username),
+    actor: new URL(actor.uri),
+    object: follow,
+    to: new URL(follower.uri),
+  });
+  await send(
+    env,
+    origin,
+    user.username,
+    [{ id: new URL(follower.uri), inboxId: new URL(follower.inbox_url) }],
+    reject,
   );
 }

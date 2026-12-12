@@ -6,6 +6,12 @@ export interface PageIds {
   limit: number;
   maxId?: string;
   sinceId?: string;
+  /** Inclusive lower bound on `published_at` / `created_at` (ISO 8601). */
+  sinceDate?: string;
+  /** Exclusive upper bound on `published_at` / `created_at` (ISO 8601). */
+  untilDate?: string;
+  /** Misskey returns ascending rows when only `sinceId` is supplied. */
+  ascending?: boolean;
 }
 
 export function idConditions(column: AnySQLiteColumn, options: PageIds) {

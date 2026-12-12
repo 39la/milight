@@ -14,7 +14,7 @@
   "features": {
     "notifications": true,
     "drive": false,
-    "followRequests": false,
+    "followRequests": true,
     "explore": true,
     "announcements": false,
     "search": false,

@@ -21,7 +21,9 @@ export type NotificationType =
   | "mention"
   | "reply"
   | "quote"
-  | "reaction";
+  | "reaction"
+  | "receiveFollowRequest"
+  | "followRequestAccepted";
 
 export interface NewNotification {
   id: string;
@@ -70,6 +72,8 @@ export async function listNotifications(
     sinceId?: string;
     types?: NotificationType[];
     excludeTypes?: NotificationType[];
+    sinceDate?: string;
+    untilDate?: string;
   },
 ): Promise<NotificationRecord[]> {
   return await orm(db)
@@ -82,6 +86,12 @@ export async function listNotifications(
         ...(options.sinceId == null
           ? []
           : [gt(notifications.id, options.sinceId)]),
+        ...(options.sinceDate == null
+          ? []
+          : [gt(notifications.created_at, options.sinceDate)]),
+        ...(options.untilDate == null
+          ? []
+          : [lt(notifications.created_at, options.untilDate)]),
         ...(options.types == null || options.types.length === 0
           ? []
           : [inArray(notifications.type, options.types)]),

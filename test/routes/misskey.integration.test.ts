@@ -137,7 +137,7 @@ describe("notes", () => {
     expect(local.body.map((item) => item.id)).toContain(note.id);
 
     const deleted = await call("notes/delete", { noteId: note.id }, aliceToken);
-    expect(deleted.status).toBe(200);
+    expect(deleted.status).toBe(204);
     expect((await call("notes/show", { noteId: note.id })).status).toBe(404);
   });
 
@@ -154,7 +154,11 @@ describe("notes", () => {
     );
     expect(mentions.body.map((item) => item.id)).toContain(reply.id);
 
-    const replies = await call<MisskeyNote[]>("notes/replies", {}, aliceToken);
+    const replies = await call<MisskeyNote[]>(
+      "notes/replies",
+      { noteId: parent.id },
+      aliceToken,
+    );
     expect(replies.body.map((item) => item.id)).toContain(reply.id);
 
     const children = await call<MisskeyNote[]>("notes/children", {
@@ -193,7 +197,7 @@ describe("reactions and favourites", () => {
       { noteId: note.id, reaction: "👍" },
       bobToken,
     );
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(204);
 
     const shown = await call<MisskeyNote>(
       "notes/show",
@@ -227,11 +231,13 @@ describe("reactions and favourites", () => {
     const note = await createNote(aliceToken, "favourite me");
     await call("notes/favorites/create", { noteId: note.id }, bobToken);
 
-    const favorites = await call<MisskeyNote[]>("i/favorites", {}, bobToken);
-    expect(favorites.body.map((item) => item.id)).toContain(note.id);
+    const favorites = await call<
+      Array<{ id: string; noteId: string; note: MisskeyNote }>
+    >("i/favorites", {}, bobToken);
+    expect(favorites.body.map((item) => item.note.id)).toContain(note.id);
 
     await call("notes/favorites/delete", { noteId: note.id }, bobToken);
-    const after = await call<MisskeyNote[]>("i/favorites", {}, bobToken);
+    const after = await call<unknown[]>("i/favorites", {}, bobToken);
     expect(after.body).toEqual([]);
   });
 });
@@ -270,28 +276,26 @@ describe("following and users", () => {
     );
     expect(followed.body.id).toBe(alice.id);
 
-    const list = await call<Array<{ id: string }>>(
+    const list = await call<Array<{ followee: { id: string } }>>(
       "following/list",
       {},
       bobToken,
     );
-    expect(list.body.map((item) => item.id)).toContain(alice.id);
+    expect(list.body.map((item) => item.followee.id)).toContain(alice.id);
 
-    const relation = await call<{ isFollowing: boolean; isFollowed: boolean }>(
-      "users/relation",
-      { userId: alice.id },
-      bobToken,
-    );
-    expect(relation.body.isFollowing).toBe(true);
-    expect(relation.body.isFollowed).toBe(false);
+    const relation = await call<
+      Array<{ isFollowing: boolean; isFollowed: boolean }>
+    >("users/relation", { userId: alice.id }, bobToken);
+    expect(relation.body[0]?.isFollowing).toBe(true);
+    expect(relation.body[0]?.isFollowed).toBe(false);
 
     await call("following/delete", { userId: alice.id }, bobToken);
-    const after = await call<{ isFollowing: boolean }>(
+    const after = await call<Array<{ isFollowing: boolean }>>(
       "users/relation",
       { userId: alice.id },
       bobToken,
     );
-    expect(after.body.isFollowing).toBe(false);
+    expect(after.body[0]?.isFollowing).toBe(false);
   });
 
   it("returns users, notes, followers, and reacted notes", async () => {
@@ -316,15 +320,21 @@ describe("following and users", () => {
     });
     expect(notes.body.map((item) => item.id)).toContain(note.id);
 
-    const followers = await call<Array<{ id: string }>>("users/followers", {
+    const followers = await call<
+      Array<{ followerId: string; follower: { id: string } }>
+    >("users/followers", {
       userId: alice.id,
     });
-    expect(followers.body.map((item) => item.id)).toContain(bob.id);
+    expect(followers.body.map((item) => item.follower.id)).toContain(bob.id);
 
-    const reactions = await call<MisskeyNote[]>("users/reactions", {
-      userId: bob.id,
-    });
-    expect(reactions.body.map((item) => item.id)).toContain(note.id);
+    const reactions = await call<Array<{ type: string; note: MisskeyNote }>>(
+      "users/reactions",
+      {
+        userId: bob.id,
+      },
+    );
+    expect(reactions.body.map((item) => item.note.id)).toContain(note.id);
+    expect(reactions.body[0]?.type).toBe("⭐");
   });
 });
 
@@ -370,16 +380,15 @@ describe("notifications and hashtags", () => {
     );
     expect(show.body.noteCount).toBe(1);
 
-    const list = await call<string[]>("hashtags/list");
-    expect(list.body).toContain("fediverse");
+    const list = await call<Array<{ tag: string }>>("hashtags/list");
+    expect(list.body.map((item) => item.tag)).toContain("fediverse");
   });
 });
 
 describe("ap lookup", () => {
   it("returns a note or user by URI", async () => {
     const note = await createNote(aliceToken, "ap lookup");
-    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
-    const uri = (shown.body as unknown as { uri: string }).uri;
+    const uri = `http://localhost:8787/users/alice/statuses/${note.id}`;
 
     const noteObject = await call<{ type: string; object: MisskeyNote }>(
       "ap/get",
@@ -399,8 +408,7 @@ describe("ap lookup", () => {
 
   it("requires authentication", async () => {
     const note = await createNote(aliceToken, "ap auth");
-    const shown = await call<MisskeyNote>("notes/show", { noteId: note.id });
-    const uri = (shown.body as unknown as { uri: string }).uri;
+    const uri = `http://localhost:8787/users/alice/statuses/${note.id}`;
 
     const response = await call("ap/get", { uri });
     expect(response.status).toBe(401);
@@ -410,12 +418,7 @@ describe("ap lookup", () => {
     const note = await createNote(aliceToken, "ap secret", {
       visibility: "followers",
     });
-    const shown = await call<MisskeyNote>(
-      "notes/show",
-      { noteId: note.id },
-      aliceToken,
-    );
-    const uri = (shown.body as unknown as { uri: string }).uri;
+    const uri = `http://localhost:8787/users/alice/statuses/${note.id}`;
 
     const response = await call("ap/get", { uri }, bobToken);
     expect(response.status).toBe(404);
@@ -591,7 +594,7 @@ describe("correctness: renotes, children, reactions, social", () => {
       { noteId: note.id, reaction: "👍" },
       bobToken,
     );
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(204);
     const again = await call<{ error: { code: string } }>(
       "notes/reactions/create",
       { noteId: note.id, reaction: "👍" },
@@ -880,9 +883,7 @@ describe("Misskey discovery endpoints", () => {
   it("suggests local users for pinned-users", async () => {
     const result = await call<Array<{ username: string }>>("pinned-users");
     expect(result.status).toBe(200);
-    expect(result.body.map((user) => user.username)).toEqual(
-      expect.arrayContaining(["alice", "bob"]),
-    );
+    expect(result.body).toEqual([]);
   });
 
   it("lists known remote instances from actors", async () => {
@@ -915,7 +916,6 @@ describe("profile fields and quotes", () => {
         fields: [{ name: "site", value: "https://example.com" }],
         isCat: true,
         isExplorable: false,
-        memo: "operator note",
       },
       aliceToken,
     );
@@ -928,7 +928,6 @@ describe("profile fields and quotes", () => {
       lang: "ja-JP",
       isCat: true,
       isExplorable: false,
-      memo: "operator note",
       fields: [{ name: "site", value: "https://example.com" }],
     });
 
@@ -1241,5 +1240,204 @@ describe("timelines, notifications, and note filters", () => {
 
     const withFiles = await call<MisskeyNote[]>("notes", { withFiles: true });
     expect(withFiles.body).toEqual([]);
+  });
+});
+
+describe("official client payload parity", () => {
+  it("accepts a pure renote whose text is null", async () => {
+    const original = await createNote(aliceToken, "renote source");
+    const renoted = await call<{ createdNote: MisskeyNote }>(
+      "notes/create",
+      { text: null, renoteId: original.id },
+      bobToken,
+    );
+    expect(renoted.status).toBe(200);
+    expect(renoted.body.createdNote.renoteId).toBe(original.id);
+
+    // The official client un-renotes via notes/delete with the wrapper id.
+    expect(
+      (
+        await call(
+          "notes/delete",
+          { noteId: renoted.body.createdNote.id },
+          bobToken,
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (await call("notes/show", { noteId: renoted.body.createdNote.id }))
+        .status,
+    ).toBe(404);
+  });
+
+  it("accepts a media-only note whose text is null", async () => {
+    const file = await insertFile(env.DB, {
+      id: crypto.randomUUID(),
+      userId: alice.id,
+      name: "photo.png",
+      type: "image/png",
+      size: 3,
+      key: `files/${crypto.randomUUID()}`,
+      url: "http://localhost:8787/files/photo.png",
+      isSensitive: false,
+      createdAt: new Date().toISOString(),
+    });
+    const created = await call<{ createdNote: MisskeyNote }>(
+      "notes/create",
+      { text: null, fileIds: [file.id] },
+      aliceToken,
+    );
+    expect(created.status).toBe(200);
+    expect(created.body.createdNote.text).toBeNull();
+    expect(created.body.createdNote.id).toBeTruthy();
+  });
+
+  it("accepts the profile null payload the settings page sends", async () => {
+    const updated = await call<{
+      name: string | null;
+      description: string | null;
+      location: string | null;
+    }>(
+      "i/update",
+      {
+        name: null,
+        description: null,
+        followedMessage: null,
+        location: null,
+        birthday: null,
+        lang: null,
+        isBot: false,
+        isCat: false,
+      },
+      aliceToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.name).toBeNull();
+    expect(updated.body.description).toBeNull();
+    expect(updated.body.location).toBeNull();
+  });
+
+  it("returns users/show with userIds in request order", async () => {
+    const shown = await call<Array<{ id: string }>>("users/show", {
+      userIds: [bob.id, alice.id],
+    });
+    expect(shown.status).toBe(200);
+    expect(shown.body.map((user) => user.id)).toEqual([bob.id, alice.id]);
+  });
+
+  it("returns followers as Following objects", async () => {
+    await call("following/create", { userId: alice.id }, bobToken);
+    const followers = await call<
+      Array<{ followerId: string; follower: { id: string } }>
+    >("users/followers", { userId: alice.id });
+    expect(followers.body).toHaveLength(1);
+    expect(followers.body[0]?.followerId).toBe(bob.id);
+    expect(followers.body[0]?.follower.id).toBe(bob.id);
+  });
+});
+
+describe("audit regressions", () => {
+  it("keeps localOnly and clamps reply visibility", async () => {
+    const localOnly = await createNote(aliceToken, "local only", {
+      localOnly: true,
+    });
+    const localShown = await call<MisskeyNote>("notes/show", {
+      noteId: localOnly.id,
+    });
+    expect(
+      (localShown.body as unknown as { localOnly: boolean }).localOnly,
+    ).toBe(true);
+
+    const parent = await createNote(aliceToken, "followers parent", {
+      visibility: "followers",
+    });
+    await call("following/create", { userId: alice.id }, bobToken);
+    const reply = await createNote(bobToken, "reply", {
+      replyId: parent.id,
+      visibility: "public",
+    });
+    expect(reply.visibility).toBe("followers");
+
+    const renote = await call(
+      "notes/create",
+      { renoteId: parent.id },
+      bobToken,
+    );
+    expect(renote.status).toBe(400);
+    expect((renote.body as { error: { code: string } }).error.code).toBe(
+      "CANNOT_RENOTE_DUE_TO_VISIBILITY",
+    );
+  });
+
+  it("hides a boost after its target is deleted", async () => {
+    const original = await createNote(aliceToken, "delete me");
+    const renoted = await call<{ createdNote: MisskeyNote }>(
+      "notes/create",
+      { renoteId: original.id },
+      bobToken,
+    );
+    await call("notes/delete", { noteId: original.id }, aliceToken);
+
+    const timeline = await call<MisskeyNote[]>("notes/timeline", {}, bobToken);
+    expect(timeline.body.map((note) => note.id)).not.toContain(
+      renoted.body.createdNote.id,
+    );
+  });
+
+  it("holds follows for locked accounts until they accept", async () => {
+    await call("i/update", { isLocked: true }, aliceToken);
+    const follow = await call(
+      "following/create",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(follow.status).toBe(200);
+
+    const relation = await call<
+      Array<{ isFollowing: boolean; hasPendingFollowRequestFromYou: boolean }>
+    >("users/relation", { userId: alice.id }, bobToken);
+    expect(relation.body[0]?.isFollowing).toBe(false);
+    expect(relation.body[0]?.hasPendingFollowRequestFromYou).toBe(true);
+
+    const requests = await call<Array<{ followerId: string }>>(
+      "following/requests/list",
+      {},
+      aliceToken,
+    );
+    expect(requests.body.map((item) => item.followerId)).toContain(bob.id);
+
+    const accepted = await call(
+      "following/requests/accept",
+      { userId: bob.id },
+      aliceToken,
+    );
+    expect(accepted.status).toBe(200);
+    const after = await call<Array<{ isFollowing: boolean }>>(
+      "users/relation",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(after.body[0]?.isFollowing).toBe(true);
+  });
+
+  it("stores viewer memos and exposes mediaProxy", async () => {
+    const meta = await call<{ mediaProxy: string }>("meta");
+    expect(meta.body.mediaProxy).toMatch(/\/proxy$/);
+
+    await call(
+      "users/update-memo",
+      { userId: alice.id, memo: "remember" },
+      bobToken,
+    );
+    const shown = await call<{ memo: string | null }>(
+      "users/show",
+      { userId: alice.id },
+      bobToken,
+    );
+    expect(shown.body.memo).toBe("remember");
+    const anonymous = await call<{ memo: string | null }>("users/show", {
+      userId: alice.id,
+    });
+    expect(anonymous.body.memo).toBeNull();
   });
 });

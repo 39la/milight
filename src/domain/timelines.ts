@@ -22,22 +22,31 @@ export interface TimelinePage {
   announces: AnnounceWithPost[];
 }
 
-function mergePosts(chunks: PostRecord[][], limit: number): PostRecord[] {
+function mergePosts(
+  chunks: PostRecord[][],
+  limit: number,
+  ascending = false,
+): PostRecord[] {
   const byId = new Map(chunks.flat().map((post) => [post.id, post]));
   return [...byId.values()]
-    .sort((a, b) => b.id.localeCompare(a.id))
+    .sort((a, b) =>
+      ascending ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id),
+    )
     .slice(0, limit);
 }
 
 function mergeAnnounces(
   chunks: AnnounceWithPost[][],
   limit: number,
+  ascending = false,
 ): AnnounceWithPost[] {
   const byId = new Map(
     chunks.flat().map((announce) => [announce.id, announce]),
   );
   return [...byId.values()]
-    .sort((a, b) => b.id.localeCompare(a.id))
+    .sort((a, b) =>
+      ascending ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id),
+    )
     .slice(0, limit);
 }
 
@@ -63,10 +72,12 @@ export async function loadHomeTimeline(
     posts: mergePosts(
       rows.slice(0, postQueries.length) as PostRecord[][],
       options.limit,
+      options.ascending,
     ),
     announces: mergeAnnounces(
       rows.slice(postQueries.length) as AnnounceWithPost[][],
       options.limit,
+      options.ascending,
     ),
   };
 }
@@ -112,22 +123,30 @@ export async function loadHybridTimeline(
   const homeAnnounces = rows.slice(postCount + 1) as AnnounceWithPost[][];
 
   const postsById = new Map(localPosts.map((post) => [post.id, post]));
-  for (const post of mergePosts(homePosts, options.limit)) {
+  for (const post of mergePosts(homePosts, options.limit, options.ascending)) {
     postsById.set(post.id, post);
   }
   const announcesById = new Map(
     localAnnounces.map((announce) => [announce.id, announce]),
   );
-  for (const announce of mergeAnnounces(homeAnnounces, options.limit)) {
+  for (const announce of mergeAnnounces(
+    homeAnnounces,
+    options.limit,
+    options.ascending,
+  )) {
     announcesById.set(announce.id, announce);
   }
 
   return {
     posts: [...postsById.values()]
-      .sort((a, b) => (a.id < b.id ? 1 : -1))
+      .sort((a, b) =>
+        options.ascending ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id),
+      )
       .slice(0, options.limit),
     announces: [...announcesById.values()]
-      .sort((a, b) => (a.id < b.id ? 1 : -1))
+      .sort((a, b) =>
+        options.ascending ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id),
+      )
       .slice(0, options.limit),
   };
 }

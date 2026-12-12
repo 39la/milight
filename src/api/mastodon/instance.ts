@@ -42,7 +42,7 @@ export function serializeInstanceV1(
     invites_enabled: false,
     configuration: {
       statuses: {
-        max_characters: 5000,
+        max_characters: 3000,
         max_media_attachments: 0,
         characters_reserved_per_url: 23,
       },
@@ -83,7 +83,7 @@ export function serializeInstanceV2(
         max_featured_tags: 10,
       },
       statuses: {
-        max_characters: 5000,
+        max_characters: 3000,
         max_media_attachments: 0,
         characters_reserved_per_url: 23,
       },

@@ -23,6 +23,8 @@ export function notificationTypesForClient(
       case "mention":
       case "reply":
       case "quote":
+      case "receiveFollowRequest":
+      case "followRequestAccepted":
         out.add(name);
         break;
       default:

@@ -1,4 +1,11 @@
-import { type Activity, type Actor, type Note } from "@fedify/vocab";
+import {
+  Hashtag,
+  Mention,
+  PropertyValue,
+  type Activity,
+  type Actor,
+  type Note,
+} from "@fedify/vocab";
 
 import type { RemoteActorProfile } from "../domain/actors.ts";
 import { visibilityFromAudience, type Visibility } from "../domain/posts.ts";
@@ -32,7 +39,23 @@ function urlOf(value: URL | { href?: URL | null } | null): string | null {
 }
 
 /** Extracts the fields the `actors` table can store from a fetched actor. */
-export function parseRemoteActor(actor: Actor): RemoteActorProfile {
+export async function parseRemoteActor(
+  actor: Actor,
+): Promise<RemoteActorProfile> {
+  const fields: { name: string; value: string }[] = [];
+  let birthday: string | null = null;
+  for await (const attachment of actor.getAttachments()) {
+    if (!(attachment instanceof PropertyValue)) continue;
+    const name = attachment.name?.toString() ?? "";
+    const value = attachment.value?.toString() ?? "";
+    fields.push({ name, value });
+    if (
+      name.toLowerCase() === "vcard:bday" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ) {
+      birthday = value;
+    }
+  }
   return {
     preferred_username: actor.preferredUsername?.toString() ?? undefined,
     name: actor.name?.toString() ?? null,
@@ -46,6 +69,9 @@ export function parseRemoteActor(actor: Actor): RemoteActorProfile {
     liked_url: actor.likedId?.href ?? null,
     icon_url: actor.iconId?.href ?? null,
     image_url: actor.imageId?.href ?? null,
+    fields,
+    is_locked: actor.manuallyApprovesFollowers === true,
+    birthday,
   };
 }
 
@@ -75,6 +101,8 @@ export interface RemoteNote {
   quoteUri: string | null;
   attachments: RemoteAttachment[];
   emojis: RemoteEmoji[];
+  tags: string[];
+  mentions: string[];
   visibility: Visibility;
   rawJson: string;
 }
@@ -179,6 +207,16 @@ export async function parseRemoteNote(
   const cc = note.ccIds.map((value) => value.href);
   const attachments = await parseAttachments(note);
   const emojis = await parseRemoteEmojis(note);
+  const tags: string[] = [];
+  const mentions: string[] = [];
+  for await (const tag of note.getTags()) {
+    if (tag instanceof Hashtag) {
+      const name = tag.name?.toString().replace(/^#/, "").toLowerCase();
+      if (name != null && name !== "") tags.push(name);
+    } else if (tag instanceof Mention && tag.href != null) {
+      mentions.push(tag.href.href);
+    }
+  }
   const url =
     note.url instanceof URL ? note.url.href : (note.url?.href?.href ?? uri);
 
@@ -193,6 +231,8 @@ export async function parseRemoteNote(
     quoteUri: note.quoteId?.href ?? note.quoteUrl?.href ?? null,
     attachments,
     emojis,
+    tags,
+    mentions,
     visibility: visibilityFromAudience(to, cc, options.followersUri),
     rawJson: JSON.stringify(await note.toJsonLd()),
   };

@@ -8,8 +8,7 @@ import { call, seedPost, signedIn } from "../helpers.ts";
 /**
  * Misskey `notes/reactions` specification.
  *
- * `type` and cursor pagination are not implemented yet; these specs stay
- * failing until they are.
+ * `type` and cursor pagination are part of the Misskey contract.
  */
 
 describe("spec: notes/reactions", () => {
@@ -17,7 +16,7 @@ describe("spec: notes/reactions", () => {
     await resetDb(env.DB);
   });
 
-  it.fails("filters by reaction type", async () => {
+  it("filters by reaction type", async () => {
     const target = await signedIn("spec_reaction_target");
     const postId = await seedPost(target.actor.id);
     const alice = await signedIn("spec_reaction_alice");
@@ -48,7 +47,7 @@ describe("spec: notes/reactions", () => {
     expect(body[0]?.type).toBe("👍");
   });
 
-  it.fails("paginates with untilId", async () => {
+  it("paginates with untilId", async () => {
     const target = await signedIn("spec_reaction_cursor_target");
     const postId = await seedPost(target.actor.id);
     const alice = await signedIn("spec_reaction_cursor_alice");

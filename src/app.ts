@@ -93,6 +93,14 @@ export function createApp(): App {
     }
   };
   app.use("/api/*", corsAfterEtag);
+
+  // Authenticated API responses must never be reused by a shared cache.
+  app.use("/api/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "private, max-age=0, must-revalidate");
+    c.header("Vary", "Authorization");
+  });
+
   app.use("/.well-known/*", corsAfterEtag);
   app.use("/nodeinfo/*", corsAfterEtag);
 

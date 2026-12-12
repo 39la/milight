@@ -51,6 +51,7 @@ export function serializeMeta(
     name: env.INSTANCE_NAME ?? "milight",
     version: env.SOFTWARE_VERSION ?? "0.1.0",
     uri: origin,
+    mediaProxy: `${origin}/proxy`,
     description: "",
     // TODO: languages are not configurable yet.
     langs: ["ja", "en"],
@@ -59,7 +60,7 @@ export function serializeMeta(
     // deployed commit. See docs/licensing.md.
     repositoryUrl: "https://github.com/39la/milight",
     disableRegistration: !open,
-    maxNoteTextLength: 5000,
+    maxNoteTextLength: 3000,
     maxFileSize: 10 * 1024 * 1024,
     notesCount: stats.notes,
     usersCount: stats.users,
@@ -74,7 +75,7 @@ export function serializeMeta(
     enableRecaptcha: false,
     enableTurnstile: false,
     enableTestcaptcha: false,
-    // TODO: Drive, chat, search, and pinning are not implemented yet; the
+    // TODO: chat, search, and pinning are not implemented yet; the
     // corresponding policies stay disabled until those features exist.
     clientOptions: CLIENT_OPTIONS,
     policies: MISSKEY_POLICIES,

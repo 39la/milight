@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt } from "drizzle-orm";
 
 import { batchRows, chunk, orm } from "../client.ts";
 import { actors, follows } from "../schema.ts";
@@ -32,6 +32,74 @@ export async function upsertFollow(
         accepted_at: follow.accepted_at,
       },
     });
+}
+
+export interface FollowListOptions {
+  limit: number;
+  maxId?: string;
+  sinceId?: string;
+  /** Only follows whose notification setting is enabled. */
+  notification?: boolean;
+}
+
+export async function listFollowerFollows(
+  db: D1Database,
+  followeeId: string,
+  options: FollowListOptions,
+): Promise<FollowRecord[]> {
+  return await orm(db)
+    .select()
+    .from(follows)
+    .where(
+      and(
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "accepted"),
+        ...(options.maxId == null ? [] : [lt(follows.id, options.maxId)]),
+        ...(options.sinceId == null ? [] : [gt(follows.id, options.sinceId)]),
+      ),
+    )
+    .orderBy(desc(follows.id))
+    .limit(options.limit);
+}
+
+export async function listFollowingFollows(
+  db: D1Database,
+  followerId: string,
+  options: FollowListOptions,
+): Promise<FollowRecord[]> {
+  return await orm(db)
+    .select()
+    .from(follows)
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.state, "accepted"),
+        ...(options.notification ? [isNotNull(follows.notify)] : []),
+        ...(options.maxId == null ? [] : [lt(follows.id, options.maxId)]),
+        ...(options.sinceId == null ? [] : [gt(follows.id, options.sinceId)]),
+      ),
+    )
+    .orderBy(desc(follows.id))
+    .limit(options.limit);
+}
+
+export async function updateFollowNotification(
+  db: D1Database,
+  followerId: string,
+  followeeId: string,
+  notify: string | null,
+): Promise<boolean> {
+  const updated = await orm(db)
+    .update(follows)
+    .set({ notify })
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.followee_id, followeeId),
+      ),
+    )
+    .returning({ id: follows.id });
+  return updated.length > 0;
 }
 
 export async function deleteFollowByUri(
@@ -314,4 +382,62 @@ export async function listAcceptedFolloweeIds(
     ),
   );
   return new Set(rows.flat().map((row) => row.followeeId));
+}
+
+export async function acceptFollowBetween(
+  db: D1Database,
+  followerId: string,
+  followeeId: string,
+  acceptedAt: string,
+): Promise<boolean> {
+  const updated = await orm(db)
+    .update(follows)
+    .set({ state: "accepted", accepted_at: acceptedAt })
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "pending"),
+      ),
+    )
+    .returning({ id: follows.id });
+  return updated.length > 0;
+}
+
+export async function rejectFollowBetween(
+  db: D1Database,
+  followerId: string,
+  followeeId: string,
+): Promise<boolean> {
+  const deleted = await orm(db)
+    .delete(follows)
+    .where(
+      and(
+        eq(follows.follower_id, followerId),
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "pending"),
+      ),
+    )
+    .returning({ id: follows.id });
+  return deleted.length > 0;
+}
+
+export async function listPendingFollows(
+  db: D1Database,
+  followeeId: string,
+  options: FollowListOptions,
+): Promise<FollowRecord[]> {
+  return await orm(db)
+    .select()
+    .from(follows)
+    .where(
+      and(
+        eq(follows.followee_id, followeeId),
+        eq(follows.state, "pending"),
+        ...(options.maxId == null ? [] : [lt(follows.id, options.maxId)]),
+        ...(options.sinceId == null ? [] : [gt(follows.id, options.sinceId)]),
+      ),
+    )
+    .orderBy(desc(follows.id))
+    .limit(options.limit);
 }

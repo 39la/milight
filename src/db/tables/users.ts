@@ -2,6 +2,7 @@ import { and, asc, count, eq, inArray } from "drizzle-orm";
 
 import { batchRows, chunk, orm } from "../client.ts";
 import {
+  user_memos,
   users,
   type NotificationRecieveConfig,
   type ProfileField,
@@ -93,6 +94,9 @@ export interface UserProfileUpdate {
   preventAiLearning?: boolean;
   isExplorable?: boolean;
   hideOnlineStatus?: boolean;
+  followingVisibility?: "public" | "followers" | "private";
+  followersVisibility?: "public" | "followers" | "private";
+  publicReactions?: boolean;
   memo?: string | null;
   followedMessage?: string | null;
   notificationRecieveConfig?: NotificationRecieveConfig;
@@ -141,6 +145,15 @@ export async function updateUserProfile(
   if (values.hideOnlineStatus !== undefined) {
     set.hide_online_status = values.hideOnlineStatus ? 1 : 0;
   }
+  if (values.followingVisibility !== undefined) {
+    set.following_visibility = values.followingVisibility;
+  }
+  if (values.followersVisibility !== undefined) {
+    set.followers_visibility = values.followersVisibility;
+  }
+  if (values.publicReactions !== undefined) {
+    set.public_reactions = values.publicReactions ? 1 : 0;
+  }
   if (values.memo !== undefined) set.memo = values.memo;
   if (values.followedMessage !== undefined) {
     set.followed_message = values.followedMessage;
@@ -154,4 +167,57 @@ export async function updateUserProfile(
     set.banner_file_id = values.bannerFileId;
   await orm(db).update(users).set(set).where(eq(users.id, id));
   return await findUserById(db, id);
+}
+
+export async function findUserMemo(
+  db: D1Database,
+  userId: string,
+  targetActorId: string,
+): Promise<string | null> {
+  const row = await orm(db)
+    .select({ memo: user_memos.memo })
+    .from(user_memos)
+    .where(
+      and(
+        eq(user_memos.user_id, userId),
+        eq(user_memos.target_actor_id, targetActorId),
+      ),
+    )
+    .get();
+  return row?.memo ?? null;
+}
+
+export async function setUserMemo(
+  db: D1Database,
+  userId: string,
+  targetActorId: string,
+  memo: string,
+): Promise<void> {
+  await orm(db)
+    .insert(user_memos)
+    .values({
+      user_id: userId,
+      target_actor_id: targetActorId,
+      memo,
+      updated_at: new Date().toISOString(),
+    })
+    .onConflictDoUpdate({
+      target: [user_memos.user_id, user_memos.target_actor_id],
+      set: { memo, updated_at: new Date().toISOString() },
+    });
+}
+
+export async function removeUserMemo(
+  db: D1Database,
+  userId: string,
+  targetActorId: string,
+): Promise<void> {
+  await orm(db)
+    .delete(user_memos)
+    .where(
+      and(
+        eq(user_memos.user_id, userId),
+        eq(user_memos.target_actor_id, targetActorId),
+      ),
+    );
 }

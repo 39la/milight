@@ -67,6 +67,14 @@ export type NotificationRecieveConfig = Record<
   NotificationRecieveConfigValue
 >;
 
+/** Misskey poll stored on a note. Votes live in `poll_votes`. */
+export interface PollPayload {
+  choices: string[];
+  multiple: boolean;
+  /** Unix milliseconds, or null for no expiry. */
+  expiresAt: number | null;
+}
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   username: text("username").notNull().unique(),
@@ -87,6 +95,13 @@ export const users = sqliteTable("users", {
   prevent_ai_learning: integer("prevent_ai_learning").notNull().default(0),
   is_explorable: integer("is_explorable").notNull().default(1),
   hide_online_status: integer("hide_online_status").notNull().default(0),
+  following_visibility: text("following_visibility")
+    .notNull()
+    .default("public"),
+  followers_visibility: text("followers_visibility")
+    .notNull()
+    .default("public"),
+  public_reactions: integer("public_reactions").notNull().default(1),
   memo: text("memo"),
   followed_message: text("followed_message"),
   notification_recieve_config: text("notification_recieve_config", {
@@ -171,6 +186,12 @@ export const actors = sqliteTable(
     public_key_pem: text("public_key_pem"),
     icon_url: text("icon_url"),
     image_url: text("image_url"),
+    fields: text("fields", { mode: "json" })
+      .$type<ProfileField[]>()
+      .notNull()
+      .default([]),
+    is_locked: integer("is_locked").notNull().default(0),
+    birthday: text("birthday"),
     raw_json: text("raw_json"),
     fetched_at: text("fetched_at"),
     created_at: text("created_at").notNull(),
@@ -253,6 +274,19 @@ export const posts = sqliteTable(
     summary: text("summary"),
     sensitive: integer("sensitive").notNull().default(0),
     visibility: text("visibility").notNull().default("public"),
+    /** Misskey `localOnly`: keep the note off ActivityPub delivery. */
+    local_only: integer("local_only").notNull().default(0),
+    /**
+     * Actor ids allowed to read a `direct` (Misskey `specified`) note.
+     * User ids received from the client are resolved to actors on write; the
+     * DTO maps local actors back to user ids.
+     */
+    visible_actor_ids: text("visible_actor_ids", { mode: "json" })
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    reaction_acceptance: text("reaction_acceptance"),
+    poll: text("poll", { mode: "json" }).$type<PollPayload | null>(),
     language: text("language"),
     published_at: text("published_at").notNull(),
     edited_at: text("edited_at"),
@@ -326,6 +360,9 @@ export const follows = sqliteTable(
       .references(() => actors.id, { onDelete: "cascade" }),
     state: text("state").notNull().default("pending"),
     uri: text("uri").unique(),
+    /** `normal` / `none`; null means the upstream default. */
+    notify: text("notify"),
+    with_replies: integer("with_replies").notNull().default(0),
     created_at: text("created_at").notNull(),
     accepted_at: text("accepted_at"),
   },
@@ -378,6 +415,7 @@ export const announces = sqliteTable(
       .notNull()
       .references(() => posts.id, { onDelete: "cascade" }),
     uri: text("uri").notNull(),
+    local_only: integer("local_only").notNull().default(0),
     created_at: text("created_at").notNull(),
   },
   (table) => [
@@ -390,6 +428,25 @@ export const announces = sqliteTable(
  * Misskey emoji reactions. One reaction per actor per note, stored as the raw
  * string the client sent (a unicode emoji or `:shortcode:`).
  */
+/** Votes on a Misskey poll. One row per actor and choice. */
+export const poll_votes = sqliteTable(
+  "poll_votes",
+  {
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    actor_id: text("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    choice: integer("choice").notNull(),
+    created_at: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.post_id, table.actor_id, table.choice] }),
+    index("idx_poll_votes_post").on(table.post_id),
+  ],
+);
+
 export const reactions = sqliteTable(
   "reactions",
   {
@@ -451,6 +508,21 @@ export const post_tags = sqliteTable(
  * Attachments received from a remote Note. Local uploads live in `note_files`
  * and R2; remote media is only referenced by URL.
  */
+/** Actors mentioned by a note (or addressed by a `specified` note). */
+export const post_mentions = sqliteTable(
+  "post_mentions",
+  {
+    post_id: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    actor_uri: text("actor_uri").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.post_id, table.actor_uri] }),
+    index("idx_post_mentions_actor").on(table.actor_uri),
+  ],
+);
+
 export const post_attachments = sqliteTable(
   "post_attachments",
   {
@@ -513,13 +585,29 @@ export const notifications = sqliteTable(
   (table) => [
     check(
       "notifications_type_check",
-      sql`${table.type} in ('follow', 'favourite', 'reblog', 'mention', 'reply', 'quote', 'reaction')`,
+      sql`${table.type} in ('follow', 'favourite', 'reblog', 'mention', 'reply', 'quote', 'reaction', 'receiveFollowRequest', 'followRequestAccepted')`,
     ),
     index("idx_notifications_user").on(table.user_id, desc(table.created_at)),
   ],
 );
 
 /** Last-read position per timeline, as exposed by `/api/v1/markers`. */
+/** Per-viewer memo shown on another user's profile. */
+export const user_memos = sqliteTable(
+  "user_memos",
+  {
+    user_id: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    target_actor_id: text("target_actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    memo: text("memo").notNull(),
+    updated_at: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.user_id, table.target_actor_id] })],
+);
+
 export const markers = sqliteTable(
   "markers",
   {

@@ -158,6 +158,7 @@ describe("streaming", () => {
         actor_id: string;
         post_id: string;
         uri: string;
+        local_only: number;
         created_at: string;
       }>();
     if (boost == null) throw new Error("announce not stored");

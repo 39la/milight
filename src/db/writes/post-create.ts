@@ -1,5 +1,5 @@
 import { batch, orm } from "../client.ts";
-import { note_files, post_tags, posts } from "../schema.ts";
+import { note_files, post_mentions, post_tags, posts } from "../schema.ts";
 import type { NewPost, PostRecord } from "../tables/posts.ts";
 
 /**
@@ -14,6 +14,7 @@ export async function insertPostWithRelations(
   post: NewPost,
   tags: string[],
   fileIds: string[],
+  mentionActorUris: string[] = [],
 ): Promise<PostRecord> {
   const client = orm(db);
   const statements = [
@@ -50,6 +51,19 @@ export async function insertPostWithRelations(
                 post_id: post.id,
                 file_id: fileId,
                 position,
+              })),
+            )
+            .onConflictDoNothing(),
+        ]),
+    ...(mentionActorUris.length === 0
+      ? []
+      : [
+          client
+            .insert(post_mentions)
+            .values(
+              [...new Set(mentionActorUris)].map((actorUri) => ({
+                post_id: post.id,
+                actor_uri: actorUri,
               })),
             )
             .onConflictDoNothing(),

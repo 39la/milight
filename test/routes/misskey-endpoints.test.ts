@@ -11,7 +11,8 @@ function routedEndpoints(): string[] {
   const keys = new Set<string>();
   for (const route of misskeyRoutes.routes) {
     if (route.method !== "POST" && route.method !== "GET") continue;
-    keys.add(route.path.replace(/^\/+/, ""));
+    const path = route.path.replace(/^\/+/, "");
+    if (path !== "*") keys.add(path);
   }
   for (const route of emojiAdminV2Routes.routes) {
     if (route.method !== "POST" && route.method !== "GET") continue;

@@ -4,12 +4,22 @@ import type { Context } from "hono";
 import { misskeyError } from "../../api/misskey/errors.ts";
 import type { MisskeyNote } from "../../api/misskey/serializers.ts";
 import {
+  globalTimelineSchema,
+  homeTimelineSchema,
+  hybridTimelineSchema,
+  localTimelineSchema,
   noteCreateSchema,
   notesSearchSchema,
   notePartialBulkSchema,
   notesByTagSchema,
   noteReactionCreateSchema,
   noteStateSchema,
+  notesChildrenSchema,
+  notesConversationSchema,
+  notesMentionsSchema,
+  notesReactionsSchema,
+  pollVoteSchema,
+  notesRenotesSchema,
 } from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
 import {
@@ -27,13 +37,14 @@ import { publishNote } from "../../api/streaming.ts";
 import { findActorById, findActorsByIds } from "../../db/tables/actors.ts";
 import {
   findLivePost,
+  findPostById,
   listAncestors,
   listDescendants,
-  listPostsMentioning,
+  listPostsMentioningActor,
   listPostsRenoting,
   listPublicNotes,
   listPublicPosts,
-  listRepliesToActor,
+  listRepliesToPost,
   type PostRecord,
 } from "../../db/tables/posts.ts";
 import {
@@ -42,10 +53,15 @@ import {
   listPublicAnnounces,
 } from "../../db/tables/announces.ts";
 import { findFavourite } from "../../db/tables/favourites.ts";
+import { listFollowingActors } from "../../db/tables/follows.ts";
+import { addPollVote, loadPollVotes } from "../../db/tables/polls.ts";
 import { findPostsByIds } from "../../db/tables/posts.ts";
-import { listPostIdsByTag, extractTags } from "../../db/tables/tags.ts";
-import { findFilesByIds } from "../../db/tables/files.ts";
-import { summarizeReactions } from "../../db/tables/emoji-reactions.ts";
+import {
+  extractTags,
+  listPostIdsByTag,
+  listPostIdsByTagQuery,
+} from "../../db/tables/tags.ts";
+import { findFilesByIds, listPostIdsWithFiles } from "../../db/tables/files.ts";
 import {
   clearNoteReaction,
   favouritePost,
@@ -62,6 +78,7 @@ import {
 } from "../../domain/timelines.ts";
 import {
   loadNoteReactionViews,
+  loadPostViews,
   newPostView,
   type PostView,
 } from "../../domain/views.ts";
@@ -91,8 +108,7 @@ export const noteRoutes = new Hono<AppEnv>();
 
 // ---------------------------------------------------------------- creation
 
-// TODO: `poll` and `visibleUserIds` are also ignored.
-// TODO: `fileIds` is ignored; media upload is not implemented.
+// TODO: polls are local-only; ActivityPub `Question`/`Vote` is not sent yet.
 noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
   const params = await readParams(c);
   const auth = await requireWriteAuth(c, params);
@@ -106,7 +122,7 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
     return misskeyError(c, "INVALID_PARAM", "Invalid visibility.");
   }
 
-  const fileIds = input.fileIds ?? [];
+  const fileIds = input.fileIds ?? input.mediaIds ?? [];
   if (fileIds.length > 0) {
     const files = await findFilesByIds(c.env.DB, fileIds);
     if (
@@ -130,6 +146,22 @@ noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
       renoteId: input.renoteId ?? null,
       replyId: input.replyId ?? null,
       fileIds,
+      localOnly: input.localOnly === true,
+      visibleUserIds: input.visibleUserIds ?? [],
+      reactionAcceptance: input.reactionAcceptance ?? null,
+      noExtractMentions: input.noExtractMentions === true,
+      noExtractHashtags: input.noExtractHashtags === true,
+      poll:
+        input.poll == null
+          ? null
+          : {
+              choices: input.poll.choices,
+              multiple: input.poll.multiple === true,
+              expiresAt:
+                input.poll.expiredAfter != null
+                  ? Date.now() + input.poll.expiredAfter
+                  : (input.poll.expiresAt ?? null),
+            },
     },
     { background },
   );
@@ -189,14 +221,28 @@ noteRoutes.post("/notes/delete", async (c) => {
   }
 
   const deleted = await deleteLocalPost(c.env.DB, noteId, auth.actor.id);
-  if (deleted == null) {
+  if (deleted != null) {
+    await requestBackground(c)(
+      () => sendPostDelete(c.env, auth.origin, auth.user, deleted, auth.actor),
+      "post delete delivery",
+    );
+    return c.body(null, 204);
+  }
+
+  // The official client un-renotes by deleting the wrapper Note id. Pure
+  // renotes live in `announces`, so resolve that id here as well.
+  const announce = await findAnnounceById(c.env.DB, noteId);
+  if (announce == null || announce.actor_id !== auth.actor.id) {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
-  await requestBackground(c)(
-    () => sendPostDelete(c.env, auth.origin, auth.user, deleted, auth.actor),
-    "post delete delivery",
-  );
-  return c.json({});
+  const target = await findPostById(c.env.DB, announce.post_id);
+  if (target == null) {
+    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+  }
+  await unreblogPost(c.env, auth.origin, auth.user, auth.actor, target, {
+    background: requestBackground(c),
+  });
+  return c.body(null, 204);
 });
 
 // ------------------------------------------------------------------- reads
@@ -244,16 +290,20 @@ noteRoutes.post(
 
     const viewer = await optionalActorId(c, params);
     const byId = await findPostsByIds(c.env.DB, noteIds);
-    const ids = noteIds.filter((id) => {
-      const post = byId.get(id);
-      return post != null && post.deleted_at == null;
+    const visible = await filterVisiblePosts(
+      c.env.DB,
+      [...byId.values()],
+      viewer,
+    );
+    const views = await loadPostViews(c.env.DB, visible, {
+      userId: null,
+      actorId: viewer,
     });
-    const reactions = await summarizeReactions(c.env.DB, ids, viewer);
     return c.json(
-      ids.map((id) => ({
-        id,
-        reactions: reactions.get(id)?.byEmoji ?? {},
-        reactionEmojis: {},
+      views.map((view) => ({
+        id: view.post.id,
+        reactions: view.reactions.byEmoji,
+        reactionEmojis: view.reactionEmojis,
       })),
     );
   },
@@ -288,15 +338,16 @@ noteRoutes.post("/notes", misskeyJson(notesSearchSchema), async (c) => {
   const input = c.req.valid("json");
   const localOnly = input.localOnly === true || input.local === true;
 
-  // Media and polls are not implemented: only the "none" side is meaningful.
-  if (input.withFiles === true || input.poll === true) return c.json([]);
+  // Polls are not modelled; `poll: true` has no rows to return.
+  if (input.poll === true) return c.json([]);
 
   const posts = await listPublicNotes(c.env.DB, {
-    ...parsePagination(params, 20, 100),
+    ...parsePagination(params, 10, 100),
     localOnly: input.host == null && localOnly,
     host: input.host,
     reply: input.reply,
     renote: input.renote,
+    files: input.withFiles,
   });
   return c.json(await renderNotes(c, posts, viewer));
 });
@@ -314,10 +365,7 @@ noteRoutes.post("/notes/children", async (c) => {
   }
 
   const pagination = parsePagination(params, 10, 100);
-  const children = await listDescendants(c.env.DB, note.id, {
-    limit: pagination.limit,
-    maxId: pagination.maxId,
-  });
+  const children = await listDescendants(c.env.DB, note.id, pagination);
   return c.json(
     await renderNotes(
       c,
@@ -327,92 +375,252 @@ noteRoutes.post("/notes/children", async (c) => {
   );
 });
 
-noteRoutes.post("/notes/conversation", async (c) => {
-  const params = await readParams(c);
-  const noteId = parseNoteId(params);
-  if (noteId == null) {
-    return misskeyError(c, "INVALID_PARAM", "noteId is required.");
-  }
-  const viewer = await optionalActorId(c, params);
-  const note = await findVisiblePost(c.env.DB, noteId, viewer);
-  if (note == null) {
-    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
-  }
+noteRoutes.post(
+  "/notes/conversation",
+  misskeyJson(notesConversationSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const input = c.req.valid("json");
+    const viewer = await optionalActorId(c, params);
+    const note = await findVisiblePost(c.env.DB, input.noteId, viewer);
+    if (note == null) {
+      return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    }
 
-  // Misskey returns the reply chain (ancestors), nearest parent first.
-  const ancestors = (await listAncestors(c.env.DB, note)).reverse();
-  return c.json(
-    await renderNotes(
-      c,
-      await filterVisiblePosts(c.env.DB, ancestors, viewer),
-      viewer,
-    ),
-  );
-});
+    // Misskey returns the reply chain (ancestors), nearest parent first.
+    const limit = Math.min(Math.max(input.limit ?? 10, 1), 100);
+    const offset = Math.max(input.offset ?? 0, 0);
+    const ancestors = (await listAncestors(c.env.DB, note))
+      .reverse()
+      .slice(offset, offset + limit);
+    return c.json(
+      await renderNotes(
+        c,
+        await filterVisiblePosts(c.env.DB, ancestors, viewer),
+        viewer,
+      ),
+    );
+  },
+);
 
 // -------------------------------------------------------------- timelines
 
-noteRoutes.post("/notes/timeline", async (c) => {
-  const params = await readParams(c);
-  const auth = await requireActorSession(c, params);
-  if (auth instanceof Response) return auth;
-
-  const pagination = parsePagination(params, 20, 100);
-  const page = await loadHomeTimeline(c.env.DB, auth.actor.id, pagination);
-  return c.json(
-    await renderTimeline(
-      c,
-      page.posts,
-      page.announces,
-      auth.actor.id,
-      pagination.limit,
-    ),
+async function filterHomeAnnounces(
+  c: Context<AppEnv>,
+  announces: import("../../db/tables/announces.ts").AnnounceWithPost[],
+  viewerActorId: string,
+  input: {
+    includeMyRenotes?: boolean;
+    includeRenotedMyNotes?: boolean;
+    includeLocalRenotes?: boolean;
+  },
+): Promise<import("../../db/tables/announces.ts").AnnounceWithPost[]> {
+  if (
+    input.includeMyRenotes !== false &&
+    input.includeRenotedMyNotes !== false &&
+    input.includeLocalRenotes !== false
+  ) {
+    return announces;
+  }
+  const targets = await findPostsByIds(
+    c.env.DB,
+    announces.map((announce) => announce.post_id),
   );
-});
+  return announces.filter((announce) => {
+    const target = targets.get(announce.post_id);
+    if (target == null) return false;
+    if (
+      input.includeMyRenotes === false &&
+      announce.actor_id === viewerActorId
+    ) {
+      return false;
+    }
+    if (
+      input.includeRenotedMyNotes === false &&
+      target.actor_id === viewerActorId
+    ) {
+      return false;
+    }
+    if (input.includeLocalRenotes === false && target.is_local === 1) {
+      return false;
+    }
+    return true;
+  });
+}
 
-noteRoutes.post("/notes/local-timeline", async (c) => {
-  const params = await readParams(c);
-  const viewer = await optionalActorId(c, params);
-  const pagination = parsePagination(params, 20, 100);
-  const [posts, announces] = await Promise.all([
-    listPublicPosts(c.env.DB, { ...pagination, localOnly: true }),
-    listPublicAnnounces(c.env.DB, { ...pagination, localOnly: true }),
-  ]);
-  return c.json(
-    await renderTimeline(c, posts, announces, viewer, pagination.limit),
+async function onlyAnnouncesWithFiles(
+  c: Context<AppEnv>,
+  announces: import("../../db/tables/announces.ts").AnnounceWithPost[],
+): Promise<import("../../db/tables/announces.ts").AnnounceWithPost[]> {
+  const withFiles = await listPostIdsWithFiles(
+    c.env.DB,
+    announces.map((announce) => announce.post_id),
   );
-});
+  return announces.filter((announce) => withFiles.has(announce.post_id));
+}
 
-noteRoutes.post("/notes/global-timeline", async (c) => {
-  const params = await readParams(c);
-  const viewer = await optionalActorId(c, params);
-  const pagination = parsePagination(params, 20, 100);
-  const [posts, announces] = await Promise.all([
-    listPublicPosts(c.env.DB, pagination),
-    listPublicAnnounces(c.env.DB, pagination),
-  ]);
-  return c.json(
-    await renderTimeline(c, posts, announces, viewer, pagination.limit),
-  );
-});
+noteRoutes.post(
+  "/notes/timeline",
+  misskeyJson(homeTimelineSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const auth = await requireActorSession(c, params);
+    if (auth instanceof Response) return auth;
 
-noteRoutes.post("/notes/hybrid-timeline", async (c) => {
-  const params = await readParams(c);
-  const auth = await requireActorSession(c, params);
-  if (auth instanceof Response) return auth;
+    const input = c.req.valid("json");
+    const pagination = parsePagination(params, 10, 100);
+    const page = await loadHomeTimeline(c.env.DB, auth.actor.id, {
+      ...pagination,
+      onlyWithFiles: input.withFiles === true,
+    });
+    return c.json(
+      await renderTimeline(
+        c,
+        page.posts,
+        input.withRenotes === false
+          ? []
+          : input.withFiles === true
+            ? await filterHomeAnnounces(
+                c,
+                await onlyAnnouncesWithFiles(c, page.announces),
+                auth.actor.id,
+                input,
+              )
+            : await filterHomeAnnounces(
+                c,
+                page.announces,
+                auth.actor.id,
+                input,
+              ),
+        auth.actor.id,
+        pagination.limit,
+        pagination.ascending,
+      ),
+    );
+  },
+);
 
-  const pagination = parsePagination(params, 20, 100);
-  const page = await loadHybridTimeline(c.env.DB, auth.actor.id, pagination);
-  return c.json(
-    await renderTimeline(
-      c,
-      page.posts,
-      page.announces,
-      auth.actor.id,
-      pagination.limit,
-    ),
-  );
-});
+noteRoutes.post(
+  "/notes/local-timeline",
+  misskeyJson(localTimelineSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const viewer = await optionalActorId(c, params);
+    const input = c.req.valid("json");
+    if (input.withReplies === true && input.withFiles === true) {
+      return misskeyError(
+        c,
+        "BOTH_WITH_REPLIES_AND_WITH_FILES",
+        "Specifying both withReplies and withFiles is not supported",
+        400,
+      );
+    }
+    const pagination = parsePagination(params, 10, 100);
+    const options = {
+      ...pagination,
+      localOnly: true,
+      withReplies: input.withReplies === true,
+      onlyWithFiles: input.withFiles === true,
+    };
+    const [posts, announces] = await Promise.all([
+      listPublicPosts(c.env.DB, options),
+      input.withRenotes === false
+        ? Promise.resolve([])
+        : listPublicAnnounces(c.env.DB, options),
+    ]);
+    return c.json(
+      await renderTimeline(
+        c,
+        posts,
+        announces,
+        viewer,
+        pagination.limit,
+        pagination.ascending,
+      ),
+    );
+  },
+);
+
+noteRoutes.post(
+  "/notes/global-timeline",
+  misskeyJson(globalTimelineSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const viewer = await optionalActorId(c, params);
+    const input = c.req.valid("json");
+    const pagination = parsePagination(params, 10, 100);
+    const options = {
+      ...pagination,
+      onlyWithFiles: input.withFiles === true,
+    };
+    const [posts, announces] = await Promise.all([
+      listPublicPosts(c.env.DB, options),
+      input.withRenotes === false
+        ? Promise.resolve([])
+        : listPublicAnnounces(c.env.DB, options),
+    ]);
+    return c.json(
+      await renderTimeline(
+        c,
+        posts,
+        announces,
+        viewer,
+        pagination.limit,
+        pagination.ascending,
+      ),
+    );
+  },
+);
+
+noteRoutes.post(
+  "/notes/hybrid-timeline",
+  misskeyJson(hybridTimelineSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const auth = await requireActorSession(c, params);
+    if (auth instanceof Response) return auth;
+    const input = c.req.valid("json");
+    if (input.withReplies === true && input.withFiles === true) {
+      return misskeyError(
+        c,
+        "BOTH_WITH_REPLIES_AND_WITH_FILES",
+        "Specifying both withReplies and withFiles is not supported",
+        400,
+      );
+    }
+
+    const pagination = parsePagination(params, 10, 100);
+    const page = await loadHybridTimeline(c.env.DB, auth.actor.id, {
+      ...pagination,
+      withReplies: input.withReplies === true,
+      onlyWithFiles: input.withFiles === true,
+    });
+    return c.json(
+      await renderTimeline(
+        c,
+        page.posts,
+        input.withRenotes === false
+          ? []
+          : input.withFiles === true
+            ? await filterHomeAnnounces(
+                c,
+                await onlyAnnouncesWithFiles(c, page.announces),
+                auth.actor.id,
+                input,
+              )
+            : await filterHomeAnnounces(
+                c,
+                page.announces,
+                auth.actor.id,
+                input,
+              ),
+        auth.actor.id,
+        pagination.limit,
+        pagination.ascending,
+      ),
+    );
+  },
+);
 
 /**
  * `/notes/featured`. There is no curation yet, so this is the newest public
@@ -420,10 +628,13 @@ noteRoutes.post("/notes/hybrid-timeline", async (c) => {
  */
 async function featuredNotes(c: Context<AppEnv>) {
   const params = await readParams(c);
+  // Channels are not modelled; a channel-scoped featured timeline is empty.
+  if (params.channelId != null && params.channelId !== "") return c.json([]);
   const viewer = await optionalActorId(c, params);
   const posts = await listPublicPosts(c.env.DB, {
-    ...parsePagination(params, 10, 50),
+    ...parsePagination(params, 10, 100),
     localOnly: true,
+    withReplies: false,
   });
   return c.json(await renderNotes(c, posts, viewer));
 }
@@ -437,17 +648,45 @@ async function notesByTag(
   input: import("valibot").InferOutput<typeof notesByTagSchema>,
 ) {
   const viewer = await optionalActorId(c, await readParams(c));
-  const ids = await listPostIdsByTag(c.env.DB, input.tag, {
-    limit: Math.min(Math.max(input.limit ?? 20, 1), 100),
-    maxId: input.untilId,
-    sinceId: input.sinceId,
-  });
+  if (input.poll === true) return c.json([]);
+  const limit = Math.min(Math.max(input.limit ?? 10, 1), 100);
+  const ids =
+    input.tag != null
+      ? await listPostIdsByTag(c.env.DB, input.tag, {
+          limit: Math.min(limit * 4, 100),
+          maxId: input.untilId,
+          sinceId: input.sinceId,
+        })
+      : await listPostIdsByTagQuery(c.env.DB, input.query ?? [], {
+          limit: Math.min(limit * 4, 100),
+          maxId: input.untilId,
+          sinceId: input.sinceId,
+        });
   const byId = await findPostsByIds(c.env.DB, ids);
-  const posts = ids.flatMap((id) => {
+  let posts = ids.flatMap((id) => {
     const post = byId.get(id);
     return post == null || post.deleted_at != null ? [] : [post];
   });
-  return c.json(await renderNotes(c, posts, viewer));
+  if (input.reply !== undefined) {
+    posts = posts.filter((post) =>
+      input.reply ? post.in_reply_to_id != null : post.in_reply_to_id == null,
+    );
+  }
+  if (input.renote !== undefined) {
+    posts = posts.filter((post) =>
+      input.renote ? post.renote_id != null : post.renote_id == null,
+    );
+  }
+  if (input.withFiles !== undefined) {
+    const withFiles = await listPostIdsWithFiles(
+      c.env.DB,
+      posts.map((post) => post.id),
+    );
+    posts = posts.filter((post) =>
+      input.withFiles ? withFiles.has(post.id) : !withFiles.has(post.id),
+    );
+  }
+  return c.json(await renderNotes(c, posts.slice(0, limit), viewer));
 }
 
 noteRoutes.post("/notes/search-by-tag", misskeyJson(notesByTagSchema), (c) =>
@@ -457,53 +696,110 @@ noteRoutes.get("/notes/search-by-tag", misskeyQuery(notesByTagSchema), (c) =>
   notesByTag(c, c.req.valid("query")),
 );
 
-noteRoutes.post("/notes/mentions", async (c) => {
-  const params = await readParams(c);
-  const auth = await requireActorSession(c, params);
-  if (auth instanceof Response) return auth;
+noteRoutes.post(
+  "/notes/mentions",
+  misskeyJson(notesMentionsSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const auth = await requireActorSession(c, params);
+    if (auth instanceof Response) return auth;
+    const input = c.req.valid("json");
+    const pagination = parsePagination(params, 10, 100);
+    const followingActorIds =
+      input.following === true
+        ? await listFollowingActors(c.env.DB, auth.actor.id, 5_000)
+        : undefined;
+    const visibility =
+      input.visibility == null ? undefined : parseVisibility(input.visibility);
+    if (visibility === "invalid") {
+      return misskeyError(c, "INVALID_PARAM", "Invalid visibility.");
+    }
+    const posts = await listPostsMentioningActor(
+      c.env.DB,
+      auth.actor.uri ?? "",
+      {
+        ...pagination,
+        followingActorIds,
+        visibility,
+      },
+    );
+    return c.json(
+      await renderNotes(
+        c,
+        await filterVisiblePosts(c.env.DB, posts, auth.actor.id),
+        auth.actor.id,
+      ),
+    );
+  },
+);
 
-  const posts = await listPostsMentioning(
-    c.env.DB,
-    auth.user.username,
-    parsePagination(params, 20, 100),
-  );
-  return c.json(await renderNotes(c, posts, auth.actor.id));
-});
+noteRoutes.post(
+  "/notes/replies",
+  misskeyJson(notesChildrenSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const input = c.req.valid("json");
+    const viewer = await optionalActorId(c, params);
+    const note = await findVisiblePost(c.env.DB, input.noteId, viewer);
+    if (note == null) {
+      return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    }
+    const posts = await listRepliesToPost(
+      c.env.DB,
+      note.id,
+      parsePagination(params, 10, 100),
+    );
+    return c.json(
+      await renderNotes(
+        c,
+        await filterVisiblePosts(c.env.DB, posts, viewer),
+        viewer,
+      ),
+    );
+  },
+);
 
-noteRoutes.post("/notes/replies", async (c) => {
-  const params = await readParams(c);
-  const auth = await requireActorSession(c, params);
-  if (auth instanceof Response) return auth;
-
-  const posts = await listRepliesToActor(
-    c.env.DB,
-    auth.actor.id,
-    parsePagination(params, 20, 100),
-  );
-  return c.json(await renderNotes(c, posts, auth.actor.id));
-});
+/** Misskey silently falls back to ❤ when the note restricts reactions. */
+function normalizeReaction(
+  note: PostRecord,
+  reaction: string,
+  remote: boolean,
+): string {
+  const acceptance = note.reaction_acceptance;
+  if (acceptance === "likeOnly") return "❤";
+  if (acceptance === "likeOnlyForRemote" && remote) return "❤";
+  if (acceptance === "nonSensitiveOnly" && note.sensitive === 1) return "❤";
+  if (
+    acceptance === "nonSensitiveOnlyForLocalLikeOnlyForRemote" &&
+    (remote || note.sensitive === 1)
+  ) {
+    return "❤";
+  }
+  return reaction;
+}
 
 // ------------------------------------------------------------ interactions
 
-noteRoutes.post("/notes/reactions", async (c) => {
-  const params = await readParams(c);
-  const noteId = parseNoteId(params);
-  if (noteId == null) {
-    return misskeyError(c, "INVALID_PARAM", "noteId is required.");
-  }
-  const viewer = await optionalActorId(c, params);
-  const note = await findVisiblePost(c.env.DB, noteId, viewer);
-  if (note == null) {
-    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
-  }
+noteRoutes.post(
+  "/notes/reactions",
+  misskeyJson(notesReactionsSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const viewer = await optionalActorId(c, params);
+    const input = c.req.valid("json");
+    const note = await findVisiblePost(c.env.DB, input.noteId, viewer);
+    if (note == null) {
+      return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    }
 
-  const views = await loadNoteReactionViews(
-    c.env.DB,
-    note.id,
-    parsePagination(params, 20, 100).limit,
-  );
-  return c.json(views.map((view) => presentReaction(view)));
-});
+    const pagination = parsePagination(params, 10, 100);
+    const views = await loadNoteReactionViews(c.env.DB, note.id, {
+      ...pagination,
+      type: input.type ?? null,
+    });
+    return c.json(views.map((view) => presentReaction(view)));
+  },
+);
 
 noteRoutes.post(
   "/notes/reactions/create",
@@ -519,19 +815,24 @@ noteRoutes.post(
       return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
     }
 
+    const reaction = normalizeReaction(
+      note,
+      input.reaction,
+      auth.actor.domain != null,
+    );
     const changed = await setNoteReaction(
       c.env,
       auth.origin,
       auth.user,
       auth.actor,
       note,
-      input.reaction,
+      reaction,
       { background: requestBackground(c) },
     );
     if (!changed) {
       return misskeyError(c, "ALREADY_REACTED", "Already reacted.", 400);
     }
-    return c.json({});
+    return c.body(null, 204);
   },
 );
 
@@ -549,10 +850,18 @@ noteRoutes.post("/notes/reactions/delete", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await clearNoteReaction(c.env, auth.origin, auth.user, auth.actor, note, {
-    background: requestBackground(c),
-  });
-  return c.json({});
+  const cleared = await clearNoteReaction(
+    c.env,
+    auth.origin,
+    auth.user,
+    auth.actor,
+    note,
+    { background: requestBackground(c) },
+  );
+  if (!cleared) {
+    return misskeyError(c, "NOT_REACTED", "You have not reacted.", 400);
+  }
+  return c.body(null, 204);
 });
 
 noteRoutes.post("/notes/favorites/create", async (c) => {
@@ -569,11 +878,26 @@ noteRoutes.post("/notes/favorites/create", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await favouritePost(c.env, auth.origin, auth.user, auth.actor, note, {
-    notify: false,
-    background: requestBackground(c),
-  });
-  return c.json({});
+  const favourite = await favouritePost(
+    c.env,
+    auth.origin,
+    auth.user,
+    auth.actor,
+    note,
+    {
+      notify: false,
+      background: requestBackground(c),
+    },
+  );
+  if (!favourite.created) {
+    return misskeyError(
+      c,
+      "ALREADY_FAVORITED",
+      "The note has already been marked as a favorite.",
+      400,
+    );
+  }
+  return c.body(null, 204);
 });
 
 noteRoutes.post("/notes/favorites/delete", async (c) => {
@@ -590,47 +914,65 @@ noteRoutes.post("/notes/favorites/delete", async (c) => {
     return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
   }
 
-  await unfavouritePost(c.env, auth.origin, auth.user, auth.actor, note, {
-    background: requestBackground(c),
-  });
-  return c.json({});
-});
-
-noteRoutes.post("/notes/renotes", async (c) => {
-  const params = await readParams(c);
-  const noteId = parseNoteId(params);
-  if (noteId == null) {
-    return misskeyError(c, "INVALID_PARAM", "noteId is required.");
-  }
-  const viewer = await optionalActorId(c, params);
-  const note = await findVisiblePost(c.env.DB, noteId, viewer);
-  if (note == null) {
-    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
-  }
-
-  const pagination = parsePagination(params, 20, 100);
-  const [rows, quotes, original] = await Promise.all([
-    listAnnouncesByPost(c.env.DB, note.id, pagination.limit),
-    listPostsRenoting(c.env.DB, note.id, pagination),
-    renderNote(c, note, viewer),
-  ]);
-  if (original == null) return c.json([]);
-  const visibleQuotes = await filterVisiblePosts(c.env.DB, quotes, viewer);
-  const quoteNotes = await renderNotes(c, visibleQuotes, viewer);
-  const actors = await findActorsByIds(c.env.DB, [
-    ...new Set(rows.map((row) => row.actor_id)),
-  ]);
-  const actorById = new Map(actors.map((actor) => [actor.id, actor]));
-  const renoteNotes = rows.flatMap((row) => {
-    const actor = actorById.get(row.actor_id);
-    return actor == null ? [] : [presentRenoteNote(row, original, actor)];
-  });
-  return c.json(
-    [...quoteNotes, ...renoteNotes]
-      .sort((a, b) => String(b.id).localeCompare(String(a.id)))
-      .slice(0, pagination.limit),
+  const removed = await unfavouritePost(
+    c.env,
+    auth.origin,
+    auth.user,
+    auth.actor,
+    note,
+    { background: requestBackground(c) },
   );
+  if (!removed) {
+    return misskeyError(
+      c,
+      "NOT_FAVORITED",
+      "You have not marked that note a favorite.",
+      400,
+    );
+  }
+  return c.body(null, 204);
 });
+
+noteRoutes.post(
+  "/notes/renotes",
+  misskeyJson(notesRenotesSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const viewer = await optionalActorId(c, params);
+    const input = c.req.valid("json");
+    const note = await findVisiblePost(c.env.DB, input.noteId, viewer);
+    if (note == null) {
+      return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    }
+
+    const pagination = parsePagination(params, 10, 100);
+    const [rows, quotes, original] = await Promise.all([
+      listAnnouncesByPost(c.env.DB, note.id, pagination),
+      listPostsRenoting(c.env.DB, note.id, pagination),
+      renderNote(c, note, viewer),
+    ]);
+    if (original == null) return c.json([]);
+    const visibleQuotes = await filterVisiblePosts(c.env.DB, quotes, viewer);
+    const quoteNotes = await renderNotes(c, visibleQuotes, viewer);
+    const actors = await findActorsByIds(c.env.DB, [
+      ...new Set(rows.map((row) => row.actor_id)),
+    ]);
+    const actorById = new Map(actors.map((actor) => [actor.id, actor]));
+    const renoteNotes = rows.flatMap((row) => {
+      const actor = actorById.get(row.actor_id);
+      return actor == null ? [] : [presentRenoteNote(row, original, actor)];
+    });
+    return c.json(
+      [...quoteNotes, ...renoteNotes]
+        .sort((a, b) =>
+          pagination.ascending
+            ? String(a.id).localeCompare(String(b.id))
+            : String(b.id).localeCompare(String(a.id)),
+        )
+        .slice(0, pagination.limit),
+    );
+  },
+);
 
 noteRoutes.post("/notes/unrenote", async (c) => {
   const params = await readParams(c);
@@ -649,7 +991,61 @@ noteRoutes.post("/notes/unrenote", async (c) => {
   await unreblogPost(c.env, auth.origin, auth.user, auth.actor, note, {
     background: requestBackground(c),
   });
-  return c.json({});
+
+  // Misskey's unrenote removes my quote renotes of the same note as well.
+  const quotes = await listPostsRenoting(c.env.DB, note.id, { limit: 100 });
+  for (const quote of quotes) {
+    if (quote.actor_id !== auth.actor.id) continue;
+    const deleted = await deleteLocalPost(c.env.DB, quote.id, auth.actor.id);
+    if (deleted == null) continue;
+    await requestBackground(c)(
+      () => sendPostDelete(c.env, auth.origin, auth.user, deleted, auth.actor),
+      "quote delete delivery",
+    );
+  }
+  return c.body(null, 204);
+});
+
+noteRoutes.post("/notes/polls/vote", misskeyJson(pollVoteSchema), async (c) => {
+  const params = await readParams(c);
+  const auth = await requireWriteAuth(c, params);
+  if (auth instanceof Response) return auth;
+  const input = c.req.valid("json");
+  const note = await findVisiblePost(c.env.DB, input.noteId, auth.actor.id);
+  if (note == null) {
+    return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+  }
+  if (note.poll == null) {
+    return misskeyError(c, "NO_POLL", "The note does not attach a poll.", 400);
+  }
+  if (note.poll.expiresAt != null && note.poll.expiresAt < Date.now()) {
+    return misskeyError(
+      c,
+      "ALREADY_EXPIRED",
+      "The poll is already expired.",
+      400,
+    );
+  }
+  if (note.poll.choices[input.choice] == null) {
+    return misskeyError(c, "INVALID_CHOICE", "Choice ID is invalid.", 400);
+  }
+  const existing = await loadPollVotes(c.env.DB, [note.id], auth.actor.id).then(
+    (map) => map.get(note.id),
+  );
+  if (
+    existing != null &&
+    (!note.poll.multiple || existing.voted.has(input.choice))
+  ) {
+    return misskeyError(c, "ALREADY_VOTED", "You have already voted.", 400);
+  }
+  await addPollVote(
+    c.env.DB,
+    note.id,
+    auth.actor.id,
+    input.choice,
+    new Date().toISOString(),
+  );
+  return c.body(null, 204);
 });
 
 // ----------------------------------------------------------------- helpers
@@ -661,6 +1057,15 @@ function createNoteError(
   switch (reason) {
     case "note_not_found":
       return misskeyError(c, "NO_SUCH_NOTE", "No such note.", 404);
+    case "invalid_recipient":
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    case "cannot_renote":
+      return misskeyError(
+        c,
+        "CANNOT_RENOTE_DUE_TO_VISIBILITY",
+        "You cannot renote this note.",
+        400,
+      );
     case "empty_content":
       return misskeyError(c, "INVALID_PARAM", "text is required.");
     case "content_too_long":

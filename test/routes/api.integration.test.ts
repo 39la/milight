@@ -416,7 +416,7 @@ describe("L2-15 error envelopes", () => {
     const body = await json<{
       error: { code: string; id: string; requestId: string };
     }>(response);
-    expect(body.error.code).toBe("AUTHENTICATION_REQUIRED");
+    expect(body.error.code).toBe("AUTHENTICATION_FAILED");
     expect(body.error.id).toBe("b0a7f5f8-dc2f-4171-b91f-de88ad238e14");
     expect(body.error.requestId).toBe(response.headers.get("x-request-id"));
   });

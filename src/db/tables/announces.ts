@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import { batchRows, chunk, orm, type Database, type Query } from "../client.ts";
 import { idConditions, type PageIds } from "../pagination.ts";
@@ -14,6 +14,7 @@ export async function addAnnounce(
     postId: string;
     uri: string;
     createdAt: string;
+    localOnly?: boolean;
   },
 ): Promise<AnnounceRecord | null> {
   const [inserted] = await orm(db)
@@ -23,6 +24,7 @@ export async function addAnnounce(
       actor_id: input.actorId,
       post_id: input.postId,
       uri: input.uri,
+      local_only: input.localOnly ? 1 : 0,
       created_at: input.createdAt,
     })
     .onConflictDoNothing({
@@ -65,7 +67,24 @@ export interface AnnounceWithPost {
   actor_id: string;
   post_id: string;
   uri: string;
+  local_only: number;
   created_at: string;
+}
+
+function announceConditions(options: PageIds) {
+  return [
+    ...idConditions(announces.id, options),
+    ...(options.sinceDate == null
+      ? []
+      : [gt(announces.created_at, options.sinceDate)]),
+    ...(options.untilDate == null
+      ? []
+      : [lt(announces.created_at, options.untilDate)]),
+  ];
+}
+
+function announceOrder(options: PageIds) {
+  return options.ascending ? asc(announces.id) : desc(announces.id);
 }
 
 /** Boosts by a set of actors, newest first, for the home timeline merge. */
@@ -82,19 +101,14 @@ export function listAnnouncesByActorsQueries(
         actor_id: announces.actor_id,
         post_id: announces.post_id,
         uri: announces.uri,
+        local_only: announces.local_only,
         created_at: announces.created_at,
       })
       .from(announces)
       .where(
-        and(
-          inArray(announces.actor_id, part),
-          ...(options.maxId == null ? [] : [lt(announces.id, options.maxId)]),
-          ...(options.sinceId == null
-            ? []
-            : [gt(announces.id, options.sinceId)]),
-        ),
+        and(inArray(announces.actor_id, part), ...announceConditions(options)),
       )
-      .orderBy(desc(announces.id))
+      .orderBy(announceOrder(options))
       .limit(options.limit),
   );
 }
@@ -117,7 +131,7 @@ export async function listAnnouncesByActors(
 /** Public boosts for local/global timelines. Targets must be public. */
 export function listPublicAnnouncesQuery(
   client: Database,
-  options: PageIds & { localOnly?: boolean },
+  options: PageIds & { localOnly?: boolean; onlyWithFiles?: boolean },
 ) {
   return client
     .select({
@@ -125,6 +139,7 @@ export function listPublicAnnouncesQuery(
       actor_id: announces.actor_id,
       post_id: announces.post_id,
       uri: announces.uri,
+      local_only: announces.local_only,
       created_at: announces.created_at,
     })
     .from(announces)
@@ -135,16 +150,21 @@ export function listPublicAnnouncesQuery(
         isNull(posts.deleted_at),
         eq(posts.visibility, "public"),
         ...(options.localOnly ? [isNull(actors.domain)] : []),
-        ...idConditions(announces.id, options),
+        ...(options.onlyWithFiles
+          ? [
+              sql`(exists (select 1 from note_files where note_files.post_id = ${posts.id}) or exists (select 1 from post_attachments where post_attachments.post_id = ${posts.id}))`,
+            ]
+          : []),
+        ...announceConditions(options),
       ),
     )
-    .orderBy(desc(announces.id))
+    .orderBy(announceOrder(options))
     .limit(options.limit);
 }
 
 export async function listPublicAnnounces(
   db: D1Database,
-  options: PageIds & { localOnly?: boolean },
+  options: PageIds & { localOnly?: boolean; onlyWithFiles?: boolean },
 ): Promise<AnnounceWithPost[]> {
   return await listPublicAnnouncesQuery(orm(db), options);
 }
@@ -177,14 +197,14 @@ export async function listAnnouncedPostIds(
 export async function listAnnouncesByPost(
   db: D1Database,
   postId: string,
-  limit: number,
+  options: PageIds,
 ): Promise<AnnounceRecord[]> {
   return await orm(db)
     .select()
     .from(announces)
-    .where(eq(announces.post_id, postId))
-    .orderBy(desc(announces.id))
-    .limit(limit);
+    .where(and(eq(announces.post_id, postId), ...announceConditions(options)))
+    .orderBy(announceOrder(options))
+    .limit(options.limit);
 }
 
 export async function findAnnounceByUri(

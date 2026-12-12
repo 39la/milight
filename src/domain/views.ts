@@ -13,6 +13,7 @@ import {
   type PostAttachmentRecord,
 } from "../db/tables/post-attachments.ts";
 import { listRemoteEmojiUrls } from "../db/tables/remote-emojis.ts";
+import { loadPollVotes } from "../db/tables/polls.ts";
 import { listCustomEmojis } from "../db/tables/emojis.ts";
 import { htmlToText } from "../lib/html.ts";
 import { loadPostViewRelations } from "../db/read-models/post-page.ts";
@@ -96,6 +97,11 @@ export interface PostView {
   reactionEmojis: Record<string, string>;
   /** Custom emoji advertised by the author. */
   actorEmojis: Record<string, string>;
+  poll: {
+    multiple: boolean;
+    expiresAt: string | null;
+    choices: Array<{ text: string; votes: number; isVoted: boolean }>;
+  } | null;
 }
 
 function localAttachment(file: FileRecord): AttachmentView {
@@ -188,6 +194,21 @@ export function newPostView(
     emojis: {},
     reactionEmojis: {},
     actorEmojis: {},
+    poll:
+      post.poll == null
+        ? null
+        : {
+            multiple: post.poll.multiple,
+            expiresAt:
+              post.poll.expiresAt == null
+                ? null
+                : new Date(post.poll.expiresAt).toISOString(),
+            choices: post.poll.choices.map((text) => ({
+              text,
+              votes: 0,
+              isVoted: false,
+            })),
+          },
   };
 }
 
@@ -301,6 +322,11 @@ export async function loadPostViews(
         : listRemoteEmojiUrls(db, remoteDomains),
       needsLocalEmoji ? listCustomEmojis(db) : Promise.resolve([]),
     ]);
+  const pollVotes = await loadPollVotes(
+    db,
+    posts.filter((post) => post.poll != null).map((post) => post.id),
+    viewer.actorId,
+  );
   const localEmojiByCode = new Map(
     localEmojis.map((emoji) => [emoji.name, emoji.url]),
   );
@@ -367,6 +393,21 @@ export async function loadPostViews(
             : (remoteEmojiByDomain.get(actor.domain) ?? [])
           ).entries(),
         ),
+        poll:
+          post.poll == null
+            ? null
+            : {
+                multiple: post.poll.multiple,
+                expiresAt:
+                  post.poll.expiresAt == null
+                    ? null
+                    : new Date(post.poll.expiresAt).toISOString(),
+                choices: post.poll.choices.map((text, index) => ({
+                  text,
+                  votes: pollVotes.get(post.id)?.counts[index] ?? 0,
+                  isVoted: pollVotes.get(post.id)?.voted.has(index) ?? false,
+                })),
+              },
       },
     ];
   });
@@ -562,7 +603,11 @@ export interface RelationshipView {
   following: boolean;
   followedBy: boolean;
   requested: boolean;
+  requestedBy: boolean;
+  notify: string | null;
+  withReplies: boolean;
   blocking: boolean;
+  blockedBy: boolean;
   muting: boolean;
 }
 
@@ -576,19 +621,27 @@ export async function loadRelationship(
   const target = await findActorsByIds(db, [targetId]).then((rows) => rows[0]);
   if (target == null) return null;
 
-  const [following, followedBy, blocking, muting] = await Promise.all([
-    findFollowBetween(db, viewerActorId, target.id),
-    findFollowBetween(db, target.id, viewerActorId),
-    hasRelation(db, "block", userId, target.id),
-    hasRelation(db, "mute", userId, target.id),
-  ]);
+  const [following, followedBy, blocking, blockedBy, muting] =
+    await Promise.all([
+      findFollowBetween(db, viewerActorId, target.id),
+      findFollowBetween(db, target.id, viewerActorId),
+      hasRelation(db, "block", userId, target.id),
+      target.user_id == null
+        ? Promise.resolve(false)
+        : hasRelation(db, "block", target.user_id, viewerActorId),
+      hasRelation(db, "mute", userId, target.id),
+    ]);
 
   return {
     id: target.id,
     following: following?.state === "accepted",
     followedBy: followedBy?.state === "accepted",
     requested: following?.state === "pending",
+    requestedBy: followedBy?.state === "pending",
+    notify: following?.notify ?? null,
+    withReplies: following?.with_replies === 1,
     blocking,
+    blockedBy,
     muting,
   };
 }
@@ -604,9 +657,14 @@ export interface NoteReactionView {
 export async function loadNoteReactionViews(
   db: D1Database,
   postId: string,
-  limit: number,
+  options: {
+    limit: number;
+    maxId?: string;
+    sinceId?: string;
+    type?: string | null;
+  },
 ): Promise<NoteReactionView[]> {
-  const rows = await listNoteReactions(db, postId, limit);
+  const rows = await listNoteReactions(db, postId, options);
   const actors = await findActorsByIds(db, [
     ...new Set(rows.map((row) => row.actor_id)),
   ]);

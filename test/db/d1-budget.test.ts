@@ -392,9 +392,10 @@ describe("D1 round-trip budgets", () => {
 
     const { response, metrics } = await postJson("/api/i", {}, token);
     expect(response.status).toBe(200);
+    // /api/i now also includes unread and pending-follow counts.
     expect(metrics.requests).toBeLessThanOrEqual(4);
-    expect(metrics.statements).toBeLessThanOrEqual(8);
-    expect(metrics.rowsRead).toBeLessThanOrEqual(10);
+    expect(metrics.statements).toBeLessThanOrEqual(10);
+    expect(metrics.rowsRead).toBeLessThanOrEqual(12);
   });
 
   it("keeps /api/users/show within a small budget", async () => {
@@ -405,9 +406,10 @@ describe("D1 round-trip budgets", () => {
       userId: user.id,
     });
     expect(response.status).toBe(200);
-    expect(metrics.requests).toBeLessThanOrEqual(3);
-    expect(metrics.statements).toBeLessThanOrEqual(6);
-    expect(metrics.rowsRead).toBeLessThanOrEqual(5);
+    // Profile visibility and viewer memo add bounded reads.
+    expect(metrics.requests).toBeLessThanOrEqual(5);
+    expect(metrics.statements).toBeLessThanOrEqual(8);
+    expect(metrics.rowsRead).toBeLessThanOrEqual(12);
   });
 
   it("keeps /api/notes/create within a small budget", async () => {
@@ -439,7 +441,7 @@ describe("D1 round-trip budgets", () => {
       { noteId: target.postId },
       token,
     );
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(204);
     expect(metrics.requests).toBeLessThanOrEqual(6);
     expect(metrics.statements).toBeLessThanOrEqual(7);
     expect(metrics.rowsWritten).toBeGreaterThan(0);
@@ -469,8 +471,9 @@ describe("D1 round-trip budgets", () => {
     const large = await followerMetrics(20);
 
     expect(large.requests).toBe(small.requests);
-    expect(large.requests).toBeLessThanOrEqual(7);
-    expect(large.statements).toBeLessThanOrEqual(14);
+    // Two extra reads enforce followersVisibility before the list is served.
+    expect(large.requests).toBeLessThanOrEqual(9);
+    expect(large.statements).toBeLessThanOrEqual(16);
   });
 
   it("does not add requests as note reactions grow", async () => {

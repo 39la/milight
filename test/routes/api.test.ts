@@ -46,14 +46,10 @@ describe("API mount order", () => {
     expect(body.error.code).toBe("NO_SUCH_ENDPOINT");
   });
 
-  it("routes the rest of /api to the Misskey facade", async () => {
+  it("rejects a wrong method on a known Misskey endpoint", async () => {
     const response = await get("/api/notes/create");
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as {
-      error: { code: string; id: string };
-    };
-    expect(body.error.code).toBe("NO_SUCH_ENDPOINT");
-    expect(body.error.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.status).toBe(405);
+    expect(await response.text()).toBe("");
   });
 
   it("answers /api itself with a Misskey-shaped 404", async () => {

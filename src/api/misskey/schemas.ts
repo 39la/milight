@@ -47,17 +47,36 @@ export const userIdBodySchema = v.object({
   userId: misskeyIdSchema,
 });
 
-export const followingSchema = userIdBodySchema;
+export const followingSchema = v.object({
+  userId: misskeyIdSchema,
+  withReplies: v.optional(booleanParamSchema),
+});
+
+export const followingUpdateSchema = v.object({
+  userId: misskeyIdSchema,
+  notify: v.optional(v.nullable(v.picklist(["normal", "none"]))),
+});
 
 export const notificationsQuerySchema = v.object({
   includeTypes: stringArrayParamSchema,
   excludeTypes: stringArrayParamSchema,
+  sinceDate: v.optional(integerParamSchema),
+  untilDate: v.optional(integerParamSchema),
   markAsRead: v.optional(booleanParamSchema),
 });
 
 export const federationInstancesSchema = v.object({
   limit: v.optional(integerParamSchema),
+  offset: v.optional(integerParamSchema),
   sort: v.optional(v.string()),
+  host: v.optional(v.string()),
+  blocked: v.optional(booleanParamSchema),
+  notResponding: v.optional(booleanParamSchema),
+  suspended: v.optional(booleanParamSchema),
+  silenced: v.optional(booleanParamSchema),
+  federating: v.optional(booleanParamSchema),
+  subscribing: v.optional(booleanParamSchema),
+  publishing: v.optional(booleanParamSchema),
 });
 
 export const emojiNameSchema = v.pipe(
@@ -104,17 +123,69 @@ export const noteVisibilitySchema = v.picklist([
 
 export const noteCreateSchema = v.pipe(
   v.object({
-    text: v.optional(v.pipe(v.string(), v.maxLength(MAX_NOTE_CHARS))),
+    text: v.optional(
+      v.nullable(v.pipe(v.string(), v.maxLength(MAX_NOTE_CHARS))),
+    ),
     visibility: v.optional(noteVisibilitySchema),
-    cw: v.optional(v.nullable(v.string())),
+    cw: v.optional(
+      v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(100))),
+    ),
     sensitive: v.optional(booleanParamSchema),
     renoteId: v.optional(v.nullable(misskeyIdSchema)),
     replyId: v.optional(v.nullable(misskeyIdSchema)),
     fileIds: v.optional(v.pipe(v.array(misskeyIdSchema), v.maxLength(16))),
+    mediaIds: v.optional(v.pipe(v.array(misskeyIdSchema), v.maxLength(16))),
+    localOnly: v.optional(booleanParamSchema),
+    visibleUserIds: v.optional(
+      v.pipe(v.array(misskeyIdSchema), v.maxLength(100)),
+    ),
+    noExtractMentions: v.optional(booleanParamSchema),
+    noExtractHashtags: v.optional(booleanParamSchema),
+    noExtractEmojis: v.optional(booleanParamSchema),
+    poll: v.optional(
+      v.nullable(
+        v.object({
+          choices: v.pipe(
+            v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(50))),
+            v.minLength(2),
+            v.maxLength(10),
+          ),
+          multiple: v.optional(booleanParamSchema),
+          expiresAt: v.optional(v.nullable(integerParamSchema)),
+          expiredAfter: v.optional(v.pipe(integerParamSchema, v.minValue(1))),
+        }),
+      ),
+    ),
+    reactionAcceptance: v.optional(
+      v.nullable(
+        v.picklist([
+          "likeOnly",
+          "likeOnlyForRemote",
+          "nonSensitiveOnly",
+          "nonSensitiveOnlyForLocalLikeOnlyForRemote",
+        ]),
+      ),
+    ),
   }),
   v.check(
-    (value) => (value.text?.trim() ?? "") !== "" || value.renoteId != null,
-    "text or renoteId is required",
+    (value) =>
+      (value.text?.trim() ?? "") !== "" ||
+      value.renoteId != null ||
+      (value.fileIds?.length ?? 0) > 0 ||
+      value.poll != null,
+    "text, renoteId or fileIds is required",
+  ),
+  v.check(
+    (value) =>
+      value.fileIds == null ||
+      new Set(value.fileIds).size === value.fileIds.length,
+    "fileIds must be unique",
+  ),
+  v.check(
+    (value) =>
+      value.poll == null ||
+      new Set(value.poll.choices).size === value.poll.choices.length,
+    "poll choices must be unique",
   ),
 );
 
@@ -132,8 +203,8 @@ export const birthdaySchema = v.pipe(
 );
 
 export const profileFieldSchema = v.object({
-  name: v.pipe(v.string(), v.trim(), v.maxLength(255)),
-  value: v.pipe(v.string(), v.trim(), v.maxLength(2048)),
+  name: v.pipe(v.string(), v.trim(), v.maxLength(256)),
+  value: v.pipe(v.string(), v.trim(), v.maxLength(1500)),
 });
 
 const notificationRecieveConfigValueSchema = v.union([
@@ -151,15 +222,22 @@ const notificationRecieveConfigValueSchema = v.union([
 ]);
 
 export const iUpdateSchema = v.object({
-  name: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(50))),
-  description: v.optional(v.pipe(v.string(), v.maxLength(2048))),
-  location: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(50))),
+  name: v.optional(v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(50)))),
+  description: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(1500)))),
+  location: v.optional(
+    v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(50))),
+  ),
   birthday: v.optional(v.nullable(birthdaySchema)),
   lang: v.optional(
     v.nullable(
       v.pipe(
         v.string(),
         v.maxLength(20),
+        v.check(
+          (value) =>
+            value === "" || /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(value),
+          "invalid language",
+        ),
         v.transform((value) => (value === "" ? null : value)),
       ),
     ),
@@ -172,8 +250,14 @@ export const iUpdateSchema = v.object({
   preventAiLearning: v.optional(booleanParamSchema),
   isExplorable: v.optional(booleanParamSchema),
   hideOnlineStatus: v.optional(booleanParamSchema),
-  memo: v.optional(v.nullable(v.string())),
-  followedMessage: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(200)))),
+  followingVisibility: v.optional(
+    v.picklist(["public", "followers", "private"]),
+  ),
+  followersVisibility: v.optional(
+    v.picklist(["public", "followers", "private"]),
+  ),
+  publicReactions: v.optional(booleanParamSchema),
+  followedMessage: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(256)))),
   notificationRecieveConfig: v.optional(
     v.record(v.string(), notificationRecieveConfigValueSchema),
   ),
@@ -181,12 +265,27 @@ export const iUpdateSchema = v.object({
   bannerId: v.optional(v.nullable(misskeyIdSchema)),
 });
 
-export const notesByTagSchema = v.object({
-  tag: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
-  limit: v.optional(integerParamSchema),
-  untilId: v.optional(misskeyIdSchema),
-  sinceId: v.optional(misskeyIdSchema),
-});
+export const notesByTagSchema = v.pipe(
+  v.object({
+    tag: v.optional(
+      v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+    ),
+    query: v.optional(v.array(v.array(v.string()))),
+    reply: v.optional(booleanParamSchema),
+    renote: v.optional(booleanParamSchema),
+    withFiles: v.optional(booleanParamSchema),
+    poll: v.optional(booleanParamSchema),
+    limit: v.optional(integerParamSchema),
+    untilId: v.optional(misskeyIdSchema),
+    sinceId: v.optional(misskeyIdSchema),
+  }),
+  v.check(
+    (value) =>
+      value.tag != null ||
+      (value.query != null && value.query.some((group) => group.length > 0)),
+    "tag or query is required",
+  ),
+);
 
 export const noteStateSchema = v.object({
   noteId: misskeyIdSchema,
@@ -260,7 +359,8 @@ export const notesSearchSchema = v.object({
 });
 
 export const hashtagSearchSchema = v.object({
-  query: v.optional(v.string()),
+  query: v.pipe(v.string(), v.minLength(1)),
+  offset: v.optional(integerParamSchema),
 });
 
 export const hashtagShowSchema = v.object({
@@ -269,4 +369,114 @@ export const hashtagShowSchema = v.object({
 
 export const apUriSchema = v.object({
   uri: v.pipe(v.string(), v.minLength(1)),
+});
+
+const timelinePaginationFields = {
+  limit: v.optional(integerParamSchema),
+  sinceId: v.optional(misskeyIdSchema),
+  untilId: v.optional(misskeyIdSchema),
+  sinceDate: v.optional(integerParamSchema),
+  untilDate: v.optional(integerParamSchema),
+  allowPartial: v.optional(booleanParamSchema),
+};
+
+export const homeTimelineSchema = v.object({
+  ...timelinePaginationFields,
+  includeMyRenotes: v.optional(booleanParamSchema),
+  includeRenotedMyNotes: v.optional(booleanParamSchema),
+  includeLocalRenotes: v.optional(booleanParamSchema),
+  withFiles: v.optional(booleanParamSchema),
+  withRenotes: v.optional(booleanParamSchema),
+});
+
+export const localTimelineSchema = v.object({
+  ...timelinePaginationFields,
+  withFiles: v.optional(booleanParamSchema),
+  withRenotes: v.optional(booleanParamSchema),
+  withReplies: v.optional(booleanParamSchema),
+});
+
+export const globalTimelineSchema = v.object({
+  ...timelinePaginationFields,
+  withFiles: v.optional(booleanParamSchema),
+  withRenotes: v.optional(booleanParamSchema),
+});
+
+export const hybridTimelineSchema = v.object({
+  ...timelinePaginationFields,
+  includeMyRenotes: v.optional(booleanParamSchema),
+  includeRenotedMyNotes: v.optional(booleanParamSchema),
+  includeLocalRenotes: v.optional(booleanParamSchema),
+  withFiles: v.optional(booleanParamSchema),
+  withRenotes: v.optional(booleanParamSchema),
+  withReplies: v.optional(booleanParamSchema),
+});
+
+export const userNotesSchema = v.object({
+  userId: misskeyIdSchema,
+  withReplies: v.optional(booleanParamSchema),
+  withRenotes: v.optional(booleanParamSchema),
+  withChannelNotes: v.optional(booleanParamSchema),
+  withFiles: v.optional(booleanParamSchema),
+  ...timelinePaginationFields,
+});
+
+export const notesReactionsSchema = v.object({
+  noteId: misskeyIdSchema,
+  type: v.optional(v.nullable(v.string())),
+  ...timelinePaginationFields,
+});
+
+export const notesChildrenSchema = v.object({
+  noteId: misskeyIdSchema,
+  ...timelinePaginationFields,
+});
+
+export const notesConversationSchema = v.object({
+  noteId: misskeyIdSchema,
+  limit: v.optional(integerParamSchema),
+  offset: v.optional(integerParamSchema),
+});
+
+export const notesMentionsSchema = v.object({
+  following: v.optional(booleanParamSchema),
+  visibility: v.optional(v.string()),
+  ...timelinePaginationFields,
+});
+
+export const pollVoteSchema = v.object({
+  noteId: misskeyIdSchema,
+  choice: v.pipe(integerParamSchema, v.minValue(0)),
+});
+
+export const notesRenotesSchema = v.object({
+  noteId: misskeyIdSchema,
+  ...timelinePaginationFields,
+});
+
+export const usersListSchema = v.object({
+  limit: v.optional(integerParamSchema),
+  offset: v.optional(integerParamSchema),
+  sort: v.optional(
+    v.picklist([
+      "+follower",
+      "-follower",
+      "+createdAt",
+      "-createdAt",
+      "+updatedAt",
+      "-updatedAt",
+    ]),
+  ),
+  state: v.optional(v.picklist(["all", "alive"])),
+  origin: v.optional(v.picklist(["combined", "local", "remote"])),
+  hostname: v.optional(v.nullable(v.string())),
+});
+
+export const userRelationSchema = v.object({
+  userId: v.union([misskeyIdSchema, v.array(misskeyIdSchema)]),
+});
+
+export const userMemoSchema = v.object({
+  userId: misskeyIdSchema,
+  memo: v.nullable(v.string()),
 });

@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 
 import { batchRows, chunk, orm, type Database } from "../client.ts";
-import { files, note_files } from "../schema.ts";
+import { files, note_files, post_attachments } from "../schema.ts";
 
 export type FileRecord = typeof files.$inferSelect;
 
@@ -46,6 +46,31 @@ export async function findFileById(
 ): Promise<FileRecord | null> {
   return (
     (await orm(db).select().from(files).where(eq(files.id, id)).get()) ?? null
+  );
+}
+
+/** Post ids that have at least one local or remote attachment. */
+export async function listPostIdsWithFiles(
+  db: D1Database,
+  postIds: string[],
+): Promise<Set<string>> {
+  if (postIds.length === 0) return new Set();
+  const client = orm(db);
+  const [local, remote] = await client.batch([
+    client
+      .select({ postId: note_files.post_id })
+      .from(note_files)
+      .where(inArray(note_files.post_id, postIds)),
+    client
+      .select({ postId: post_attachments.post_id })
+      .from(post_attachments)
+      .where(inArray(post_attachments.post_id, postIds)),
+  ]);
+  return new Set(
+    [
+      ...(local as { postId: string }[]),
+      ...(remote as { postId: string }[]),
+    ].map((row) => row.postId),
   );
 }
 

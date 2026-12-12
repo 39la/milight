@@ -93,3 +93,22 @@ export async function listFavouritePosts(
     .limit(options.limit);
   return rows.map((row) => row.postId);
 }
+
+/** Favourite rows in newest-first order, for `i/favorites`. */
+export async function listFavouritesByActor(
+  db: D1Database,
+  actorId: string,
+  options: PageIds,
+): Promise<FavouriteRecord[]> {
+  return await orm(db)
+    .select()
+    .from(favourites)
+    .where(
+      and(
+        eq(favourites.actor_id, actorId),
+        ...idConditions(favourites.id, options),
+      ),
+    )
+    .orderBy(desc(favourites.id))
+    .limit(options.limit);
+}

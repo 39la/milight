@@ -153,7 +153,7 @@ export async function handleFollow(ctx: Inbox, follow: Follow): Promise<void> {
     ctx.data.DB,
     remoteUri,
     now,
-    remoteActor != null ? parseRemoteActor(remoteActor) : undefined,
+    remoteActor != null ? await parseRemoteActor(remoteActor) : undefined,
   );
   if (remote == null) return;
   if (remoteActor != null && remote.domain != null) {
@@ -169,11 +169,23 @@ export async function handleFollow(ctx: Inbox, follow: Follow): Promise<void> {
     id: ulid(),
     follower_id: remote.id,
     followee_id: local.id,
-    state: "accepted",
+    state: user.is_locked === 1 ? "pending" : "accepted",
     uri: follow.id?.href ?? null,
     created_at: now,
-    accepted_at: now,
+    accepted_at: user.is_locked === 1 ? null : now,
   });
+
+  if (user.is_locked === 1) {
+    await createNotification(ctx.data, {
+      id: ulid(),
+      userId: user.id,
+      actorId: remote.id,
+      type: "receiveFollowRequest",
+      postId: null,
+      createdAt: now,
+    });
+    return;
+  }
 
   // Auto-accept for this single-operator instance. Delivery is queued by
   // Fedify; its retries are handled by the queue consumer.
@@ -354,7 +366,7 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
     ctx.data.DB,
     remoteUri,
     now,
-    remoteActor != null ? parseRemoteActor(remoteActor) : undefined,
+    remoteActor != null ? await parseRemoteActor(remoteActor) : undefined,
   );
   if (remote == null) return;
 
@@ -370,26 +382,30 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
       ? null
       : await findPostByUri(ctx.data.DB, note.quoteUri);
 
-  const post = await insertPost(ctx.data.DB, {
-    id: ulid(),
-    actor_id: remote.id,
-    uri: note.uri,
-    url: note.url,
-    type: "Note",
-    content_html: note.contentHtml,
-    content_source: null,
-    summary: note.summary,
-    sensitive: note.sensitive ? 1 : 0,
-    visibility: note.visibility,
-    language: null,
-    published_at: note.publishedAt,
-    in_reply_to_uri: note.inReplyToUri,
-    renote_id: quoted?.id ?? null,
-    raw_json: note.rawJson,
-    is_local: 0,
-    created_at: now,
-    updated_at: now,
-  });
+  const post = await insertPost(
+    ctx.data.DB,
+    {
+      id: ulid(),
+      actor_id: remote.id,
+      uri: note.uri,
+      url: note.url,
+      type: "Note",
+      content_html: note.contentHtml,
+      content_source: null,
+      summary: note.summary,
+      sensitive: note.sensitive ? 1 : 0,
+      visibility: note.visibility,
+      language: null,
+      published_at: note.publishedAt,
+      in_reply_to_uri: note.inReplyToUri,
+      renote_id: quoted?.id ?? null,
+      raw_json: note.rawJson,
+      is_local: 0,
+      created_at: now,
+      updated_at: now,
+    },
+    { tags: note.tags, mentionActorUris: note.mentions },
+  );
 
   await replacePostAttachments(ctx.data.DB, post.id, note.attachments);
   if (remote.domain != null) {
@@ -443,7 +459,7 @@ async function remoteActorFor(
     ctx.data.DB,
     uri,
     now,
-    actor != null ? parseRemoteActor(actor) : undefined,
+    actor != null ? await parseRemoteActor(actor) : undefined,
   );
   if (remote?.domain != null && actor != null) {
     await upsertRemoteEmojis(

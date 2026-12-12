@@ -24,7 +24,11 @@ import { loadMeExtras } from "../../db/read-models/me.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
-import { authenticateMisskey, type AuthSession } from "../../lib/token-auth.ts";
+import {
+  authenticateMisskey,
+  authorizationBearer,
+  type AuthSession,
+} from "../../lib/token-auth.ts";
 import { allowsWrite } from "../../lib/scopes.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
 import { findUserById, findUserByUsername } from "../../db/tables/users.ts";
@@ -41,7 +45,7 @@ import { ensureLocalActor } from "../../domain/actors.ts";
 export async function mePayload(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   user: UserRecord,
-  memo: string | null = user.memo,
+  memo: string | null = null,
   knownActor?: ActorRecord | null,
   options: { fresh?: boolean } = {},
 ): Promise<MisskeyMe> {
@@ -55,8 +59,10 @@ export async function mePayload(
         achievements: [],
         credentials: [],
         loggedInDays: Math.max(1, user.logged_in_dates.length),
+        unreadNotificationsCount: 0,
+        hasPendingReceivedFollowRequest: false,
       }
-    : await loadMeExtras(c.env.DB, user);
+    : await loadMeExtras(c.env.DB, user, actor.id);
   const { achievements, credentials } = extras;
   const loggedInDays = Math.max(1, extras.loggedInDays);
   const actorEmojis = await loadActorEmojis(c.env.DB, actor);
@@ -68,6 +74,10 @@ export async function mePayload(
     user,
     credentials,
     loggedInDays,
+    {
+      unreadNotificationsCount: extras.unreadNotificationsCount,
+      hasPendingReceivedFollowRequest: extras.hasPendingReceivedFollowRequest,
+    },
   );
 }
 
@@ -191,6 +201,7 @@ export async function renderTimeline(
   announces: AnnounceWithPost[],
   viewerActorId: string | null,
   limit: number,
+  ascending = false,
 ): Promise<MisskeyNote[]> {
   if (announces.length === 0) {
     return (await renderNotes(c, posts, viewerActorId)).slice(0, limit);
@@ -239,7 +250,11 @@ export async function renderTimeline(
   }
 
   return [...notes, ...renotes]
-    .sort((a, b) => String(b.id).localeCompare(String(a.id)))
+    .sort((a, b) =>
+      ascending
+        ? String(a.id).localeCompare(String(b.id))
+        : String(b.id).localeCompare(String(a.id)),
+    )
     .slice(0, limit);
 }
 
@@ -276,20 +291,35 @@ export async function renderGroupedNotifications(
   return presentGroupedNotifications(views);
 }
 
+/**
+ * Misskey distinguishes "no credential supplied" from "credential rejected".
+ * The official client opens the token-revoked dialog only for the latter.
+ */
+export function credentialError(
+  c: import("hono").Context<import("../../types.ts").AppEnv>,
+  params: Params,
+): Response {
+  const supplied =
+    (typeof params.i === "string" && params.i.trim() !== "") ||
+    authorizationBearer(c.req.raw) != null;
+  c.header("WWW-Authenticate", 'Bearer realm="Misskey", error="invalid_token"');
+  return supplied
+    ? misskeyError(
+        c,
+        "AUTHENTICATION_FAILED",
+        "Authentication failed. Please ensure your token is correct.",
+        401,
+      )
+    : misskeyError(c, "CREDENTIAL_REQUIRED", "Credential required.", 401);
+}
+
 /** Resolves the authenticated user, or returns a Misskey-shaped 401. */
 export async function requireAuth(
   c: import("hono").Context<import("../../types.ts").AppEnv>,
   params: Params,
 ): Promise<AuthSession | Response> {
   const session = await authenticateMisskey(c, params);
-  if (session == null) {
-    return misskeyError(
-      c,
-      "AUTHENTICATION_REQUIRED",
-      "Authentication required.",
-      401,
-    );
-  }
+  if (session == null) return credentialError(c, params);
   return session;
 }
 

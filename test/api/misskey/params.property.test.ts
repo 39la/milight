@@ -122,13 +122,23 @@ describe("parsePagination (property, explicit bounds)", () => {
       limit: 10,
       maxId: undefined,
       sinceId: undefined,
+      sinceDate: undefined,
+      untilDate: undefined,
+      ascending: false,
     });
     expect(
       parsePagination({
         untilId: "x".repeat(129),
         sinceId: "x".repeat(129),
       }),
-    ).toEqual({ limit: 10, maxId: undefined, sinceId: undefined });
+    ).toEqual({
+      limit: 10,
+      maxId: undefined,
+      sinceId: undefined,
+      sinceDate: undefined,
+      untilDate: undefined,
+      ascending: false,
+    });
   });
 });
 

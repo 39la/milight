@@ -33,6 +33,9 @@ const actor = {
   public_key_pem: null,
   icon_url: null,
   image_url: null,
+  fields: [],
+  is_locked: 0,
+  birthday: null,
   raw_json: null,
   fetched_at: null,
   created_at: "2026-01-01T00:00:00.000Z",
@@ -92,7 +95,7 @@ describe("misskey serializers (property)", () => {
         );
         expect(note.id).toBe(basePost.id);
         expect(note.userId).toBe(basePost.actor_id);
-        expect(note.text).toBe(contentSource);
+        expect(note.text).toBe(contentSource === "" ? null : contentSource);
         expect(() => JSON.stringify(note)).not.toThrow();
       }),
     );

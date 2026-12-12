@@ -37,9 +37,9 @@ export interface Audience {
 /**
  * Audience for a post's `Create` and for an `Announce` of it.
  *
- * `direct` has no recipient model yet, so the audience is a placeholder; the
- * outbound path refuses to broadcast direct posts until mentions are stored.
- * TODO: derive the audience from mention / specified recipients.
+ * A `direct` note has no public audience; its recipients are the actors in
+ * `visible_actor_ids`, and the delivery path addresses their inboxes. The
+ * empty audience here keeps a direct note from ever falling back to followers.
  */
 export function postAudience(
   post: PostRecord,
@@ -53,7 +53,10 @@ export function postAudience(
     case "followers":
       return { to: followers };
     case "direct":
-      return { to: followers };
+      // Direct activities are addressed to one recipient at a time by the
+      // delivery path; a self-addressed fallback keeps this document from
+      // ever advertising the followers collection.
+      return { to: new URL(actorUri(actor, origin)) };
     default:
       return { to: PUBLIC_COLLECTION, cc: followers };
   }
@@ -66,8 +69,8 @@ export function postToNote(
   noteTags: readonly NoteTag[] = [],
   noteAttachments: readonly NoteAttachment[] = [],
   quoteUri: string | null = null,
+  audience: Audience = postAudience(post, actor, origin),
 ): Note {
-  const audience = postAudience(post, actor, origin);
   return new Note({
     id: new URL(post.uri),
     attribution: new URL(actorUri(actor, origin)),
@@ -120,8 +123,8 @@ export function postToCreate(
   noteTags: readonly NoteTag[] = [],
   noteAttachments: readonly NoteAttachment[] = [],
   quoteUri: string | null = null,
+  audience: Audience = postAudience(post, actor, origin),
 ): Create {
-  const audience = postAudience(post, actor, origin);
   return new Create({
     id: new URL(`${actorUri(actor, origin)}/activities/${post.id}`),
     actor: new URL(actorUri(actor, origin)),
@@ -132,6 +135,7 @@ export function postToCreate(
       noteTags,
       noteAttachments,
       quoteUri,
+      audience,
     ),
     published: Temporal.Instant.from(post.published_at),
     to: audience.to,

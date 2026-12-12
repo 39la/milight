@@ -9,18 +9,22 @@ import { findLivePost, type PostRecord } from "../db/tables/posts.ts";
  *
  * - `public` / `unlisted` (`home` in Misskey): anyone
  * - `followers`: the author or an accepted follower of the author
- * - `direct` / `specified`: the author only (mentions are not modelled yet)
+ * - `direct` / `specified`: the author and the actors in `visible_actor_ids`
  */
 export async function canViewPost(
   db: D1Database,
   post: PostRecord,
   viewerActorId: string | null,
 ): Promise<boolean> {
+  if (post.deleted_at != null) return false;
   if (post.visibility === "public" || post.visibility === "unlisted") {
     return true;
   }
   if (viewerActorId == null) return false;
   if (viewerActorId === post.actor_id) return true;
+  if (post.visibility === "direct") {
+    return post.visible_actor_ids.includes(viewerActorId);
+  }
   if (post.visibility !== "followers") return false;
 
   const follow = await findFollowBetween(db, viewerActorId, post.actor_id);
@@ -62,11 +66,15 @@ export async function filterVisiblePosts(
       : await listAcceptedFolloweeIds(db, viewerActorId, followerOnlyAuthors);
 
   return posts.filter((post) => {
+    if (post.deleted_at != null) return false;
     if (post.visibility === "public" || post.visibility === "unlisted") {
       return true;
     }
     if (viewerActorId == null) return false;
     if (viewerActorId === post.actor_id) return true;
+    if (post.visibility === "direct") {
+      return post.visible_actor_ids.includes(viewerActorId);
+    }
     if (post.visibility !== "followers") return false;
     return allowed.has(post.actor_id);
   });

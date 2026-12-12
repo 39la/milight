@@ -103,6 +103,7 @@ export function presentNote(view: PostView): MisskeyNote {
       files: view.files.map(presentAttachment),
       emojis: view.emojis,
       reactionEmojis: view.reactionEmojis,
+      poll: view.poll,
       renote:
         view.renote == null
           ? null
@@ -155,6 +156,10 @@ export function presentNotification(
       return { ...base, type: "quote", note: presentNote(view.post) };
     case "follow":
       return { ...base, type: "follow" };
+    case "receiveFollowRequest":
+      return { ...base, type: "receiveFollowRequest" };
+    case "followRequestAccepted":
+      return { ...base, type: "followRequestAccepted", message: null };
     default:
       return null;
   }
@@ -263,6 +268,10 @@ export function presentMe(
   profile: UserRecord | null = null,
   credentials: CredentialRecord[] = [],
   loggedInDays = 0,
+  unread: {
+    unreadNotificationsCount: number;
+    hasPendingReceivedFollowRequest: boolean;
+  } = { unreadNotificationsCount: 0, hasPendingReceivedFollowRequest: false },
 ): MisskeyMe {
   return {
     ...user,
@@ -317,10 +326,10 @@ export function presentMe(
     hasUnreadChannel: false,
     hasUnreadChatMessages: false,
     hasUnreadMentions: false,
-    hasUnreadNotification: false,
+    hasUnreadNotification: unread.unreadNotificationsCount > 0,
     hasUnreadSpecifiedNotes: false,
-    hasPendingReceivedFollowRequest: false,
-    unreadNotificationsCount: 0,
+    hasPendingReceivedFollowRequest: unread.hasPendingReceivedFollowRequest,
+    unreadNotificationsCount: unread.unreadNotificationsCount,
     mutedWords: [],
     hardMutedWords: [],
     mutedInstances: [],
@@ -330,15 +339,23 @@ export function presentMe(
 
 /** `/api/users/relation`. */
 export function presentRelation(view: {
+  id?: string;
   following: boolean;
   followedBy: boolean;
+  requested?: boolean;
+  requestedBy?: boolean;
   blocking: boolean;
+  blockedBy?: boolean;
   muting: boolean;
 }): Record<string, unknown> {
   return {
+    ...(view.id == null ? {} : { id: view.id }),
     isFollowing: view.following,
+    hasPendingFollowRequestFromYou: view.requested === true,
+    hasPendingFollowRequestToYou: view.requestedBy === true,
     isFollowed: view.followedBy,
     isBlocking: view.blocking,
+    isBlocked: view.blockedBy === true,
     isMuted: view.muting,
     isRenoteMuted: false,
   };
@@ -369,6 +386,11 @@ export function presentHashtag(
   return {
     tag: tag.toLowerCase(),
     mentionedUsersCount: usersCount,
+    mentionedLocalUsersCount: usersCount,
+    mentionedRemoteUsersCount: 0,
+    attachedUsersCount: usersCount,
+    attachedLocalUsersCount: usersCount,
+    attachedRemoteUsersCount: 0,
     noteCount: count,
   };
 }
@@ -380,6 +402,7 @@ export function presentRenoteNote(
     created_at: string;
     actor_id: string;
     uri: string;
+    local_only?: number;
   },
   original: MisskeyNote,
   actor: import("../../db/tables/actors.ts").ActorRecord,
@@ -392,6 +415,7 @@ export function presentRenoteNote(
     text: null,
     cw: null,
     visibility: original.visibility,
+    localOnly: announce.local_only === 1,
     renoteCount: 0,
     repliesCount: 0,
     reactionCount: 0,
@@ -405,8 +429,7 @@ export function presentRenoteNote(
     replyId: null,
     renoteId: original.id,
     renote: original,
-    uri: announce.uri,
-    url: announce.uri,
+    ...(actor.domain == null ? {} : { uri: announce.uri, url: announce.uri }),
   };
 }
 
@@ -438,5 +461,24 @@ export function presentReaction(view: {
     createdAt: view.createdAt,
     user: presentUserWithoutCounts({ actor: view.actor }),
     type: view.reaction,
+  };
+}
+
+/** Misskey `Following`: a follow relation, with an optional packed user. */
+export function presentFollowing(view: {
+  id: string;
+  createdAt: string;
+  followeeId: string;
+  followerId: string;
+  followee?: MisskeyUser;
+  follower?: MisskeyUser;
+}): Record<string, unknown> {
+  return {
+    id: view.id,
+    createdAt: view.createdAt,
+    followeeId: view.followeeId,
+    followerId: view.followerId,
+    ...(view.followee == null ? {} : { followee: view.followee }),
+    ...(view.follower == null ? {} : { follower: view.follower }),
   };
 }
