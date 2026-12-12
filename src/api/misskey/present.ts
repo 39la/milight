@@ -482,3 +482,27 @@ export function presentFollowing(view: {
     ...(view.follower == null ? {} : { follower: view.follower }),
   };
 }
+
+/** Misskey `InviteCode`. */
+export function presentInviteCode(
+  row: {
+    id: string;
+    code: string;
+    expires_at: string | null;
+    created_at: string;
+    used_at: string | null;
+  },
+  createdBy: MisskeyUser | null = null,
+  usedBy: MisskeyUser | null = null,
+): Record<string, unknown> {
+  return {
+    id: row.id,
+    code: row.code,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    createdBy,
+    usedBy,
+    usedAt: row.used_at,
+    used: row.used_at != null,
+  };
+}

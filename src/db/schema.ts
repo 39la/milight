@@ -880,10 +880,20 @@ export const webauthn_challenges = sqliteTable(
 export const invitations = sqliteTable(
   "invitations",
   {
-    code: text("code").primaryKey(),
+    id: text("id").primaryKey(),
+    code: text("code").notNull().unique(),
+    created_by_id: text("created_by_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    used_by_id: text("used_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     created_at: text("created_at").notNull(),
     expires_at: text("expires_at"),
     used_at: text("used_at"),
   },
-  (table) => [index("idx_invitations_expires").on(table.expires_at)],
+  (table) => [
+    index("idx_invitations_expires").on(table.expires_at),
+    index("idx_invitations_creator").on(table.created_by_id, table.created_at),
+  ],
 );

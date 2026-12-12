@@ -135,9 +135,9 @@ async function seedInvitation(
   expiresAt: string | null = null,
 ): Promise<void> {
   await env.DB.prepare(
-    "INSERT INTO invitations (code, created_at, expires_at) VALUES (?, ?, ?)",
+    "INSERT INTO invitations (id, code, created_at, expires_at) VALUES (?, ?, ?, ?)",
   )
-    .bind(code, new Date().toISOString(), expiresAt)
+    .bind(crypto.randomUUID(), code, new Date().toISOString(), expiresAt)
     .run();
 }
 
@@ -698,6 +698,13 @@ describe("invite-only registration", () => {
       "valid-invite",
     );
     expect(created.status).toBe(200);
+    const used = await env.DB.prepare(
+      "SELECT used_by_id, used_at FROM invitations WHERE code = ?",
+    )
+      .bind("valid-invite")
+      .first<{ used_by_id: string | null; used_at: string | null }>();
+    expect(used?.used_by_id).toBe(alice.id);
+    expect(used?.used_at).not.toBeNull();
 
     const reused = await request(
       "/login/register/options",

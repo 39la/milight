@@ -1,6 +1,7 @@
-import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, isNull, lt, or } from "drizzle-orm";
 
 import { orm } from "../client.ts";
+import { idConditions, type PageIds } from "../pagination.ts";
 import { invitations } from "../schema.ts";
 
 /**
@@ -9,8 +10,6 @@ import { invitations } from "../schema.ts";
  * A usable code is unused and either has no expiry or expires in the future.
  * `consumeInvitation` performs the check and the single-use update in one
  * statement so two concurrent registrations cannot both claim the same code.
- *
- * The operator seeds codes directly with SQL until an operator surface exists.
  */
 
 export type InvitationRecord = typeof invitations.$inferSelect;
@@ -49,6 +48,108 @@ export async function consumeInvitation(
     .update(invitations)
     .set({ used_at: now })
     .where(usable(code, now))
-    .returning({ code: invitations.code });
+    .returning({ id: invitations.id });
   return consumed.length === 1;
+}
+
+/** Records the account that consumed an invitation after signup succeeds. */
+export async function markInvitationUsedBy(
+  db: D1Database,
+  code: string,
+  userId: string,
+): Promise<void> {
+  await orm(db)
+    .update(invitations)
+    .set({ used_by_id: userId })
+    .where(and(eq(invitations.code, code), isNull(invitations.used_by_id)));
+}
+
+export async function createInvitation(
+  db: D1Database,
+  input: {
+    id: string;
+    code: string;
+    createdById: string;
+    createdAt: string;
+    expiresAt: string | null;
+  },
+): Promise<InvitationRecord> {
+  const [row] = await orm(db)
+    .insert(invitations)
+    .values({
+      id: input.id,
+      code: input.code,
+      created_by_id: input.createdById,
+      created_at: input.createdAt,
+      expires_at: input.expiresAt,
+    })
+    .returning();
+  if (row == null) throw new Error("failed to create invitation");
+  return row;
+}
+
+export async function findInvitationById(
+  db: D1Database,
+  id: string,
+): Promise<InvitationRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(invitations)
+      .where(eq(invitations.id, id))
+      .get()) ?? null
+  );
+}
+
+export async function deleteInvitationById(
+  db: D1Database,
+  id: string,
+): Promise<boolean> {
+  const deleted = await orm(db)
+    .delete(invitations)
+    .where(eq(invitations.id, id))
+    .returning({ id: invitations.id });
+  return deleted.length > 0;
+}
+
+export async function listInvitationsByCreator(
+  db: D1Database,
+  userId: string,
+  options: PageIds,
+): Promise<InvitationRecord[]> {
+  return await orm(db)
+    .select()
+    .from(invitations)
+    .where(
+      and(
+        eq(invitations.created_by_id, userId),
+        ...idConditions(invitations.id, options),
+        ...(options.sinceDate == null
+          ? []
+          : [gt(invitations.created_at, options.sinceDate)]),
+        ...(options.untilDate == null
+          ? []
+          : [lt(invitations.created_at, options.untilDate)]),
+      ),
+    )
+    .orderBy(options.ascending ? invitations.id : desc(invitations.id))
+    .limit(options.limit);
+}
+
+export async function countInvitationsCreatedSince(
+  db: D1Database,
+  userId: string,
+  since: string,
+): Promise<number> {
+  const row = await orm(db)
+    .select({ total: count() })
+    .from(invitations)
+    .where(
+      and(
+        eq(invitations.created_by_id, userId),
+        gt(invitations.created_at, since),
+      ),
+    )
+    .get();
+  return row?.total ?? 0;
 }

@@ -500,3 +500,15 @@ export const userMemoSchema = v.object({
   userId: misskeyIdSchema,
   memo: v.nullable(v.string()),
 });
+
+export const inviteDeleteSchema = v.object({
+  inviteId: misskeyIdSchema,
+});
+
+export const inviteListSchema = v.object({
+  limit: v.optional(integerParamSchema),
+  sinceId: v.optional(misskeyIdSchema),
+  untilId: v.optional(misskeyIdSchema),
+  sinceDate: v.optional(integerParamSchema),
+  untilDate: v.optional(integerParamSchema),
+});

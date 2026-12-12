@@ -1585,3 +1585,68 @@ describe("federation instance follow counts", () => {
     expect(notFederating.body).toEqual([]);
   });
 });
+
+describe("invite endpoints", () => {
+  it("creates, limits, lists, and deletes invite codes", async () => {
+    const before = await call<{ remaining: number }>(
+      "invite/limit",
+      {},
+      aliceToken,
+    );
+    expect(before.body.remaining).toBe(10);
+
+    const created = await call<{
+      id: string;
+      code: string;
+      used: boolean;
+      createdBy: { id: string } | null;
+    }>("invite/create", {}, aliceToken);
+    expect(created.status).toBe(200);
+    expect(created.body.code).toMatch(/^[A-Z2-9]{13}$/);
+    expect(created.body.used).toBe(false);
+    expect(created.body.createdBy?.id).toBe(alice.id);
+
+    const after = await call<{ remaining: number }>(
+      "invite/limit",
+      {},
+      aliceToken,
+    );
+    expect(after.body.remaining).toBe(9);
+
+    const list = await call<Array<{ id: string; code: string }>>(
+      "invite/list",
+      {},
+      aliceToken,
+    );
+    expect(list.body.map((invite) => invite.id)).toContain(created.body.id);
+
+    const deleted = await call(
+      "invite/delete",
+      { inviteId: created.body.id },
+      aliceToken,
+    );
+    expect(deleted.status).toBe(204);
+
+    const empty = await call<unknown[]>("invite/list", {}, aliceToken);
+    expect(empty.body).toEqual([]);
+  });
+
+  it("refuses to delete a used invite", async () => {
+    const created = await call<{ id: string }>("invite/create", {}, aliceToken);
+    await env.DB.prepare(
+      "UPDATE invitations SET used_at = ?, used_by_id = ? WHERE id = ?",
+    )
+      .bind(new Date().toISOString(), alice.id, created.body.id)
+      .run();
+
+    const response = await call(
+      "invite/delete",
+      { inviteId: created.body.id },
+      aliceToken,
+    );
+    expect(response.status).toBe(400);
+    expect((response.body as { error: { code: string } }).error.code).toBe(
+      "CAN_NOT_DELETE_INVITE_CODE",
+    );
+  });
+});

@@ -12,7 +12,10 @@ import {
   insertCredential,
   touchCredential,
 } from "../db/tables/passkeys.ts";
-import { consumeInvitation } from "../db/tables/invitations.ts";
+import {
+  consumeInvitation,
+  markInvitationUsedBy,
+} from "../db/tables/invitations.ts";
 import { findUserById, type UserRecord } from "../db/tables/users.ts";
 import type { ActorKeyInput } from "../ap/keys.ts";
 import type { Env } from "../env.ts";
@@ -185,6 +188,9 @@ export async function registerPasskey(
   );
   if (!created.ok) return { ok: false, reason: created.reason };
   const user = created.user;
+  if (env.OPEN_REGISTRATIONS !== "true" && input.invitationCode != null) {
+    await markInvitationUsedBy(env.DB, input.invitationCode, user.id);
+  }
 
   const id = ulid();
   const stored = await insertCredential(env.DB, {
