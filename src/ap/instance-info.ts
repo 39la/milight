@@ -237,6 +237,7 @@ export function applyInstanceMetadata(
     users: number;
     notes: number;
     latestSeen: string;
+    isNotResponding: boolean;
   },
   metadata: InstanceMetadata | null,
 ): Record<string, unknown> {
@@ -256,7 +257,10 @@ export function applyInstanceMetadata(
     themeColor: metadata?.theme_color ?? null,
     usersCount: metadata?.users_count ?? instance.users,
     notesCount: metadata?.notes_count ?? instance.notes,
-    isNotResponding: metadata?.is_not_responding === 1,
+    isNotResponding:
+      metadata == null
+        ? instance.isNotResponding
+        : metadata.is_not_responding === 1,
     infoUpdatedAt: metadata?.info_updated_at ?? instance.latestSeen,
   };
 }

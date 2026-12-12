@@ -32,9 +32,7 @@ async function federationInstances(
   if (
     input.blocked === true ||
     input.suspended === true ||
-    input.silenced === true ||
-    input.subscribing === true ||
-    input.publishing === true
+    input.silenced === true
   ) {
     return c.json([]);
   }
@@ -42,6 +40,10 @@ async function federationInstances(
     limit: Math.min(offset + limit, 100),
     sort: input.sort,
     host: input.host,
+    federating: input.federating,
+    subscribing: input.subscribing,
+    publishing: input.publishing,
+    notResponding: input.notResponding,
   });
   const page = instances.slice(offset, offset + limit);
   const metadata = await listInstanceMetadata(
@@ -65,20 +67,14 @@ async function federationInstances(
     // Node/test runtimes may not expose a waitUntil context.
   }
 
-  const filtered =
-    input.notResponding === true
-      ? page.filter(
-          (instance) => metadata.get(instance.domain)?.is_not_responding === 1,
-        )
-      : page;
-
   return c.json(
-    filtered.map((instance) => ({
+    page.map((instance) => ({
       id: instance.domain,
       firstRetrievedAt: instance.firstSeen,
       host: instance.domain,
-      followingCount: 0,
-      followersCount: 0,
+      followingCount: instance.following,
+      followersCount: instance.followers,
+      isNotResponding: instance.isNotResponding,
       isSuspended: false,
       suspensionState: "none",
       isBlocked: false,

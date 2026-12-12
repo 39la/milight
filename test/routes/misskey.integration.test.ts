@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { app } from "../../src/app.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
 import { upsertInstanceMetadata } from "../../src/db/tables/instances.ts";
+import { upsertFollow } from "../../src/db/tables/follows.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   resetDb,
@@ -1522,5 +1523,65 @@ describe("P0 and instance metadata parity", () => {
     expect((self.body as { error: { code: string } }).error.code).toBe(
       "FORBIDDEN_TO_SET_YOURSELF",
     );
+  });
+});
+
+describe("federation instance follow counts", () => {
+  it("counts following/followers and filters pub/sub state", async () => {
+    const { actor: remote } = await seedRemotePost(env.DB, {
+      username: "peer",
+      domain: "peer.example",
+      content: "hello",
+    });
+    const now = new Date().toISOString();
+    await upsertFollow(env.DB, {
+      id: crypto.randomUUID(),
+      follower_id: alice.id,
+      followee_id: remote.id,
+      state: "accepted",
+      uri: `https://example.test/follows/${crypto.randomUUID()}`,
+      created_at: now,
+      accepted_at: now,
+    });
+    await upsertFollow(env.DB, {
+      id: crypto.randomUUID(),
+      follower_id: remote.id,
+      followee_id: alice.id,
+      state: "accepted",
+      uri: `https://peer.example/follows/${crypto.randomUUID()}`,
+      created_at: now,
+      accepted_at: now,
+    });
+
+    const all = await call<
+      Array<{ host: string; followingCount: number; followersCount: number }>
+    >("federation/instances", { host: "peer.example" });
+    expect(all.body[0]).toMatchObject({
+      host: "peer.example",
+      followingCount: 1,
+      followersCount: 1,
+    });
+
+    const subscribing = await call<Array<{ host: string }>>(
+      "federation/instances",
+      { host: "peer.example", subscribing: true },
+    );
+    expect(subscribing.body.map((instance) => instance.host)).toContain(
+      "peer.example",
+    );
+
+    const publishing = await call<Array<{ host: string }>>(
+      "federation/instances",
+      { host: "peer.example", publishing: true },
+    );
+    expect(publishing.body.map((instance) => instance.host)).toContain(
+      "peer.example",
+    );
+
+    const notFederating = await call<Array<{ host: string }>>(
+      "federation/instances",
+      { host: "peer.example", federating: false },
+    );
+    expect(notFederating.body).toEqual([]);
   });
 });
