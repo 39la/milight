@@ -1,6 +1,7 @@
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
 import type { AttachmentView } from "../../domain/views.ts";
+import { sanitizeRemoteHtml } from "../../lib/html.ts";
 
 export interface MastodonAccount {
   id: string;
@@ -56,7 +57,7 @@ export function serializeAccount(
     discoverable: true,
     group: actor.type === "Group",
     created_at: actor.created_at,
-    note: actor.summary,
+    note: sanitizeRemoteHtml(actor.summary),
     url,
     avatar: actor.icon_url ?? "",
     avatar_static: actor.icon_url ?? "",
@@ -84,7 +85,7 @@ export function serializeCredentialSource(
     privacy: "public",
     sensitive: false,
     language: null,
-    note: actor.summary,
+    note: sanitizeRemoteHtml(actor.summary),
     fields: [],
     follow_requests_count: 0,
   };
@@ -174,7 +175,12 @@ export function serializeStatus(
     in_reply_to_id: post.in_reply_to_id,
     in_reply_to_account_id: options.replyToActorId ?? null,
     sensitive: post.sensitive === 1,
-    spoiler_text: post.summary ?? "",
+    spoiler_text:
+      post.summary == null
+        ? ""
+        : post.is_local === 0
+          ? sanitizeRemoteHtml(post.summary)
+          : post.summary,
     visibility: mastodonVisibility(post.visibility),
     language: post.language,
     uri: post.uri,
@@ -183,7 +189,10 @@ export function serializeStatus(
     reblogs_count: counts.reblogs,
     favourites_count: counts.favourites,
     edited_at: post.edited_at,
-    content: post.content_html,
+    content:
+      post.is_local === 0
+        ? sanitizeRemoteHtml(post.content_html)
+        : post.content_html,
     text: post.content_source,
     reblog: null,
     account,

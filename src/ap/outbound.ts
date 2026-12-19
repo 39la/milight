@@ -4,6 +4,7 @@ import { ulid } from "ulid";
 import type { ActorRecord } from "../db/tables/actors.ts";
 import { findActorsByIds } from "../db/tables/actors.ts";
 import { findPostById, type PostRecord } from "../db/tables/posts.ts";
+import { canAnnounceToFollowers } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -98,7 +99,9 @@ export async function sendPostCreate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!isBroadcastable(post)) return;
+  if (!isBroadcastable(post) || !canAnnounceToFollowers(post, actor.id)) {
+    return;
+  }
   const targets =
     post.visibility === "direct" ? await directTargets(env, post) : null;
   if (targets != null && targets.length === 0) return;
@@ -147,7 +150,9 @@ export async function sendPostUpdate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!isBroadcastable(post)) return;
+  if (!isBroadcastable(post) || !canAnnounceToFollowers(post, actor.id)) {
+    return;
+  }
   const targets =
     post.visibility === "direct" ? await directTargets(env, post) : null;
   if (targets != null && targets.length === 0) return;

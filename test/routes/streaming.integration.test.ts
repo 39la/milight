@@ -7,6 +7,11 @@ import { publishNote, publishRenote } from "../../src/api/streaming.ts";
 import { createNotification } from "../../src/domain/notifications.ts";
 import { createLocalPost } from "../../src/domain/posts.ts";
 import { reblogPost } from "../../src/domain/interactions.ts";
+import { upsertFollow } from "../../src/db/tables/follows.ts";
+import {
+  createStreamingTicket,
+  type StreamingKind,
+} from "../../src/lib/stream-ticket.ts";
 import {
   resetDb,
   seedAccessToken,
@@ -16,8 +21,8 @@ import {
 } from "../helpers/db.ts";
 
 /**
- * The hub is a Durable Object. Tests connect to it directly with the same
- * internal headers the Worker sets, so no real HTTP upgrade is involved.
+ * The hub is a Durable Object. Tests connect to it directly and mint the same
+ * signed ticket the Worker sets, so no real HTTP upgrade is involved.
  */
 
 interface Incoming {
@@ -26,9 +31,21 @@ interface Incoming {
 }
 
 async function connect(headers: Record<string, string>): Promise<WebSocket> {
+  const forwarded = { ...headers };
+  const actorId = forwarded["x-stream-actor"];
+  if (actorId != null) {
+    const kind = forwarded["x-stream-kind"] as StreamingKind | undefined;
+    delete forwarded["x-stream-actor"];
+    if (env.USER_KEK == null) throw new Error("USER_KEK is not configured");
+    forwarded["x-stream-ticket"] = await createStreamingTicket(
+      env.USER_KEK,
+      actorId,
+      kind ?? "mastodon-public",
+    );
+  }
   const stub = env.STREAMING.get(env.STREAMING.idFromName("hub"));
   const response = await stub.fetch("https://streaming.internal/", {
-    headers: { upgrade: "websocket", ...headers },
+    headers: { upgrade: "websocket", ...forwarded },
   });
   expect(response.status).toBe(101);
   const ws = response.webSocket;
@@ -176,6 +193,66 @@ describe("streaming", () => {
     ws.close();
   });
 
+  it("does not stream a boost of another user's followers-only note", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const bob = await seedUser(env.DB, { username: "bob" });
+    const bobActor = await seedLocalActor(env.DB, bob);
+    const carol = await seedUser(env.DB, { username: "carol" });
+    const carolActor = await seedLocalActor(env.DB, carol);
+    const secret = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "followers-only secret",
+      visibility: "followers",
+    });
+    if (!secret.ok) throw new Error("failed to create post");
+
+    const boost = await reblogPost(
+      env,
+      TEST_ORIGIN,
+      bob,
+      bobActor,
+      secret.post,
+    );
+    if (boost == null) throw new Error("failed to reblog");
+    expect(boost.created).toBe(true);
+
+    const now = new Date().toISOString();
+    await upsertFollow(env.DB, {
+      id: ulid(),
+      follower_id: carolActor.id,
+      followee_id: bobActor.id,
+      state: "accepted",
+      uri: `${TEST_ORIGIN}/follows/${ulid()}`,
+      created_at: now,
+      accepted_at: now,
+    });
+
+    const ws = await connect({
+      "x-stream-kind": "misskey",
+      "x-stream-actor": carolActor.id,
+    });
+    await next(ws, (message) => message.type === "hello");
+    ws.send(
+      JSON.stringify({
+        type: "connect",
+        body: { channel: "homeTimeline", id: "home" },
+      }),
+    );
+    await next(ws, (message) => message.type === "connected");
+
+    await publishRenote(env, boost.announce, secret.post, bobActor, true);
+
+    const leaked = await Promise.race([
+      next(
+        ws,
+        (message) =>
+          message.type === "channel" && message.body?.type === "note",
+      ).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300)),
+    ]);
+    expect(leaked).toBe(false);
+    ws.close();
+  });
+
   it("pushes notification and mention events to the main channel", async () => {
     const alice = await seedUser(env.DB, { username: "alice" });
     const aliceActor = await seedLocalActor(env.DB, alice);
@@ -267,5 +344,64 @@ describe("streaming route", () => {
       error: { code: string };
     };
     expect(body.error.code).toBe("AUTHENTICATION_REQUIRED");
+  });
+
+  it("ignores a client-supplied x-stream-actor on an anonymous connection", async () => {
+    const victim = await seedUser(env.DB, { username: "victim" });
+    const victimActor = await seedLocalActor(env.DB, victim);
+    const sender = await seedUser(env.DB, { username: "sender" });
+    const senderActor = await seedLocalActor(env.DB, sender);
+    const post = await createLocalPost(env.DB, sender, TEST_ORIGIN, {
+      content: "private notification body",
+    });
+    if (!post.ok) throw new Error("failed to create post");
+
+    const response = await app.request(
+      `${TEST_ORIGIN}/streaming`,
+      {
+        headers: {
+          ...upgrade,
+          "x-stream-actor": victimActor.id,
+        },
+      },
+      env,
+    );
+    expect(response.status).toBe(101);
+    const ws = response.webSocket;
+    if (ws == null) throw new Error("expected a websocket");
+    ws.accept();
+    await next(ws, (message) => message.type === "hello");
+    ws.send(
+      JSON.stringify({
+        type: "connect",
+        body: { channel: "main", id: "main" },
+      }),
+    );
+    await next(
+      ws,
+      (message) => message.type === "connected" && message.body?.id === "main",
+    );
+
+    await createNotification(env, {
+      id: ulid(),
+      userId: victim.id,
+      actorId: senderActor.id,
+      type: "mention",
+      postId: post.post.id,
+      createdAt: new Date().toISOString(),
+    });
+
+    const leaked = await Promise.race([
+      next(
+        ws,
+        (message) =>
+          message.type === "channel" &&
+          message.body?.id === "main" &&
+          message.body?.type === "notification",
+      ).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300)),
+    ]);
+    expect(leaked).toBe(false);
+    ws.close();
   });
 });

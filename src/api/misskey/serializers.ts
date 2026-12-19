@@ -1,4 +1,4 @@
-import { htmlToMfm, htmlToText } from "../../lib/html.ts";
+import { htmlToMfm, htmlToText, sanitizeRemoteHtml } from "../../lib/html.ts";
 import type { entities } from "misskey-js";
 
 import type { MisskeyCounts } from "../../domain/accounts.ts";
@@ -78,7 +78,11 @@ export function serializeUser(
     createdAt: actor.created_at,
     updatedAt: actor.updated_at,
     description:
-      profile == null ? actor.summary : profile.bio === "" ? null : profile.bio,
+      profile == null
+        ? sanitizeRemoteHtml(actor.summary)
+        : profile.bio === ""
+          ? null
+          : profile.bio,
     location:
       profile == null
         ? null
@@ -144,18 +148,25 @@ export function serializeNote(
 ): MisskeyNote {
   const reactionAcceptance =
     post.reaction_acceptance as MisskeyNote["reactionAcceptance"];
+  const content =
+    post.is_local === 0
+      ? sanitizeRemoteHtml(post.content_html)
+      : post.content_html;
   const text =
     post.content_source ??
-    (post.is_local === 1
-      ? htmlToText(post.content_html)
-      : htmlToMfm(post.content_html));
+    (post.is_local === 1 ? htmlToText(content) : htmlToMfm(content));
   return {
     id: post.id,
     createdAt: post.published_at,
     userId: post.actor_id,
     user,
     text: text === "" ? null : text,
-    cw: post.summary,
+    cw:
+      post.summary == null
+        ? null
+        : post.is_local === 0
+          ? sanitizeRemoteHtml(post.summary)
+          : post.summary,
     visibility: misskeyVisibility(post.visibility),
     localOnly: post.local_only === 1,
     reactionAcceptance,

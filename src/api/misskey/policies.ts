@@ -50,7 +50,6 @@ export const MISSKEY_POLICIES = {
     "image/gif",
     "image/webp",
     "image/avif",
-    "image/svg+xml",
   ],
   noteDraftLimit: 0,
   scheduledNoteLimit: 0,

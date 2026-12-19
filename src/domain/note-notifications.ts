@@ -6,6 +6,7 @@ import { findUserByUsername, type UserRecord } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { isLocalMention, parseMentions } from "./mentions.ts";
 import { createNotifications } from "./notifications.ts";
+import { canViewPost } from "./visibility.ts";
 
 /**
  * Local notifications for a newly created note.
@@ -37,6 +38,9 @@ export async function notifyNoteRecipients(
     type: "reply" | "quote" | "mention",
   ) => {
     if (notified.has(userId)) return;
+    // Local actor ids equal user ids. A mentioned/replied user who cannot
+    // view the note must not receive a notification containing its content.
+    if (!(await canViewPost(env.DB, note, userId))) return;
     notified.add(userId);
     pending.push({
       id: ulid(),

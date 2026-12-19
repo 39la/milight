@@ -8,6 +8,7 @@ import type { NotificationRecord } from "../db/tables/notifications.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
 import type { AnnounceRecord } from "../db/tables/announces.ts";
 import type { PostView } from "../domain/views.ts";
+import { canAnnounceToFollowers } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
 import { presentStatus } from "./mastodon/present.ts";
 import {
@@ -68,6 +69,9 @@ export async function publishRenote(
   isLocal: boolean,
 ): Promise<void> {
   try {
+    // Never push a boost of a followers-only post to viewers beyond the
+    // original post's audience (and never push direct posts at all).
+    if (!canAnnounceToFollowers(target, announce.actor_id)) return;
     const view = await loadPostView(env.DB, target, ANONYMOUS);
     if (view == null) return;
     const misskey = presentRenoteNote(announce, presentNote(view), actor);
@@ -107,7 +111,11 @@ export async function publishNotification(
     const views = await loadNotificationViews(
       env.DB,
       [notification],
-      ANONYMOUS,
+      // Local actor ids equal user ids; the recipient is the viewer.
+      {
+        userId: notification.user_id,
+        actorId: notification.user_id,
+      },
     );
     const view = views[0];
     if (view == null) return;

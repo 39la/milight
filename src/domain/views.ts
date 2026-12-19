@@ -28,6 +28,7 @@ import {
 } from "./accounts.ts";
 import { loadAccountStatsForActors } from "../db/read-models/account-page.ts";
 import { findUsersByIds, type UserRecord } from "../db/tables/users.ts";
+import { filterVisiblePosts } from "./visibility.ts";
 
 /**
  * Read models shared by the facades.
@@ -281,8 +282,17 @@ export async function loadPostViews(
     viewerUserId: viewer.userId,
   });
 
+  // A renote/quote target keeps its own audience. Never nest a target the
+  // viewer cannot currently see (or one that has since been deleted).
+  const visibleRenotes = await filterVisiblePosts(
+    db,
+    [...relations.renotes.values()],
+    viewer.actorId,
+  );
+  const visibleRenoteIds = new Set(visibleRenotes.map((post) => post.id));
+
   const renoteActorIds = [
-    ...new Set([...relations.renotes.values()].map((post) => post.actor_id)),
+    ...new Set(visibleRenotes.map((post) => post.actor_id)),
   ].filter((id) => !actorIds.includes(id));
   const renoteActors = await findActorsByIds(db, renoteActorIds);
 
@@ -344,7 +354,7 @@ export async function loadPostViews(
     const actor = actorsById.get(post.actor_id);
     if (actor == null) return [];
     const renotePost =
-      post.renote_id == null
+      post.renote_id == null || !visibleRenoteIds.has(post.renote_id)
         ? null
         : (relations.renotes.get(post.renote_id) ?? null);
     const renoteActor =
@@ -526,7 +536,17 @@ export async function loadNotificationViews(
     const post = postsById.get(id);
     return post == null || post.deleted_at != null ? [] : [post];
   });
-  const views = await loadPostViews(db, posts, viewer);
+  // A notification may outlive the recipient's access to the note (for
+  // example after unfollowing, or a mention in a more restricted post).
+  // Only embed notes the viewer can currently see.
+  const visiblePosts = await filterVisiblePosts(db, posts, viewer.actorId);
+  // Visibility is checked above; the embedded note view keeps the caller's
+  // existing personalisation budget (Misskey notification lists do not need
+  // per-viewer favourite/bookmark lookups for the note itself).
+  const views = await loadPostViews(db, visiblePosts, {
+    userId: viewer.userId,
+    actorId: null,
+  });
   const viewsByPost = new Map(views.map((view) => [view.post.id, view]));
 
   // Misskey hard-deletes notes, so notifications pointing at a removed note

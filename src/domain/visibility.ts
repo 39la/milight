@@ -4,6 +4,39 @@ import {
 } from "../db/tables/follows.ts";
 import { findLivePost, type PostRecord } from "../db/tables/posts.ts";
 
+/** Broader audiences have larger ranks (public 3 … direct 0). */
+export function visibilityRank(visibility: PostRecord["visibility"]): number {
+  switch (visibility) {
+    case "public":
+      return 3;
+    case "unlisted":
+      return 2;
+    case "followers":
+      return 1;
+    case "direct":
+      return 0;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Whether an Announce of this post may be broadcast to the announcer's
+ * followers. Direct posts are never announceable. Followers-only posts may
+ * only be announced by their author; boosting somebody else's followers-only
+ * post must not redistribute it to a wider audience.
+ */
+export function canAnnounceToFollowers(
+  post: PostRecord,
+  announcerActorId: string,
+): boolean {
+  if (post.deleted_at != null) return false;
+  if (post.visibility === "public" || post.visibility === "unlisted") {
+    return true;
+  }
+  return post.visibility === "followers" && post.actor_id === announcerActorId;
+}
+
 /**
  * Audience check shared by both facades.
  *

@@ -304,7 +304,21 @@ async function react(c: Context<AppEnv>, action: Reaction): Promise<Response> {
       await unfavouritePost(c.env, auth.origin, auth.user, auth.actor, post);
       break;
     case "reblog": {
-      await reblogPost(c.env, auth.origin, auth.user, auth.actor, post);
+      const reblogged = await reblogPost(
+        c.env,
+        auth.origin,
+        auth.user,
+        auth.actor,
+        post,
+      );
+      if (reblogged == null) {
+        return mastodonError(
+          c,
+          "invalid_request",
+          "This status cannot be reblogged",
+          422,
+        );
+      }
       // Mastodon returns the boost wrapper, not the original status.
       const announce = await findAnnounce(c.env.DB, auth.actor.id, post.id);
       const presented =

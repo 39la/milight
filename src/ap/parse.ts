@@ -11,6 +11,7 @@ import type { PollPayload } from "../db/schema.ts";
 
 import type { RemoteActorProfile } from "../domain/actors.ts";
 import { visibilityFromAudience, type Visibility } from "../domain/posts.ts";
+import { sanitizeRemoteHtml } from "../lib/html.ts";
 
 /**
  * Parsing boundary for ActivityPub objects.
@@ -61,7 +62,10 @@ export async function parseRemoteActor(
   return {
     preferred_username: actor.preferredUsername?.toString() ?? undefined,
     name: actor.name?.toString() ?? null,
-    summary: actor.summary?.toString() ?? null,
+    summary:
+      actor.summary == null
+        ? null
+        : sanitizeRemoteHtml(actor.summary.toString()),
     url: urlOf(actor.url),
     inbox_url: actor.inboxId?.href ?? null,
     shared_inbox_url: actor.endpoints?.sharedInbox?.href ?? null,
@@ -257,8 +261,9 @@ export async function parseRemoteNote(
   return {
     uri,
     url,
-    contentHtml: note.content?.toString() ?? "",
-    summary: note.summary?.toString() ?? null,
+    contentHtml: sanitizeRemoteHtml(note.content?.toString() ?? ""),
+    summary:
+      note.summary == null ? null : sanitizeRemoteHtml(note.summary.toString()),
     sensitive: note.sensitive ?? false,
     publishedAt: note.published?.toString() ?? options.now,
     inReplyToUri: note.replyTargetId?.href ?? null,

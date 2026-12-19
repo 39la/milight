@@ -235,6 +235,7 @@ function createActivity(input: {
   actorUri: string;
   noteUri: string;
   content: string;
+  summary?: string | null;
   attribution?: string | null;
   inReplyTo?: string;
   quote?: string;
@@ -257,6 +258,7 @@ function createActivity(input: {
           ? null
           : new URL(input.attribution),
     content: input.content,
+    summary: input.summary ?? null,
     replyTarget: input.inReplyTo == null ? null : new URL(input.inReplyTo),
     quote: input.quote == null ? null : new URL(input.quote),
     quoteUrl: input.quote == null ? null : new URL(input.quote),
@@ -422,6 +424,152 @@ describe("handleCreate ownership checks", () => {
     expect(stored?.content_html).toBe("hello");
     expect(stored?.actor_id).toBe(alice.id);
   });
+
+  it("sanitizes remote note HTML and summary on ingest", async () => {
+    const alice = await seedRemote("alice");
+    const uri = "https://remote.test/users/alice/statuses/xss";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: alice.uri!,
+        noteUri: uri,
+        content:
+          '<p>hello</p><script>alert(1)</script><img src="https://cdn.test/a.png" onerror="alert(2)">',
+        summary: "<p>cw</p><script>alert(3)</script>",
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.content_html).toBe(
+      '<p>hello</p><img src="https://cdn.test/a.png">',
+    );
+    expect(stored?.summary).toBe("<p>cw</p>");
+  });
+
+  it("sanitizes legacy remote HTML at the API boundary", async () => {
+    const alice = await seedRemote("alice");
+    const uri = "https://remote.test/users/alice/statuses/legacy-xss";
+    const now = new Date().toISOString();
+    const stored = await insertPost(env.DB, {
+      id: ulid(),
+      actor_id: alice.id,
+      uri,
+      url: uri,
+      type: "Note",
+      content_html:
+        '<p>legacy</p><script>alert(1)</script><img src="x" onerror="alert(2)">',
+      content_source: null,
+      summary: "<p>cw</p>",
+      sensitive: 0,
+      visibility: "public",
+      language: null,
+      published_at: now,
+      in_reply_to_uri: null,
+      renote_id: null,
+      raw_json: null,
+      is_local: 0,
+      created_at: now,
+      updated_at: now,
+    });
+
+    const view = await loadPostView(env.DB, stored, ANONYMOUS);
+    if (view == null) throw new Error("expected a post view");
+    const status = presentStatus(view, TEST_ORIGIN);
+    expect(status.content).toBe("<p>legacy</p>");
+    expect(JSON.stringify(status)).not.toContain("alert(2)");
+    expect(presentNote(view).text).not.toContain("<script");
+  });
+
+  it("rejects a remote quote that would widen a non-public local post", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const secret = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "followers-only secret",
+      visibility: "followers",
+    });
+    if (!secret.ok) throw new Error("failed to create local post");
+    const mallory = await seedRemote("mallory");
+    const uri = "https://remote.test/users/mallory/statuses/quote";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: mallory.uri!,
+        noteUri: uri,
+        content: "look at this",
+        quote: secret.post.uri,
+      }),
+    );
+
+    expect(await findPostByUri(env.DB, uri)).toBeNull();
+  });
+
+  it("stores a remote quote of a public local post", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const target = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "public target",
+    });
+    if (!target.ok) throw new Error("failed to create local post");
+    const mallory = await seedRemote("mallory");
+    const uri = "https://remote.test/users/mallory/statuses/quote";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: mallory.uri!,
+        noteUri: uri,
+        content: "public quote",
+        quote: target.post.uri,
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.renote_id).toBe(target.post.id);
+  });
+
+  it("hides a non-public renote target from viewers who cannot see it", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    const secret = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "followers-only secret",
+      visibility: "followers",
+    });
+    if (!secret.ok) throw new Error("failed to create local post");
+    const quoter = await seedRemote("quoter");
+    const now = new Date().toISOString();
+    const quoteUri = "https://remote.test/users/quoter/statuses/quote";
+    const quotePost = await insertPost(env.DB, {
+      id: ulid(),
+      actor_id: quoter.id,
+      uri: quoteUri,
+      url: quoteUri,
+      type: "Note",
+      content_html: "<p>quote</p>",
+      content_source: null,
+      summary: null,
+      sensitive: 0,
+      visibility: "public",
+      language: null,
+      published_at: now,
+      in_reply_to_uri: null,
+      renote_id: secret.post.id,
+      raw_json: null,
+      is_local: 0,
+      created_at: now,
+      updated_at: now,
+    });
+
+    const anonymousView = await loadPostView(env.DB, quotePost, ANONYMOUS);
+    expect(anonymousView?.renote).toBeNull();
+
+    const ownerView = await loadPostView(env.DB, quotePost, {
+      userId: alice.id,
+      actorId: aliceActor.id,
+    });
+    expect(ownerView?.renote?.post.id).toBe(secret.post.id);
+  });
 });
 
 describe("ActivityPub object visibility", () => {
@@ -534,6 +682,24 @@ describe("remote resolution", () => {
     const stored = await findActorByUri(env.DB, actorUri);
     expect(stored?.preferred_username).toBe("bob");
     expect(stored?.domain).toBe("remote.test");
+  });
+
+  it("sanitizes a remote actor summary", async () => {
+    const result = await resolveRemote(env, TEST_ORIGIN, actorUri, {
+      lookup: async (identifier) =>
+        identifier === actorUri
+          ? new Person({
+              id: new URL(actorUri),
+              preferredUsername: "bob",
+              summary: "<p>bio</p><script>alert(1)</script>",
+              inbox: new URL(`${actorUri}/inbox`),
+              followers: new URL(`${actorUri}/followers`),
+            })
+          : null,
+    });
+    expect(result?.type).toBe("actor");
+    const stored = await findActorByUri(env.DB, actorUri);
+    expect(stored?.summary).toBe("<p>bio</p>");
   });
 
   it("resolves an account through WebFinger and persists it", async () => {

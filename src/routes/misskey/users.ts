@@ -571,6 +571,7 @@ async function notificationRows(
   | {
       ok: true;
       rows: import("../../db/tables/notifications.ts").NotificationRecord[];
+      viewerActorId: string;
     }
 > {
   const params = await readParams(c);
@@ -581,7 +582,11 @@ async function notificationRows(
   const includeProvided = params.includeTypes !== undefined;
   const includeTypes = notificationTypesForClient(input.includeTypes);
   if (includeProvided && includeTypes.length === 0) {
-    return { ok: true, rows: [] };
+    return {
+      ok: true,
+      rows: [],
+      viewerActorId: session.actor?.id ?? session.user.id,
+    };
   }
   const rows = await listNotifications(c.env.DB, session.user.id, {
     limit: pagination.limit,
@@ -600,7 +605,11 @@ async function notificationRows(
       new Date().toISOString(),
     );
   }
-  return { ok: true, rows };
+  return {
+    ok: true,
+    rows,
+    viewerActorId: session.actor?.id ?? session.user.id,
+  };
 }
 
 userRoutes.post(
@@ -609,7 +618,9 @@ userRoutes.post(
   async (c) => {
     const result = await notificationRows(c, c.req.valid("json"));
     if (!result.ok) return result.response;
-    return c.json(await renderNotifications(c, result.rows, null));
+    return c.json(
+      await renderNotifications(c, result.rows, result.viewerActorId),
+    );
   },
 );
 
@@ -619,7 +630,9 @@ userRoutes.post(
   async (c) => {
     const result = await notificationRows(c, c.req.valid("json"));
     if (!result.ok) return result.response;
-    return c.json(await renderGroupedNotifications(c, result.rows, null));
+    return c.json(
+      await renderGroupedNotifications(c, result.rows, result.viewerActorId),
+    );
   },
 );
 

@@ -5,6 +5,7 @@ import { app } from "../../src/app.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
 import { upsertInstanceMetadata } from "../../src/db/tables/instances.ts";
 import { upsertFollow } from "../../src/db/tables/follows.ts";
+import { createNotification } from "../../src/domain/notifications.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   resetDb,
@@ -12,6 +13,7 @@ import {
   seedLocalActor,
   seedRemotePost,
   seedUser,
+  TEST_ORIGIN,
 } from "../helpers/db.ts";
 
 /**
@@ -422,8 +424,12 @@ describe("ap lookup", () => {
     });
     const uri = `http://localhost:8787/users/alice/statuses/${note.id}`;
 
-    const response = await call("ap/get", { uri }, bobToken);
-    expect(response.status).toBe(404);
+    for (const endpoint of ["ap/get", "ap/show"]) {
+      const response = await call(endpoint, { uri }, bobToken);
+      expect(response.status).toBe(404);
+    }
+    const anonymous = await call("ap/show", { uri });
+    expect(anonymous.status).toBe(401);
   });
 });
 
@@ -476,6 +482,62 @@ describe("note visibility", () => {
 });
 
 describe("security: visibility and scopes", () => {
+  it("hides non-public notes from mentions, replies, and reactions", async () => {
+    const mention = await createNote(bobToken, "@alice hidden mention", {
+      visibility: "followers",
+    });
+    const mentions = await call<MisskeyNote[]>(
+      "notes/mentions",
+      {},
+      aliceToken,
+    );
+    expect(mentions.body.map((item) => item.id)).not.toContain(mention.id);
+
+    const parent = await createNote(aliceToken, "public parent");
+    const reply = await createNote(bobToken, "hidden reply", {
+      replyId: parent.id,
+      visibility: "followers",
+    });
+    const replies = await call<MisskeyNote[]>("notes/replies", {
+      noteId: parent.id,
+    });
+    expect(replies.body.map((item) => item.id)).not.toContain(reply.id);
+
+    const secret = await createNote(aliceToken, "own secret", {
+      visibility: "followers",
+    });
+    await call(
+      "notes/reactions/create",
+      { noteId: secret.id, reaction: "⭐" },
+      aliceToken,
+    );
+    const reactions = await call<Array<{ note: MisskeyNote }>>(
+      "users/reactions",
+      { userId: alice.id },
+    );
+    expect(reactions.body.map((item) => item.note.id)).not.toContain(secret.id);
+  });
+
+  it("rejects reblogging a direct note through the Mastodon API", async () => {
+    const note = await createNote(aliceToken, "direct to bob", {
+      visibility: "specified",
+      visibleUserIds: [bob.id],
+    });
+    const response = await app.request(
+      `${TEST_ORIGIN}/api/v1/statuses/${note.id}/reblog`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${bobToken}` },
+      },
+      env,
+    );
+    expect(response.status).toBe(422);
+    const row = await env.DB.prepare(
+      "select count(*) as total from announces",
+    ).first<{ total: number }>();
+    expect(row?.total).toBe(0);
+  });
+
   it("refuses writes without a write scope", async () => {
     const readOnly = await seedAccessToken(env.DB, bob.id, "read:account");
     const created = await call("notes/create", { text: "nope" }, readOnly);
@@ -1648,5 +1710,85 @@ describe("invite endpoints", () => {
     expect((response.body as { error: { code: string } }).error.code).toBe(
       "CAN_NOT_DELETE_INVITE_CODE",
     );
+  });
+});
+
+describe("mention notification visibility", () => {
+  it("does not notify a non-follower mentioned in a followers-only note", async () => {
+    const note = await createNote(aliceToken, "@bob followers-only secret", {
+      visibility: "followers",
+    });
+    const notifications = await call<
+      Array<{ type: string; note?: MisskeyNote }>
+    >("i/notifications", { limit: 50 }, bobToken);
+    expect(notifications.status).toBe(200);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "mention" && item.note?.id === note.id,
+      ),
+    ).toBe(false);
+    const shown = await call("notes/show", { noteId: note.id }, bobToken);
+    expect(shown.status).toBe(404);
+  });
+
+  it("notifies a follower mentioned in a followers-only note", async () => {
+    const now = new Date().toISOString();
+    await upsertFollow(env.DB, {
+      id: crypto.randomUUID(),
+      follower_id: bob.id,
+      followee_id: alice.id,
+      state: "accepted",
+      uri: `http://localhost:8787/activities/${crypto.randomUUID()}`,
+      created_at: now,
+      accepted_at: now,
+    });
+    const note = await createNote(aliceToken, "@bob followers-only visible", {
+      visibility: "followers",
+    });
+    const notifications = await call<
+      Array<{ type: string; note?: MisskeyNote }>
+    >("i/notifications", { limit: 50 }, bobToken);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "mention" && item.note?.id === note.id,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not notify a mentioned user outside a direct note's audience", async () => {
+    const note = await createNote(aliceToken, "hello @bob", {
+      visibility: "specified",
+      visibleUserIds: [alice.id],
+    });
+    const notifications = await call<
+      Array<{ type: string; note?: MisskeyNote }>
+    >("i/notifications", { limit: 50 }, bobToken);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "mention" && item.note?.id === note.id,
+      ),
+    ).toBe(false);
+  });
+
+  it("filters stale mention notifications for a note the viewer cannot see", async () => {
+    const note = await createNote(aliceToken, "@bob stale mention", {
+      visibility: "followers",
+    });
+    await createNotification(env, {
+      id: crypto.randomUUID(),
+      userId: bob.id,
+      actorId: alice.id,
+      type: "mention",
+      postId: note.id,
+      createdAt: new Date().toISOString(),
+    });
+    const notifications = await call<
+      Array<{ type: string; note?: MisskeyNote }>
+    >("i/notifications", { limit: 50 }, bobToken);
+    expect(
+      notifications.body.some(
+        (item) => item.type === "mention" && item.note?.id === note.id,
+      ),
+    ).toBe(false);
   });
 });

@@ -6,6 +6,10 @@ import { mastodonStreamSchema } from "../api/mastodon/schemas.ts";
 import { misskeyError } from "../api/misskey/errors.ts";
 import { validate } from "../api/validation.ts";
 import { ensureLocalActor } from "../domain/actors.ts";
+import {
+  createStreamingTicket,
+  type StreamingKind,
+} from "../lib/stream-ticket.ts";
 import { authenticateToken, authorizationBearer } from "../lib/token-auth.ts";
 import { resolveOrigin } from "../lib/origin.ts";
 import type { AppEnv } from "../types.ts";
@@ -16,12 +20,6 @@ import type { AppEnv } from "../types.ts";
  * path (`mastodon` for `/api/v1/streaming`, `misskey` for `/streaming`).
  */
 
-type StreamKind =
-  | "mastodon-user"
-  | "mastodon-public"
-  | "mastodon-local"
-  | "misskey";
-
 export const streamingRoutes = new Hono<AppEnv>();
 
 streamingRoutes.get("/api/v1/streaming", async (c) => {
@@ -30,7 +28,7 @@ streamingRoutes.get("/api/v1/streaming", async (c) => {
     return mastodonError(c, "invalid_request", parsed.message, 400);
   }
   const stream = parsed.value.stream;
-  const kind: StreamKind =
+  const kind: StreamingKind =
     stream === "public"
       ? "mastodon-public"
       : stream === "local"
@@ -47,7 +45,7 @@ streamingRoutes.get(
 async function upgrade(
   c: Context<AppEnv>,
   namespace: "mastodon" | "misskey",
-  kindOf: (c: Context<AppEnv>) => StreamKind,
+  kindOf: (c: Context<AppEnv>) => StreamingKind,
 ): Promise<Response> {
   const reject = (message: string, status: 400 | 401) =>
     namespace === "mastodon"
@@ -75,6 +73,12 @@ async function upgrade(
     kind === "mastodon-local";
 
   const headers = new Headers(c.req.raw.headers);
+  // Never forward client-controlled values for the internal streaming
+  // protocol. Authentication state reaches the DO only as a Worker-signed
+  // ticket below.
+  for (const name of Array.from(headers.keys())) {
+    if (name.toLowerCase().startsWith("x-stream-")) headers.delete(name);
+  }
   headers.set("x-stream-kind", kind);
 
   const raw =
@@ -109,7 +113,13 @@ async function upgrade(
   }
 
   const actor = await ensureLocalActor(c.env.DB, session.user, origin);
-  headers.set("x-stream-actor", actor.id);
+  if (c.env.USER_KEK == null) {
+    throw new Error("USER_KEK is not configured");
+  }
+  headers.set(
+    "x-stream-ticket",
+    await createStreamingTicket(c.env.USER_KEK, actor.id, kind),
+  );
   return await stub.fetch(
     new Request(c.req.raw.url, { method: "GET", headers }),
   );

@@ -66,6 +66,7 @@ import {
 } from "../db/tables/users.ts";
 import type { Env } from "../env.ts";
 import { ensureLocalActor, ensureRemoteActor } from "../domain/actors.ts";
+import { canViewPost, visibilityRank } from "../domain/visibility.ts";
 import {
   activityType,
   parseRemoteActor,
@@ -307,19 +308,28 @@ async function notifyRemoteNote(
     }
   }
 
-  if (recipients.size === 0) return;
   const now = new Date().toISOString();
-  await createNotifications(
-    ctx.data,
-    [...recipients].map(([userId, type]) => ({
+  const allowed: Array<{
+    id: string;
+    userId: string;
+    actorId: string;
+    type: "reply" | "quote" | "mention";
+    postId: string;
+    createdAt: string;
+  }> = [];
+  for (const [userId, type] of recipients) {
+    if (!(await canViewPost(ctx.data.DB, post, userId))) continue;
+    allowed.push({
       id: ulid(),
       userId,
       actorId: remote.id,
       type,
       postId: post.id,
       createdAt: now,
-    })),
-  );
+    });
+  }
+  if (allowed.length === 0) return;
+  await createNotifications(ctx.data, allowed);
 }
 
 export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
@@ -382,6 +392,45 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
     note.quoteUri == null
       ? null
       : await findPostByUri(ctx.data.DB, note.quoteUri);
+  if (quoted != null) {
+    // A quote must never widen the target's audience, and the sender must be
+    // able to see the target. Otherwise a remote actor could nest a local
+    // followers-only/direct (or deleted) post into a public quote.
+    if (
+      quoted.deleted_at != null ||
+      !(await canViewPost(ctx.data.DB, quoted, remote.id)) ||
+      visibilityRank(note.visibility) > visibilityRank(quoted.visibility)
+    ) {
+      return;
+    }
+  }
+  // A remote direct post is readable only by its author and local recipients.
+  // Record those recipients explicitly so visibility checks (including
+  // notification rendering) agree with who was addressed.
+  const visibleActorIds = new Set<string>();
+  if (note.visibility === "direct") {
+    if (note.inReplyToUri != null) {
+      const parent = await findPostByUri(ctx.data.DB, note.inReplyToUri);
+      if (parent != null) {
+        const author = await findActorById(ctx.data.DB, parent.actor_id);
+        if (author?.user_id != null) visibleActorIds.add(author.id);
+      }
+    }
+    if (quoted != null) {
+      const author = await findActorById(ctx.data.DB, quoted.actor_id);
+      if (author?.user_id != null) visibleActorIds.add(author.id);
+    }
+    for (const uri of note.mentions) {
+      const actor = await findActorByUri(ctx.data.DB, uri);
+      if (actor?.user_id != null) visibleActorIds.add(actor.id);
+    }
+    const localHost = new URL(ctx.origin).host;
+    for (const mention of parseMentions(htmlToText(note.contentHtml))) {
+      if (!isLocalMention(mention, localHost)) continue;
+      const user = await findUserByUsername(ctx.data.DB, mention.username);
+      if (user != null) visibleActorIds.add(user.id);
+    }
+  }
 
   const post = await insertPost(
     ctx.data.DB,
@@ -396,6 +445,7 @@ export async function handleCreate(ctx: Inbox, create: Create): Promise<void> {
       summary: note.summary,
       sensitive: note.sensitive ? 1 : 0,
       visibility: note.visibility,
+      visible_actor_ids: [...visibleActorIds],
       poll: note.poll,
       language: null,
       published_at: note.publishedAt,

@@ -3,6 +3,7 @@ import type { Context } from "hono";
 
 import { findFileById } from "../db/tables/files.ts";
 import { findCustomEmoji } from "../db/tables/emojis.ts";
+import { isRasterImageType } from "../lib/image-size.ts";
 import { getMedia } from "../lib/media.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -110,6 +111,8 @@ fileRoutes.get("/identicon/:x", (c) => {
   return new Response(svg, {
     headers: {
       "content-type": "image/svg+xml; charset=utf-8",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-disposition": "inline",
       "cache-control": "public, max-age=31536000, immutable",
     },
   });
@@ -125,7 +128,16 @@ async function serve(c: Context<AppEnv>) {
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
-  if (file.type !== "") headers.set("content-type", file.type);
+  const raster = isRasterImageType(file.type);
+  // Files uploaded before raster-only validation may be SVG or another
+  // scriptable type. Serve anything unverified as an attachment so it can
+  // never execute on the instance origin.
+  headers.set("content-type", raster ? file.type : "application/octet-stream");
+  headers.set("content-disposition", raster ? "inline" : "attachment");
+  headers.set(
+    "content-security-policy",
+    "default-src 'none'; sandbox; base-uri 'none'; form-action 'none'",
+  );
   headers.set("content-length", String(object.size));
   headers.set("etag", object.httpEtag);
   headers.set("cache-control", "public, max-age=31536000, immutable");

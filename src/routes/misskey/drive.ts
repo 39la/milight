@@ -16,35 +16,13 @@ import {
   insertFile,
   listFilesByUser,
 } from "../../db/tables/files.ts";
-import { imageSize } from "../../lib/image-size.ts";
+import { detectImageType, imageSize } from "../../lib/image-size.ts";
 import { deleteMedia, fileUrl, mediaKey, putMedia } from "../../lib/media.ts";
 import type { AppEnv } from "../../types.ts";
 import { requireAuth, requireWriteAuth, requireWriteScope } from "./shared.ts";
 
 /** Workers Free CPU is tight; keep uploads bounded and image-only for now. */
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-
-function inferType(name: string, type: string): string {
-  if (type !== "") return type;
-  const ext = name.toLowerCase().split(".").pop();
-  switch (ext) {
-    case "png":
-      return "image/png";
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    case "avif":
-      return "image/avif";
-    case "svg":
-      return "image/svg+xml";
-    default:
-      return "application/octet-stream";
-  }
-}
 
 export const driveRoutes = new Hono<AppEnv>();
 
@@ -76,15 +54,24 @@ driveRoutes.post("/drive/files/create", async (c) => {
     return misskeyError(c, "INVALID_PARAM", parsed.message);
   }
   const name = (parsed.value.name ?? file.name ?? "file").slice(0, 255);
-  const type = inferType(name, file.type);
-  if (!type.startsWith("image/")) {
-    return misskeyError(c, "INVALID_PARAM", "Only images are supported.", 400);
-  }
-
   const id = ulid();
   const key = mediaKey(id, name);
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // Ignore the client-provided MIME type and extension: SVG is scriptable on
+  // the instance origin, and a mislabelled file must not be served as an image.
+  const type = detectImageType(bytes);
+  if (type == null) {
+    return misskeyError(
+      c,
+      "INVALID_PARAM",
+      "Only PNG, JPEG, GIF, WebP, or AVIF images are supported.",
+      400,
+    );
+  }
   const size = imageSize(bytes);
+  if (type !== "image/avif" && size == null) {
+    return misskeyError(c, "INVALID_PARAM", "Invalid image data.", 400);
+  }
   await putMedia(c.env, key, bytes, type);
   try {
     const record = await insertFile(c.env.DB, {

@@ -7,6 +7,11 @@ import type {
 } from "./api/misskey/serializers.ts";
 import { listFollowBetweenIds } from "./db/tables/follows.ts";
 import type { Env } from "./env.ts";
+import {
+  isStreamingKind,
+  type StreamingKind,
+  verifyStreamingTicket,
+} from "./lib/stream-ticket.ts";
 
 /** Extract the payload of one `Channels` event handler. */
 type ChannelEventPayload<T> = T extends (payload: infer P) => void ? P : never;
@@ -48,7 +53,7 @@ interface NotificationPayload {
 }
 
 interface Session {
-  kind: "mastodon-user" | "mastodon-public" | "mastodon-local" | "misskey";
+  kind: StreamingKind;
   actorId: string | null;
   ws: WebSocket;
   /** Channel name → connection params (`withRenotes`, `withReplies`, …). */
@@ -72,15 +77,34 @@ export class StreamingHub extends DurableObject<Env> {
       return new Response("expected websocket", { status: 426 });
     }
 
+    const kindHeader = request.headers.get("x-stream-kind");
+    if (kindHeader != null && !isStreamingKind(kindHeader)) {
+      return new Response("invalid stream kind", { status: 400 });
+    }
+    const kind: StreamingKind = kindHeader ?? "mastodon-public";
+
+    let actorId: string | null = null;
+    const ticket = request.headers.get("x-stream-ticket");
+    if (ticket != null) {
+      const userKek = this.env.USER_KEK;
+      if (userKek == null) {
+        return new Response("streaming is not configured", { status: 500 });
+      }
+      const verified = await verifyStreamingTicket(userKek, ticket, kind);
+      if (verified == null) {
+        return new Response("invalid streaming ticket", { status: 403 });
+      }
+      actorId = verified.actorId;
+    }
+
     const pair = new WebSocketPair();
     const client = pair[0] as WebSocket;
     const server = pair[1] as WebSocket;
     server.accept();
 
     const session: Session = {
-      kind: (request.headers.get("x-stream-kind") ??
-        "mastodon-public") as Session["kind"],
-      actorId: request.headers.get("x-stream-actor") || null,
+      kind,
+      actorId,
       ws: server,
       channels: new Map(),
       connectionChannels: new Map(),

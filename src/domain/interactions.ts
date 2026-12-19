@@ -145,6 +145,9 @@ export async function reblogPost(
   post: PostRecord,
   options: InteractionOptions = {},
 ): Promise<{ created: boolean; announce: AnnounceRecord; uri: string } | null> {
+  // Direct posts must not be redistributed as announcements, and deleted
+  // posts must not be boostable.
+  if (post.visibility === "direct" || post.deleted_at != null) return null;
   const now = new Date().toISOString();
   const uri = `${origin}/users/${encodeURIComponent(user.username)}/activities/${ulid()}`;
   const inserted = await addAnnounce(env.DB, {
