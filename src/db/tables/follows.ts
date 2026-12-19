@@ -126,6 +126,21 @@ export async function acceptFollowByUri(
   return updated.length > 0;
 }
 
+/** Accepts a pending follow while reconciling the Follow URI the peer saw. */
+export async function acceptPendingFollow(
+  db: D1Database,
+  followId: string,
+  uri: string,
+  acceptedAt: string,
+): Promise<boolean> {
+  const updated = await orm(db)
+    .update(follows)
+    .set({ state: "accepted", uri, accepted_at: acceptedAt })
+    .where(and(eq(follows.id, followId), eq(follows.state, "pending")))
+    .returning({ id: follows.id });
+  return updated.length > 0;
+}
+
 export async function deleteFollowBetween(
   db: D1Database,
   followerId: string,

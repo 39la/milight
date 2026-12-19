@@ -270,7 +270,7 @@ export async function followActor(
       createdAt: now,
     });
   } else {
-    await sendFollow(env, origin, user, actor, target);
+    await sendFollow(env, origin, user, actor, target, uri);
   }
 }
 

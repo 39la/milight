@@ -4,9 +4,11 @@ import { env } from "cloudflare:test";
 import { ulid } from "ulid";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
+  Accept,
   Create,
   Emoji,
   EmojiReact,
+  Follow,
   Image,
   Note,
   Person,
@@ -15,7 +17,11 @@ import {
 } from "@fedify/vocab";
 
 import { app } from "../../src/app.ts";
-import { handleCreate, handleEmojiReact } from "../../src/ap/inbox.ts";
+import {
+  handleAccept,
+  handleCreate,
+  handleEmojiReact,
+} from "../../src/ap/inbox.ts";
 import {
   emojiReactActivity,
   postAudience,
@@ -42,6 +48,10 @@ import {
   type PostRecord,
 } from "../../src/db/tables/posts.ts";
 import { listNotifications } from "../../src/db/tables/notifications.ts";
+import {
+  findFollowBetween,
+  upsertFollow,
+} from "../../src/db/tables/follows.ts";
 import { listPostAttachments } from "../../src/db/tables/post-attachments.ts";
 import { listRemoteEmojiUrls } from "../../src/db/tables/remote-emojis.ts";
 import {
@@ -1270,5 +1280,44 @@ describe("ActivityPub polls", () => {
       multiple: false,
       expiresAt: Date.parse("2027-01-01T00:00:00.000Z"),
     });
+  });
+});
+
+describe("Accept{Follow} reconciliation", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("matches the embedded Follow when the activity URI differs", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const local = await seedLocalActor(env.DB, alice);
+    const remote = await seedRemote("oumi", "misskey.io");
+    const storedUri = `${TEST_ORIGIN}/users/alice/activities/stored`;
+    const sentUri = `${TEST_ORIGIN}/users/alice/activities/sent`;
+    await upsertFollow(env.DB, {
+      id: ulid(),
+      follower_id: local.id,
+      followee_id: remote.id,
+      state: "pending",
+      uri: storedUri,
+      created_at: new Date().toISOString(),
+    });
+
+    await handleAccept(
+      inboxContext(),
+      new Accept({
+        id: new URL("https://misskey.io/accepts/1"),
+        actor: new URL(remote.uri!),
+        object: new Follow({
+          id: new URL(sentUri),
+          actor: new URL(local.uri!),
+          object: new URL(remote.uri!),
+        }),
+      }),
+    );
+
+    const row = await findFollowBetween(env.DB, local.id, remote.id);
+    expect(row?.state).toBe("accepted");
+    expect(row?.uri).toBe(sentUri);
   });
 });

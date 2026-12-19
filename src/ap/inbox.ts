@@ -47,7 +47,9 @@ import {
 } from "../db/tables/favourites.ts";
 import {
   acceptFollowByUri,
+  acceptPendingFollow,
   deleteFollowByUri,
+  findFollowBetween,
   findFollowByUri,
   upsertFollow,
 } from "../db/tables/follows.ts";
@@ -261,11 +263,41 @@ export async function handleAccept(ctx: Inbox, accept: Accept): Promise<void> {
 
   // Only the followee may accept the Follow.
   const sender = await findActorByUri(ctx.data.DB, senderUri);
-  const follow = await findFollowByUri(ctx.data.DB, objectUri);
-  if (sender == null || follow == null || follow.followee_id !== sender.id) {
-    return;
+  if (sender == null) return;
+  let follow = await findFollowByUri(ctx.data.DB, objectUri);
+  if (follow != null && follow.followee_id !== sender.id) follow = null;
+
+  // Older sends generated a separate activity URI from the stored Follow.
+  // The embedded Follow still proves which pending follow the peer accepted.
+  if (follow == null) {
+    const embedded = await accept.getObject().catch(() => null);
+    if (embedded instanceof Follow) {
+      const followerUri = embedded.actorId?.href;
+      const targetUri = embedded.objectId?.href;
+      if (
+        followerUri != null &&
+        (targetUri == null || targetUri === senderUri)
+      ) {
+        const follower = await findActorByUri(ctx.data.DB, followerUri);
+        if (follower != null && follower.domain == null) {
+          const pending = await findFollowBetween(
+            ctx.data.DB,
+            follower.id,
+            sender.id,
+          );
+          if (pending?.state === "pending") follow = pending;
+        }
+      }
+    }
   }
-  await acceptFollowByUri(ctx.data.DB, objectUri, new Date().toISOString());
+  if (follow == null) return;
+
+  const now = new Date().toISOString();
+  if (follow.uri === objectUri) {
+    await acceptFollowByUri(ctx.data.DB, objectUri, now);
+  } else {
+    await acceptPendingFollow(ctx.data.DB, follow.id, objectUri, now);
+  }
 }
 
 /** Local notifications for a remote author's reply / mention. */

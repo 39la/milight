@@ -301,13 +301,21 @@ export async function sendFollow(
   user: { username: string },
   actor: ActorRecord,
   target: ActorRecord,
+  followUri: string,
 ): Promise<void> {
-  if (target.domain == null || target.uri == null || target.inbox_url == null) {
+  if (
+    target.domain == null ||
+    target.uri == null ||
+    target.inbox_url == null ||
+    followUri === ""
+  ) {
     return;
   }
   const { Follow } = await import("@fedify/vocab");
   const follow = new Follow({
-    id: activityId(origin, user.username),
+    // The stored follow row uses this URI. Reuse it so Accept{Follow} and
+    // Undo{Follow} can be matched by URI.
+    id: new URL(followUri),
     actor: new URL(actor.uri ?? `${origin}/users/${user.username}`),
     object: new URL(target.uri),
     to: new URL(target.uri),
