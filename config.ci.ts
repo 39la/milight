@@ -14,7 +14,7 @@ export const config: DeployConfig = {
   production: {
     workerName: "milight-ci",
     instanceName: "milight-ci",
-    origin: "https://milight-ci.example.com",
+    origin: "https://milight-ci.workers.dev",
     d1Id: "00000000-0000-4000-8000-000000000001",
     oauthKvId: "00000000000000000000000000000001",
     mediaBucket: "milight-ci-media",
@@ -23,7 +23,7 @@ export const config: DeployConfig = {
   preview: {
     workerName: "milight-ci-preview",
     instanceName: "milight-ci-preview",
-    origin: "https://milight-ci-preview.example.com",
+    origin: "https://milight-ci-preview.workers.dev",
     d1Id: "00000000-0000-4000-8000-000000000002",
     oauthKvId: "00000000000000000000000000000002",
     mediaBucket: "milight-ci-preview-media",
