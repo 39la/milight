@@ -31,6 +31,7 @@ const COMPATIBILITY_DATE = "2026-12-01";
 // federation is sent to the Worker first.
 const RUN_WORKER_FIRST = [
   "/api/*",
+  "/inbox*",
   "/streaming*",
   "/miauth/*",
   "/oauth/*",
