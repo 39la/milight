@@ -28,11 +28,13 @@ import {
 } from "../../db/tables/users.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
 import { followActor, unfollowActor } from "../../domain/interactions.ts";
+import { sendActorUpdate } from "../../ap/outbound.ts";
 import { authenticateRequest } from "../../lib/token-auth.ts";
 import { readRequestObject } from "../../lib/http.ts";
 import { mastodonAccountUpdateSchema } from "../../api/mastodon/schemas.ts";
 import { validate } from "../../api/validation.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
+import { requestBackground } from "../../lib/background.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   optionalViewer,
@@ -210,6 +212,10 @@ accountsRoutes.patch("/update_credentials", async (c) => {
   const actor = await findActorById(c.env.DB, auth.actor.id);
   if (actor == null)
     return mastodonError(c, "internal_error", "failed to update", 500);
+  await requestBackground(c)(
+    () => sendActorUpdate(c.env, auth.origin, user, actor),
+    "actor update delivery",
+  );
   return c.json(
     presentAccount(
       {

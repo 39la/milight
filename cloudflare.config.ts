@@ -255,6 +255,14 @@ export default defineConfig(({ mode }) => {
           String(openRegistrations(environment)),
         ),
         USER_KEK: bindings.secret(),
+        // Local verification lab only (bun run dev:lab sets
+        // MILIGHT_LAB_STATE). milight.test / misskey.test resolve to loopback
+        // / private container addresses, which Fedify rejects unless this is
+        // enabled. Normal dev and deployed environments never set it.
+        ...(environment === "development" &&
+        process.env.MILIGHT_LAB_STATE != null
+          ? { ALLOW_PRIVATE_ADDRESSES: bindings.text("true") }
+          : {}),
       },
       triggers: [
         triggers.queue({

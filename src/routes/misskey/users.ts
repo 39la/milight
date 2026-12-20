@@ -58,8 +58,10 @@ import {
 } from "../../db/tables/users.ts";
 import { findFileById } from "../../db/tables/files.ts";
 import { ensureLocalActor } from "../../domain/actors.ts";
+import { sendActorUpdate } from "../../ap/outbound.ts";
 import { authenticateMisskey, type AuthSession } from "../../lib/token-auth.ts";
 import { resolveOrigin } from "../../lib/origin.ts";
+import { requestBackground } from "../../lib/background.ts";
 import type { AppEnv } from "../../types.ts";
 import {
   presentAchievements,
@@ -560,6 +562,11 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
     now,
   });
   const updated = await findUserById(c.env.DB, session.user.id);
+  const background = requestBackground(c);
+  await background(
+    () => sendActorUpdate(c.env, origin, updated ?? session.user, actor),
+    "actor update delivery",
+  );
   return c.json(await mePayload(c, updated ?? session.user));
 });
 
@@ -578,6 +585,15 @@ async function notificationRows(
   const session = await requireAuth(c, params);
   if (session instanceof Response) return { ok: false, response: session };
 
+  // Visibility checks operate on actor ids, not user ids. Ensure the local
+  // actor exists so notifications for followers-only/direct notes stay visible.
+  const viewerActor =
+    session.actor ??
+    (await ensureLocalActor(
+      c.env.DB,
+      session.user,
+      resolveOrigin(c.env, c.req.raw),
+    ));
   const pagination = parsePagination(params);
   const includeProvided = params.includeTypes !== undefined;
   const includeTypes = notificationTypesForClient(input.includeTypes);
@@ -585,7 +601,7 @@ async function notificationRows(
     return {
       ok: true,
       rows: [],
-      viewerActorId: session.actor?.id ?? session.user.id,
+      viewerActorId: viewerActor.id,
     };
   }
   const rows = await listNotifications(c.env.DB, session.user.id, {
@@ -608,7 +624,7 @@ async function notificationRows(
   return {
     ok: true,
     rows,
-    viewerActorId: session.actor?.id ?? session.user.id,
+    viewerActorId: viewerActor.id,
   };
 }
 

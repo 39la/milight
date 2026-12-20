@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Local verification lab only: HTTPS front door for milight.test,
+# misskey.test, and sink.test. Certificates are generated into
+# .state/certs by scripts/init-certs.sh.
+
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	redir https://{host}{uri} permanent
+}
+
+https://milight.test {
+	tls /etc/caddy/certs/server.crt /etc/caddy/certs/server.key
+	log
+	reverse_proxy host.docker.internal:8787
+}
+
+https://misskey.test {
+	tls /etc/caddy/certs/server.crt /etc/caddy/certs/server.key
+	log
+	reverse_proxy misskey:3000
+}
+
+https://sink.test {
+	tls /etc/caddy/certs/server.crt /etc/caddy/certs/server.key
+	log
+	reverse_proxy sink:8790
+}

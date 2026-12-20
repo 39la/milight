@@ -140,6 +140,7 @@ const notificationTypeSchema = v.picklist([
   "favourite",
   "reblog",
   "mention",
+  "follow_request",
   "reaction",
 ]);
 

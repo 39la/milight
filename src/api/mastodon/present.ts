@@ -7,6 +7,7 @@ import type {
   NotificationView,
   PostView,
 } from "../../domain/views.ts";
+import { mastodonNotificationType } from "./notifications.ts";
 import {
   serializeAccount,
   serializeAnnounceStatus,
@@ -81,17 +82,16 @@ export function presentAnnounce(
   );
 }
 
-/** Mastodon has no reaction notifications; surface them as favourites. */
+/** Mastodon has no reaction notification; surface it as a favourite. */
 export function presentNotification(
   view: NotificationView,
   origin: string,
-): Record<string, unknown> {
+): Record<string, unknown> | null {
+  const type = mastodonNotificationType(view.notification.type);
+  if (type == null) return null;
   return {
     id: view.notification.id,
-    type:
-      view.notification.type === "reaction"
-        ? "favourite"
-        : view.notification.type,
+    type,
     created_at: view.notification.created_at,
     account: serializeAccount(view.actor, origin, EMPTY_ACCOUNT_COUNTS),
     status: view.post == null ? null : presentStatus(view.post, origin),
@@ -102,5 +102,8 @@ export function presentNotifications(
   views: NotificationView[],
   origin: string,
 ): Record<string, unknown>[] {
-  return views.map((view) => presentNotification(view, origin));
+  return views.flatMap((view) => {
+    const notification = presentNotification(view, origin);
+    return notification == null ? [] : [notification];
+  });
 }

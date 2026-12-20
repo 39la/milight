@@ -7,6 +7,12 @@
   "type": "module",
   "scripts": {
     "dev": "cf dev",
+    "dev:lab": "NODE_EXTRA_CA_CERTS=$PWD/lab/.state/certs/rootCA.crt INSTANCE_ORIGIN=https://milight.test MILIGHT_LAB_STATE=$PWD/lab/.state/cf-state cf dev",
+    "lab:up": "bash lab/scripts/init-certs.sh && docker compose -f lab/compose.yaml up -d --wait",
+    "lab:migrate": "bash lab/scripts/migrate.sh",
+    "lab:bootstrap": "NODE_EXTRA_CA_CERTS=$PWD/lab/.state/certs/rootCA.crt bun lab/scripts/bootstrap.ts",
+    "lab:reset": "bash lab/scripts/reset.sh",
+    "test:lab": "NODE_EXTRA_CA_CERTS=$PWD/lab/.state/certs/rootCA.crt vitest run --config lab/vitest.config.ts",
     "build": "cf build",
     "build:prod": "cf build --mode production",
     "build:preview": "cf build --mode preview",

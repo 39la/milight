@@ -26,30 +26,34 @@ async function notificationAllowed(
   const value = config[CONFIG_KEY[input.type] ?? input.type];
   if (value == null || value.type === "all") return true;
   if (value.type === "never") return false;
-  if (value.type === "list") return true;
+  // User lists are not implemented yet, so no notifier can belong to one.
+  // TODO: evaluate userListId membership when lists exist.
+  if (value.type === "list") return false;
   const target = await findLocalActorByUserId(env.DB, input.userId);
   if (target == null) return true;
-  const actorFollowsTarget = await findFollowBetween(
+  // Misskey's "following" filter is from the recipient's perspective: the
+  // recipient follows the notifier. "follower" is the reverse.
+  const notifierFollowsRecipient = await findFollowBetween(
     env.DB,
     input.actorId,
     target.id,
   );
-  const targetFollowsActor = await findFollowBetween(
+  const recipientFollowsNotifier = await findFollowBetween(
     env.DB,
     target.id,
     input.actorId,
   );
-  const following = actorFollowsTarget?.state === "accepted";
-  const follower = targetFollowsActor?.state === "accepted";
+  const notifierIsFollower = notifierFollowsRecipient?.state === "accepted";
+  const notifierIsFollowing = recipientFollowsNotifier?.state === "accepted";
   switch (value.type) {
     case "following":
-      return following;
+      return notifierIsFollowing;
     case "follower":
-      return follower;
+      return notifierIsFollower;
     case "mutualFollow":
-      return following && follower;
+      return notifierIsFollowing && notifierIsFollower;
     case "followingOrFollower":
-      return following || follower;
+      return notifierIsFollowing || notifierIsFollower;
     default:
       return true;
   }

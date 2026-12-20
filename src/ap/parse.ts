@@ -41,6 +41,38 @@ function urlOf(value: URL | { href?: URL | null } | null): string | null {
   return value instanceof URL ? value.href : (value.href?.href ?? null);
 }
 
+async function actorImageUrl(
+  actor: Actor,
+  kind: "icon" | "image",
+): Promise<string | null> {
+  // Misskey (and many Fediverse servers) embed `Image { url }` without an
+  // `id`. `iconId`/`imageId` only return the object's `@id`, so read the
+  // embedded object's URL instead of dropping the avatar.
+  const direct = kind === "icon" ? actor.iconId?.href : actor.imageId?.href;
+  const images =
+    kind === "icon"
+      ? actor.getIcons({ suppressError: true, dereference: false })
+      : actor.getImages({ suppressError: true, dereference: false });
+  try {
+    for await (const image of images) {
+      const value = image.url;
+      const url =
+        value instanceof URL
+          ? value.href
+          : value != null && typeof value === "object" && "href" in value
+            ? ((value as { href?: URL | null }).href?.href ?? null)
+            : typeof value === "string"
+              ? value
+              : null;
+      if (url != null) return url;
+      if (image.id?.href != null) return image.id.href;
+    }
+  } catch {
+    // An unreadable icon/image must not discard the rest of the profile.
+  }
+  return direct ?? null;
+}
+
 /** Extracts the fields the `actors` table can store from a fetched actor. */
 export async function parseRemoteActor(
   actor: Actor,
@@ -59,6 +91,10 @@ export async function parseRemoteActor(
       birthday = value;
     }
   }
+  const [iconUrl, imageUrl] = await Promise.all([
+    actorImageUrl(actor, "icon"),
+    actorImageUrl(actor, "image"),
+  ]);
   return {
     preferred_username: actor.preferredUsername?.toString() ?? undefined,
     name: actor.name?.toString() ?? null,
@@ -73,8 +109,8 @@ export async function parseRemoteActor(
     following_url: actor.followingId?.href ?? null,
     outbox_url: actor.outboxId?.href ?? null,
     liked_url: actor.likedId?.href ?? null,
-    icon_url: actor.iconId?.href ?? null,
-    image_url: actor.imageId?.href ?? null,
+    icon_url: iconUrl,
+    image_url: imageUrl,
     fields,
     is_locked: actor.manuallyApprovesFollowers === true,
     birthday,
@@ -109,6 +145,8 @@ export interface RemoteNote {
   emojis: RemoteEmoji[];
   tags: string[];
   mentions: string[];
+  /** `to` / `cc` audience URIs, used to recover direct recipients. */
+  audienceUris: string[];
   poll: PollPayload | null;
   visibility: Visibility;
   rawJson: string;
@@ -135,6 +173,7 @@ async function parseAttachments(
       name?: unknown;
       width?: number | null;
       height?: number | null;
+      sensitive?: boolean | null;
     };
     const url =
       value.urlId?.href ?? urlOf(value.url ?? null) ?? value.href?.href ?? null;
@@ -145,7 +184,7 @@ async function parseAttachments(
       name: nameOf(value.name),
       width: value.width ?? null,
       height: value.height ?? null,
-      isSensitive: note.sensitive ?? false,
+      isSensitive: value.sensitive ?? note.sensitive ?? false,
     });
   }
   return attachments;
@@ -272,6 +311,7 @@ export async function parseRemoteNote(
     emojis,
     tags,
     mentions,
+    audienceUris: [...new Set([...to, ...cc])],
     poll,
     visibility: visibilityFromAudience(to, cc, options.followersUri),
     rawJson: JSON.stringify(await note.toJsonLd()),

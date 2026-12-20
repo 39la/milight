@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Local verification lab. Runs real upstream Misskey behind Caddy so both
+# milight (cf dev on the host) and Misskey are reachable as HTTPS origins.
+#
+#   bash lab/scripts/init-certs.sh
+#   docker compose -f lab/compose.yaml up -d --wait
+#   INSTANCE_ORIGIN=https://milight.test bun run dev
+#   bun lab/scripts/bootstrap.ts
+#
+# See lab/README.md.
+
+name: milight-lab
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    depends_on:
+      misskey:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command:
+      [
+        "caddy",
+        "run",
+        "--config",
+        "/etc/caddy/config/Caddyfile",
+        "--adapter",
+        "caddyfile",
+      ]
+    volumes:
+      # Directory mounts (not single files) keep edits visible after the
+      # host editor replaces a file via rename.
+      - ./caddy:/etc/caddy/config:ro
+      - ./.state/certs:/etc/caddy/certs:ro
+    networks:
+      lab:
+        aliases:
+          - milight.test
+          - misskey.test
+
+  misskey:
+    image: misskey/misskey:2026.12.0-beta.1
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_EXTRA_CA_CERTS: /usr/local/share/ca-certificates/milight-lab-rootCA.crt
+    volumes:
+      - ./misskey:/misskey/.config:ro
+      - ./.state/certs/rootCA.crt:/usr/local/share/ca-certificates/milight-lab-rootCA.crt:ro
+      # Bind mount instead of a named volume: the container runs as uid 991
+      # and must be able to write uploads here (init-certs.sh makes it 0777).
+      - ./.state/misskey-files:/misskey/files
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/meta',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      # The first boot on an empty database runs Misskey's full migration
+      # (tens of seconds) and may restart once while PostgreSQL comes up.
+      start_period: 90s
+    networks:
+      - lab
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: misskey
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d misskey"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    networks:
+      - lab
+
+  sink:
+    image: node:26-alpine
+    restart: unless-stopped
+    command: ["node", "/app/server.mjs"]
+    environment:
+      PORT: "8790"
+      STATE_DIR: /state
+    volumes:
+      - ./sink:/app:ro
+      - ./.state/sink:/state
+    networks:
+      lab:
+        aliases:
+          - sink.test
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/__health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 2s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    networks:
+      - lab
+
+networks:
+  lab:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.222.0.0/24
+
+volumes:
+  pgdata:

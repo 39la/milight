@@ -44,10 +44,36 @@ export default defineConfig(({ mode }) => {
   const dev = loadDevConfig();
 
   return {
-    plugins: [mode === "test" ? testPlugin(dev.test) : cloudflare()],
+    resolve:
+      mode === "development"
+        ? {
+            alias: {
+              // See lab/shims/node-process.ts: work around the dev module
+              // fallback rejecting node:process when Fedify is loaded.
+              "node:process": new URL(
+                "./lab/shims/node-process.ts",
+                import.meta.url,
+              ).pathname,
+            },
+          }
+        : undefined,
+    plugins: [
+      mode === "test"
+        ? testPlugin(dev.test)
+        : cloudflare(
+            // The verification lab keeps its D1 / KV state separate from the
+            // developer's default .cloudflare/state so it can be reset freely.
+            process.env.MILIGHT_LAB_STATE
+              ? { persistState: { path: process.env.MILIGHT_LAB_STATE } }
+              : undefined,
+          ),
+    ],
     server: {
       port: dev.port,
       strictPort: true,
+      // The local federation lab (lab/) reaches cf dev through Caddy as
+      // https://milight.test. Vite rejects unknown Host headers by default.
+      allowedHosts: ["milight.test", "localhost", "127.0.0.1"],
     },
     test: {
       // Federation tests import @fedify/vocab; loading it in every Vitest

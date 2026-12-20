@@ -92,6 +92,7 @@ export function postToNote(
         name: file.name,
         width: file.width,
         height: file.height,
+        sensitive: file.isSensitive,
       };
       return file.mediaType.startsWith("image/")
         ? new Image(values)
@@ -164,6 +165,7 @@ export function postToObject(
         name: file.name,
         width: file.width,
         height: file.height,
+        sensitive: file.isSensitive,
       };
       return file.mediaType.startsWith("image/")
         ? new Image(values)

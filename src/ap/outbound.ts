@@ -2,8 +2,15 @@ import type { Activity } from "@fedify/vocab";
 import { ulid } from "ulid";
 
 import type { ActorRecord } from "../db/tables/actors.ts";
-import { findActorsByIds } from "../db/tables/actors.ts";
+import {
+  findActorById,
+  findActorsByIds,
+  findActorByUri,
+} from "../db/tables/actors.ts";
+import { findFileById } from "../db/tables/files.ts";
+import { findFollowBetween } from "../db/tables/follows.ts";
 import { findPostById, type PostRecord } from "../db/tables/posts.ts";
+import type { UserRecord } from "../db/tables/users.ts";
 import { canAnnounceToFollowers } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
 
@@ -69,6 +76,11 @@ interface DeliveryTarget {
   inboxId: URL;
 }
 
+interface AddressedTarget {
+  actorId: string;
+  target: DeliveryTarget;
+}
+
 /** Remote recipients of a `direct` (Misskey `specified`) note. */
 async function directTargets(
   env: Env,
@@ -86,6 +98,75 @@ function directAudience(targets: DeliveryTarget[]): { to: URL } {
   return { to: targets[0]!.id };
 }
 
+function remoteTarget(actor: ActorRecord): DeliveryTarget | null {
+  if (actor.domain == null || actor.uri == null || actor.inbox_url == null) {
+    return null;
+  }
+  return { id: new URL(actor.uri), inboxId: new URL(actor.inbox_url) };
+}
+
+/**
+ * Remote actors that must receive a non-direct note in addition to followers:
+ * mentioned accounts, the author of the post being replied to, and the author
+ * of a quoted post. This mirrors Misskey's direct delivery recipes so a
+ * non-follower mention/reply still reaches the addressed inbox.
+ */
+async function deliveryExtras(
+  env: Env,
+  post: PostRecord,
+  tags: readonly { kind: string; href: string }[],
+): Promise<AddressedTarget[]> {
+  const actors = new Map<string, ActorRecord>();
+  const add = (actor: ActorRecord | null) => {
+    if (actor != null) actors.set(actor.id, actor);
+  };
+  for (const tag of tags) {
+    if (tag.kind === "mention") {
+      add(await findActorByUri(env.DB, tag.href));
+    }
+  }
+  for (const postId of [post.in_reply_to_id, post.renote_id]) {
+    if (postId == null) continue;
+    const linked = await findPostById(env.DB, postId);
+    if (linked != null) add(await findActorById(env.DB, linked.actor_id));
+  }
+  return [...actors.values()].flatMap((actor) => {
+    const target = remoteTarget(actor);
+    return target == null ? [] : [{ actorId: actor.id, target }];
+  });
+}
+
+/**
+ * Delivers one non-direct activity to remote followers and any addressed
+ * remote actors. An addressed actor that already follows the author is
+ * skipped because the followers delivery already reaches their inbox.
+ */
+async function deliverToFollowersAndExtras(
+  env: Env,
+  origin: string,
+  username: string,
+  actor: ActorRecord,
+  extras: readonly AddressedTarget[],
+  activity: Activity,
+): Promise<void> {
+  const toFollowers = await hasRemoteFollowers(env, actor.id);
+  if (!toFollowers && extras.length === 0) return;
+  if (toFollowers) {
+    await send(env, origin, username, "followers", activity);
+  }
+  const directTargets: DeliveryTarget[] = [];
+  for (const extra of extras) {
+    if (toFollowers) {
+      const follow = await findFollowBetween(env.DB, extra.actorId, actor.id);
+      if (follow?.state === "accepted") continue;
+    }
+    directTargets.push(extra.target);
+  }
+  if (directTargets.length > 0) {
+    await send(env, origin, username, directTargets, activity);
+  }
+}
+
 /** URI of the quoted post, when this Note is a quote. */
 async function quoteUriFor(env: Env, post: PostRecord): Promise<string | null> {
   if (post.renote_id == null) return null;
@@ -99,23 +180,30 @@ export async function sendPostCreate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!isBroadcastable(post) || !canAnnounceToFollowers(post, actor.id)) {
-    return;
-  }
-  const targets =
+  if (!isBroadcastable(post)) return;
+  const direct =
     post.visibility === "direct" ? await directTargets(env, post) : null;
-  if (targets != null && targets.length === 0) return;
-  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
-  const { postToCreate } = await import("./objects.ts");
+  if (direct != null && direct.length === 0) return;
+  if (direct == null && !canAnnounceToFollowers(post, actor.id)) return;
   const { buildNoteTags } = await import("./tags.ts");
+  const tags = await buildNoteTags(env, post, origin);
+  let extras: AddressedTarget[] = [];
+  if (direct == null) {
+    extras = await deliveryExtras(env, post, tags);
+    if (extras.length === 0 && !(await hasRemoteFollowers(env, actor.id))) {
+      // Keep the common local-only path free of the federation bundle: the
+      // Vitest Worker terminates if @fedify/vocab is loaded there.
+      return;
+    }
+  }
   const { buildNoteAttachments } = await import("./attachments.ts");
-  const [tags, attachments, quoteUri] = await Promise.all([
-    buildNoteTags(env, post, origin),
+  const [attachments, quoteUri] = await Promise.all([
     buildNoteAttachments(env.DB, post.id, origin),
     quoteUriFor(env, post),
   ]);
-  if (targets != null) {
-    for (const target of targets) {
+  const { postToCreate } = await import("./objects.ts");
+  if (direct != null) {
+    for (const target of direct) {
       await send(
         env,
         origin,
@@ -134,12 +222,21 @@ export async function sendPostCreate(
     }
     return;
   }
-  await send(
+  const activity = postToCreate(
+    post,
+    actor,
+    origin,
+    tags,
+    attachments,
+    quoteUri,
+  );
+  await deliverToFollowersAndExtras(
     env,
     origin,
     user.username,
-    "followers",
-    postToCreate(post, actor, origin, tags, attachments, quoteUri),
+    actor,
+    extras,
+    activity,
   );
 }
 
@@ -150,19 +247,25 @@ export async function sendPostUpdate(
   post: PostRecord,
   actor: ActorRecord,
 ): Promise<void> {
-  if (!isBroadcastable(post) || !canAnnounceToFollowers(post, actor.id)) {
+  if (!isBroadcastable(post)) return;
+  const preDirect =
+    post.visibility === "direct" ? await directTargets(env, post) : null;
+  if (preDirect != null && preDirect.length === 0) return;
+  if (preDirect == null && !canAnnounceToFollowers(post, actor.id)) return;
+  const { buildNoteTags } = await import("./tags.ts");
+  const tags = await buildNoteTags(env, post, origin);
+  const extras = preDirect == null ? await deliveryExtras(env, post, tags) : [];
+  if (
+    preDirect == null &&
+    extras.length === 0 &&
+    !(await hasRemoteFollowers(env, actor.id))
+  ) {
     return;
   }
-  const targets =
-    post.visibility === "direct" ? await directTargets(env, post) : null;
-  if (targets != null && targets.length === 0) return;
-  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
   const { Update } = await import("@fedify/vocab");
   const { postToObject } = await import("./objects.ts");
-  const { buildNoteTags } = await import("./tags.ts");
   const { buildNoteAttachments } = await import("./attachments.ts");
-  const [tags, attachments, quoteUri] = await Promise.all([
-    buildNoteTags(env, post, origin),
+  const [attachments, quoteUri] = await Promise.all([
     buildNoteAttachments(env.DB, post.id, origin),
     quoteUriFor(env, post),
   ]);
@@ -181,8 +284,8 @@ export async function sendPostUpdate(
       ),
       to: audience?.to ?? new URL(post.uri),
     });
-  if (targets != null) {
-    for (const target of targets) {
+  if (preDirect != null) {
+    for (const target of preDirect) {
       await send(
         env,
         origin,
@@ -193,7 +296,14 @@ export async function sendPostUpdate(
     }
     return;
   }
-  await send(env, origin, user.username, "followers", updateFor());
+  await deliverToFollowersAndExtras(
+    env,
+    origin,
+    user.username,
+    actor,
+    extras,
+    updateFor(),
+  );
 }
 
 export async function sendPostDelete(
@@ -204,10 +314,18 @@ export async function sendPostDelete(
   actor: ActorRecord,
 ): Promise<void> {
   if (!isBroadcastable(post)) return;
-  const targets =
+  const preDirect =
     post.visibility === "direct" ? await directTargets(env, post) : null;
-  if (targets != null && targets.length === 0) return;
-  if (targets == null && !(await hasRemoteFollowers(env, actor.id))) return;
+  if (preDirect != null && preDirect.length === 0) return;
+  let extras: AddressedTarget[] = [];
+  if (preDirect == null) {
+    const { buildNoteTags } = await import("./tags.ts");
+    const tags = await buildNoteTags(env, post, origin);
+    extras = await deliveryExtras(env, post, tags);
+    if (extras.length === 0 && !(await hasRemoteFollowers(env, actor.id))) {
+      return;
+    }
+  }
   const { Delete } = await import("@fedify/vocab");
   const { postToTombstone } = await import("./objects.ts");
   const deleteFor = (audience?: { to: URL }) =>
@@ -217,8 +335,8 @@ export async function sendPostDelete(
       object: postToTombstone(post),
       to: audience?.to ?? new URL(post.uri),
     });
-  if (targets != null) {
-    for (const target of targets) {
+  if (preDirect != null) {
+    for (const target of preDirect) {
       await send(
         env,
         origin,
@@ -229,7 +347,80 @@ export async function sendPostDelete(
     }
     return;
   }
-  await send(env, origin, user.username, "followers", deleteFor());
+  await deliverToFollowersAndExtras(
+    env,
+    origin,
+    user.username,
+    actor,
+    extras,
+    deleteFor(),
+  );
+}
+
+/**
+ * Sends `Update(Person)` to remote followers after a local profile change.
+ *
+ * The Actor document itself is served live from `users`; this activity lets
+ * peers refresh their cached copy (display name, bio, avatar/banner, fields,
+ * locked/discoverable flags) without waiting for a manual refetch.
+ */
+export async function sendActorUpdate(
+  env: Env,
+  origin: string,
+  user: UserRecord,
+  actor: ActorRecord,
+): Promise<void> {
+  if (!(await hasRemoteFollowers(env, actor.id))) return;
+  const {
+    Endpoints,
+    Image,
+    Person,
+    PropertyValue,
+    PUBLIC_COLLECTION,
+    Service,
+    Update,
+  } = await import("@fedify/vocab");
+  const [avatar, banner, aliases] = await Promise.all([
+    user.avatar_file_id == null
+      ? null
+      : findFileById(env.DB, user.avatar_file_id),
+    user.banner_file_id == null
+      ? null
+      : findFileById(env.DB, user.banner_file_id),
+    findActorsByIds(env.DB, user.also_known_as),
+  ]);
+  const actorUri =
+    actor.uri ?? `${origin}/users/${encodeURIComponent(user.username)}`;
+  const ActorClass = user.is_bot === 1 ? Service : Person;
+  const person = new ActorClass({
+    id: new URL(actorUri),
+    preferredUsername: user.username,
+    name: user.display_name || user.username,
+    summary: user.bio || null,
+    url: new URL(`${origin}/@${encodeURIComponent(user.username)}`),
+    inbox: new URL(actor.inbox_url ?? `${actorUri}/inbox`),
+    outbox: new URL(actor.outbox_url ?? `${actorUri}/outbox`),
+    followers: new URL(actor.followers_url ?? `${actorUri}/followers`),
+    following: new URL(actor.following_url ?? `${actorUri}/following`),
+    endpoints: new Endpoints({ sharedInbox: new URL(`${origin}/inbox`) }),
+    icon: avatar == null ? null : new Image({ url: new URL(avatar.url) }),
+    image: banner == null ? null : new Image({ url: new URL(banner.url) }),
+    attachments: user.fields.map(
+      (field) => new PropertyValue({ name: field.name, value: field.value }),
+    ),
+    aliases: aliases.flatMap((alias) =>
+      alias.uri == null ? [] : [new URL(alias.uri)],
+    ),
+    manuallyApprovesFollowers: user.is_locked === 1,
+    discoverable: user.is_explorable === 1,
+  });
+  const update = new Update({
+    id: activityId(origin, user.username),
+    actor: new URL(actorUri),
+    object: person,
+    to: PUBLIC_COLLECTION,
+  });
+  await send(env, origin, user.username, "followers", update);
 }
 
 export async function sendEmojiReact(

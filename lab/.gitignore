@@ -1,0 +1,2 @@
+# Generated certificates, tokens, and logs. Never commit these.
+.state/

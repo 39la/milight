@@ -48,8 +48,11 @@ interface PublishPayload {
 interface NotificationPayload {
   userId: string;
   type: string;
-  notification: MisskeyNotification;
+  /** Serialized Misskey notification for `main`, when representable. */
+  notification: MisskeyNotification | null;
   note: MisskeyNote | null;
+  /** Serialized Mastodon notification for the `user` stream, when representable. */
+  mastodon: Record<string, unknown> | null;
 }
 
 interface Session {
@@ -225,9 +228,19 @@ export class StreamingHub extends DurableObject<Env> {
   private async notify(request: Request): Promise<Response> {
     const payload = (await request.json()) as NotificationPayload;
     for (const session of this.sessions) {
-      if (session.kind !== "misskey" || session.actorId !== payload.userId) {
+      if (session.actorId !== payload.userId) continue;
+
+      if (session.kind === "mastodon-user") {
+        if (payload.mastodon != null) {
+          this.send(session, {
+            event: "notification",
+            payload: JSON.stringify(payload.mastodon),
+          });
+        }
         continue;
       }
+      if (session.kind !== "misskey") continue;
+      if (payload.notification == null) continue;
       if (!session.channels.has("main")) continue;
 
       const notification: MainNotification = payload.notification;

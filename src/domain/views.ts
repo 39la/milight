@@ -69,7 +69,11 @@ export interface AttachmentView {
   id: string;
   url: string;
   type: string;
+  /** Display filename (remote attachments derive one from their URL). */
   name: string;
+  /** Alt text / caption (Misskey `comment`, AP `Image.name`). */
+  comment: string | null;
+  size: number;
   width: number | null;
   height: number | null;
   isSensitive: boolean;
@@ -111,6 +115,8 @@ function localAttachment(file: FileRecord): AttachmentView {
     url: file.url,
     type: file.type,
     name: file.name,
+    comment: file.caption,
+    size: file.size,
     width: file.width,
     height: file.height,
     isSensitive: file.is_sensitive === 1,
@@ -118,6 +124,35 @@ function localAttachment(file: FileRecord): AttachmentView {
     userId: file.user_id,
     remote: false,
   };
+}
+
+const MEDIA_EXTENSIONS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/svg+xml": "svg",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+};
+
+function remoteFilename(row: PostAttachmentRecord): string {
+  let base = "";
+  try {
+    const path = new URL(row.url).pathname;
+    const last = path.split("/").filter(Boolean).at(-1);
+    if (last != null) base = decodeURIComponent(last);
+  } catch {
+    base = "";
+  }
+  if (base === "") base = `attachment-${row.position}`;
+  const hasExtension = /\.[A-Za-z0-9]{2,8}$/.test(base);
+  if (hasExtension) return base.slice(0, 255);
+  const extension = MEDIA_EXTENSIONS[row.media_type];
+  return (extension == null ? base : `${base}.${extension}`).slice(0, 255);
 }
 
 function remoteAttachment(
@@ -129,7 +164,9 @@ function remoteAttachment(
     id: `remote-${post.id}-${row.position}`,
     url: row.url,
     type: row.media_type,
-    name: row.name,
+    name: remoteFilename(row),
+    comment: row.name === "" ? null : row.name,
+    size: 0,
     width: row.width,
     height: row.height,
     isSensitive: row.is_sensitive === 1,

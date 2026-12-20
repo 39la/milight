@@ -299,6 +299,10 @@ export async function buildFederation(
       manuallyStartQueue: true,
       origin,
       userAgent: `milight/${env.SOFTWARE_VERSION ?? "0.1.0"}`,
+      // Local verification lab only. cloudflare.config.ts sets the binding
+      // only for `bun run dev:lab`; deployed environments leave it unset, so
+      // Fedify keeps rejecting private addresses.
+      allowPrivateAddress: env.ALLOW_PRIVATE_ADDRESSES === "true",
     });
 
   // Without a canonical origin the key can vary with the request Host, so do

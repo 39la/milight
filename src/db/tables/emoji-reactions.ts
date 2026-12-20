@@ -60,6 +60,19 @@ export async function deleteReaction(
   return deleted.length > 0;
 }
 
+export async function findReactionByUri(
+  db: D1Database,
+  uri: string,
+): Promise<ReactionRecord | null> {
+  return (
+    (await orm(db)
+      .select()
+      .from(reactions)
+      .where(eq(reactions.uri, uri))
+      .get()) ?? null
+  );
+}
+
 export async function findReaction(
   db: D1Database,
   postId: string,

@@ -34,4 +34,10 @@ export interface Env {
   OPEN_REGISTRATIONS?: string;
   /** Base64-encoded 32-byte AES-GCM key used to encrypt actor private keys. */
   USER_KEK?: string;
+  /**
+   * `"true"` only in the local verification lab, where `.test` hostnames
+   * resolve to loopback / private container addresses via /etc/hosts.
+   * Never set this in a deployed environment.
+   */
+  ALLOW_PRIVATE_ADDRESSES?: string;
 }

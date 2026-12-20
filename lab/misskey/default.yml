@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Upstream Misskey configuration for the local verification lab.
+# Pinned to the version in frontend/misskey/lock.json (2026.12.0-beta.1).
+
+url: https://misskey.test/
+port: 3000
+
+db:
+  host: db
+  port: 5432
+  db: misskey
+  user: postgres
+  pass: postgres
+
+dbReplications: false
+
+redis:
+  host: redis
+  port: 6379
+
+id: "aidx"
+trustProxy: true
+
+# Misskey refuses to fetch private addresses unless they are listed here.
+# 10.222.0.0/24 is the fixed lab network in compose.yaml; milight.test
+# resolves to the Caddy container inside it.
+allowedPrivateNetworks:
+  - 10.222.0.0/24

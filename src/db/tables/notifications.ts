@@ -119,12 +119,19 @@ export async function deleteNotificationsByPostId(
 export async function countUnreadNotifications(
   db: D1Database,
   userId: string,
+  options: { excludeTypes?: readonly NotificationType[] } = {},
 ): Promise<number> {
   const row = await orm(db)
     .select({ total: count() })
     .from(notifications)
     .where(
-      and(eq(notifications.user_id, userId), isNull(notifications.read_at)),
+      and(
+        eq(notifications.user_id, userId),
+        isNull(notifications.read_at),
+        ...(options.excludeTypes == null || options.excludeTypes.length === 0
+          ? []
+          : [notInArray(notifications.type, [...options.excludeTypes])]),
+      ),
     )
     .get();
   return row?.total ?? 0;

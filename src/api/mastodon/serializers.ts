@@ -134,7 +134,7 @@ function serializeMediaAttachment(
       file.width == null || file.height == null
         ? {}
         : { original: { width: file.width, height: file.height } },
-    description: file.name === "" ? null : file.name,
+    description: file.comment,
     blurhash: null,
   };
 }

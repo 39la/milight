@@ -2,7 +2,9 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
+import type { ActorRecord } from "../../src/db/tables/actors.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
+import { createNotification } from "../../src/domain/notifications.ts";
 import {
   resetDb,
   seedAccessToken,
@@ -63,6 +65,7 @@ async function createStatus(
 
 let alice: UserRecord;
 let bob: UserRecord;
+let bobActor: ActorRecord;
 let aliceToken: string;
 let bobToken: string;
 
@@ -71,7 +74,7 @@ beforeEach(async () => {
   alice = await seedUser(env.DB, { username: "alice", displayName: "Alice" });
   bob = await seedUser(env.DB, { username: "bob", displayName: "Bob" });
   await seedLocalActor(env.DB, alice, TEST_ORIGIN);
-  await seedLocalActor(env.DB, bob, TEST_ORIGIN);
+  bobActor = await seedLocalActor(env.DB, bob, TEST_ORIGIN);
   aliceToken = await seedAccessToken(env.DB, alice.id);
   bobToken = await seedAccessToken(env.DB, bob.id);
 });
@@ -298,6 +301,85 @@ describe("relationships and notifications", () => {
         await request("/api/v1/notifications", { headers: bearer(aliceToken) }),
       ),
     ).toEqual([]);
+  });
+
+  it("maps notification types and filters for Mastodon clients", async () => {
+    const status = await createStatus(aliceToken, "notification target");
+    const types = [
+      "mention",
+      "reply",
+      "quote",
+      "reaction",
+      "favourite",
+      "reblog",
+      "follow",
+      "receiveFollowRequest",
+      "followRequestAccepted",
+    ] as const;
+    for (const type of types) {
+      await createNotification(env, {
+        id: crypto.randomUUID(),
+        userId: alice.id,
+        actorId: bobActor.id,
+        type,
+        postId:
+          type === "follow" ||
+          type === "receiveFollowRequest" ||
+          type === "followRequestAccepted"
+            ? null
+            : status.id,
+        ...(type === "reaction" ? { reaction: "🎉" } : {}),
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    interface MastodonNotification {
+      id: string;
+      type: string;
+      account: { username: string };
+      status: { id: string } | null;
+    }
+    const list = async (query = "") =>
+      await json<MastodonNotification[]>(
+        await request(`/api/v1/notifications${query}`, {
+          headers: bearer(aliceToken),
+        }),
+      );
+
+    const all = await list();
+    expect(all.map((item) => item.type).sort()).toEqual([
+      "favourite",
+      "favourite",
+      "follow",
+      "follow_request",
+      "mention",
+      "mention",
+      "mention",
+      "reblog",
+    ]);
+    expect(all.every((item) => item.account.username === "bob")).toBe(true);
+
+    const mentions = await list("?types[]=mention");
+    expect(mentions).toHaveLength(3);
+    expect(mentions.every((item) => item.type === "mention")).toBe(true);
+
+    const favourites = await list("?types[]=favourite");
+    expect(favourites).toHaveLength(2);
+    expect(favourites.every((item) => item.type === "favourite")).toBe(true);
+
+    const followRequests = await list("?types[]=follow_request");
+    expect(followRequests).toHaveLength(1);
+    expect(followRequests[0]?.status).toBeNull();
+
+    expect(await list("?types[]=bogus")).toEqual([]);
+
+    const unread = await json<{ count: number }>(
+      await request("/api/v1/notifications/unread_count", {
+        headers: bearer(aliceToken),
+      }),
+    );
+    // followRequestAccepted has no Mastodon representation and is excluded.
+    expect(unread.count).toBe(8);
   });
 });
 

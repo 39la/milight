@@ -28,6 +28,8 @@ import {
 interface Incoming {
   type: string;
   body?: { id?: string; type?: string; body?: Record<string, unknown> };
+  event?: string;
+  payload?: string;
 }
 
 async function connect(headers: Record<string, string>): Promise<WebSocket> {
@@ -303,6 +305,47 @@ describe("streaming", () => {
     expect(notification.body?.body?.type).toBe("mention");
     const mention = await mentionEvent;
     expect(mention.body?.body?.id).toBe(post.post.id);
+    ws.close();
+  });
+
+  it("pushes Mastodon notification events to the user stream, including followers-only notes", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    const bob = await seedUser(env.DB, { username: "bob" });
+    const bobActor = await seedLocalActor(env.DB, bob);
+    const post = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "followers-only notification",
+      visibility: "followers",
+    });
+    if (!post.ok) throw new Error("failed to create post");
+
+    const ws = await connect({
+      "x-stream-kind": "mastodon-user",
+      "x-stream-actor": aliceActor.id,
+    });
+    const notificationEvent = next(
+      ws,
+      (message) => message.event === "notification",
+    );
+    await createNotification(env, {
+      id: ulid(),
+      userId: alice.id,
+      actorId: bobActor.id,
+      type: "reaction",
+      postId: post.post.id,
+      reaction: "🎉",
+      createdAt: new Date().toISOString(),
+    });
+
+    const event = await notificationEvent;
+    const payload = JSON.parse(event.payload ?? "{}") as {
+      type: string;
+      account: { username: string };
+      status: { id: string } | null;
+    };
+    expect(payload.type).toBe("favourite");
+    expect(payload.account.username).toBe("bob");
+    expect(payload.status?.id).toBe(post.post.id);
     ws.close();
   });
 });

@@ -173,6 +173,11 @@ async function persistNote(
   });
   if (note == null) return null;
 
+  const replyParent =
+    note.inReplyToUri == null
+      ? null
+      : await findPostByUri(db, note.inReplyToUri);
+
   const post = await insertPost(
     db,
     {
@@ -189,6 +194,7 @@ async function persistNote(
       poll: note.poll,
       language: null,
       published_at: note.publishedAt,
+      in_reply_to_id: replyParent?.id ?? null,
       in_reply_to_uri: note.inReplyToUri,
       renote_id: null,
       raw_json: note.rawJson,

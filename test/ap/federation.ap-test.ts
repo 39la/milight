@@ -5,22 +5,32 @@ import { ulid } from "ulid";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   Accept,
+  Announce,
   Create,
   Emoji,
   EmojiReact,
   Follow,
   Image,
+  Like,
   Note,
   Person,
+  PropertyValue,
   PUBLIC_COLLECTION,
   Question,
+  Undo,
+  Update,
 } from "@fedify/vocab";
 
 import { app } from "../../src/app.ts";
 import {
   handleAccept,
+  handleAnnounce,
   handleCreate,
   handleEmojiReact,
+  handleFollow,
+  handleLike,
+  handleUndo,
+  handleUpdate,
 } from "../../src/ap/inbox.ts";
 import {
   emojiReactActivity,
@@ -48,6 +58,7 @@ import {
   type PostRecord,
 } from "../../src/db/tables/posts.ts";
 import { listNotifications } from "../../src/db/tables/notifications.ts";
+import { findAnnounce } from "../../src/db/tables/announces.ts";
 import {
   findFollowBetween,
   upsertFollow,
@@ -67,6 +78,7 @@ import {
   findReaction,
   setReaction,
 } from "../../src/db/tables/emoji-reactions.ts";
+import { findFavourite } from "../../src/db/tables/favourites.ts";
 import type { UserRecord } from "../../src/db/tables/users.ts";
 import {
   createLocalPost,
@@ -1021,6 +1033,118 @@ describe("emoji reactions", () => {
       (await findReaction(env.DB, created.post.id, aliceActor.id))?.uri,
     ).toBe(reactUri);
   });
+
+  it("stores a Like with content as a reaction and removes it on Undo Like", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "react to me",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+    const bob = await seedRemote("bob");
+
+    const like = new Like({
+      id: new URL("https://remote.test/likes/1"),
+      actor: new URL(bob.uri!),
+      object: new URL(created.post.uri),
+      content: "🎉",
+    });
+    await handleLike(inboxContext(), like);
+
+    const reaction = await findReaction(env.DB, created.post.id, bob.id);
+    expect(reaction?.reaction).toBe("🎉");
+    expect(reaction?.uri).toBe(like.id?.href);
+    expect(await findFavourite(env.DB, bob.id, created.post.id)).toBeNull();
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 20,
+    });
+    const reactions = notifications.filter((item) => item.type === "reaction");
+    expect(reactions).toHaveLength(1);
+    expect(reactions[0]?.reaction).toBe("🎉");
+    expect(
+      notifications.find((item) => item.type === "favourite"),
+    ).toBeUndefined();
+
+    await handleUndo(
+      inboxContext(),
+      new Undo({
+        id: new URL("https://remote.test/likes/1/undo"),
+        actor: new URL(bob.uri!),
+        object: like,
+      }),
+    );
+    expect(await findReaction(env.DB, created.post.id, bob.id)).toBeNull();
+  });
+
+  it("stores a plain Like as the upstream fallback ❤ reaction", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "react with a plain Like",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+    const bob = await seedRemote("bob");
+
+    await handleLike(
+      inboxContext(),
+      new Like({
+        id: new URL("https://remote.test/likes/plain"),
+        actor: new URL(bob.uri!),
+        object: new URL(created.post.uri),
+      }),
+    );
+    const reaction = await findReaction(env.DB, created.post.id, bob.id);
+    expect(reaction?.reaction).toBe("\u2764");
+    expect(await findFavourite(env.DB, bob.id, created.post.id)).toBeNull();
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 20,
+    });
+    expect(
+      notifications.find((item) => item.type === "reaction")?.reaction,
+    ).toBe("\u2764");
+  });
+
+  it("stores a custom emoji advertised by an inbound Like reaction", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const created = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "react with custom emoji",
+    });
+    if (!created.ok) throw new Error("failed to seed post");
+    const bob = await seedRemote("bob");
+
+    await handleLike(
+      inboxContext(),
+      new Like({
+        id: new URL("https://remote.test/likes/custom"),
+        actor: new URL(bob.uri!),
+        object: new URL(created.post.uri),
+        content: ":party:",
+        tags: [
+          new Emoji({
+            name: ":party:",
+            icon: new Image({
+              url: new URL("https://cdn.remote.test/party.png"),
+            }),
+          }),
+        ],
+      }),
+    );
+
+    expect(
+      (await findReaction(env.DB, created.post.id, bob.id))?.reaction,
+    ).toBe(":party:");
+    const emojis = await listRemoteEmojiUrls(env.DB, ["remote.test"]);
+    expect(emojis.get("remote.test")?.get("party")).toBe(
+      "https://cdn.remote.test/party.png",
+    );
+    const view = await loadPostView(env.DB, created.post, ANONYMOUS);
+    if (view == null) throw new Error("missing view");
+    expect(view.reactionEmojis?.["party"]).toBe(
+      "https://cdn.remote.test/party.png",
+    );
+  });
 });
 
 describe("attachments", () => {
@@ -1042,6 +1166,7 @@ describe("attachments", () => {
       width: 640,
       height: 480,
       isSensitive: false,
+      caption: "a photo caption",
       createdAt: new Date().toISOString(),
     });
 
@@ -1060,11 +1185,26 @@ describe("attachments", () => {
       {
         url: `${TEST_ORIGIN}/media/photo.jpg`,
         mediaType: "image/jpeg",
-        name: "photo.jpg",
+        name: "a photo caption",
         width: 640,
         height: 480,
+        isSensitive: false,
       },
     ]);
+
+    const view = await loadPostView(env.DB, created.post, ANONYMOUS);
+    if (view == null) throw new Error("missing view");
+    const misskey = presentNote(view);
+    expect(misskey.files?.[0]).toMatchObject({
+      name: "photo.jpg",
+      comment: "a photo caption",
+      size: 10,
+    });
+    const mastodon = presentStatus(view, TEST_ORIGIN);
+    const media = mastodon.media_attachments as Array<{
+      description: string | null;
+    }>;
+    expect(media[0]?.description).toBe("a photo caption");
 
     const note = postToNote(
       created.post,
@@ -1087,7 +1227,7 @@ describe("attachments", () => {
       });
     }
     expect(rendered).toEqual([
-      { name: "photo.jpg", url: `${TEST_ORIGIN}/media/photo.jpg` },
+      { name: "a photo caption", url: `${TEST_ORIGIN}/media/photo.jpg` },
     ]);
   });
 });
@@ -1148,7 +1288,7 @@ describe("inbound attachments and emoji", () => {
           {
             url: "https://cdn.remote.test/pic.png",
             mediaType: "image/png",
-            name: "pic.png",
+            name: "remote alt text",
             width: 320,
             height: 240,
           },
@@ -1173,17 +1313,29 @@ describe("inbound attachments and emoji", () => {
     const view = await loadPostView(env.DB, stored, ANONYMOUS);
     if (view == null) throw new Error("missing view");
     expect(view.files[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    expect(view.files[0]?.name).toBe("pic.png");
+    expect(view.files[0]?.comment).toBe("remote alt text");
+    expect(view.files[0]?.size).toBe(0);
     expect(view.emojis?.["party"]).toBe("https://cdn.remote.test/party.png");
 
     const misskey = presentNote(view);
     expect(misskey.files?.[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    expect(misskey.files?.[0]).toMatchObject({
+      name: "pic.png",
+      comment: "remote alt text",
+      size: 0,
+    });
     expect(misskey.emojis).toEqual({
       party: "https://cdn.remote.test/party.png",
     });
 
     const mastodon = presentStatus(view, TEST_ORIGIN);
-    const media = mastodon.media_attachments as Array<{ url: string }>;
+    const media = mastodon.media_attachments as Array<{
+      url: string;
+      description: string | null;
+    }>;
     expect(media[0]?.url).toBe("https://cdn.remote.test/pic.png");
+    expect(media[0]?.description).toBe("remote alt text");
     const statusEmojis = mastodon.emojis as Array<{ shortcode: string }>;
     expect(statusEmojis[0]?.shortcode).toBe("party");
   });
@@ -1319,5 +1471,246 @@ describe("Accept{Follow} reconciliation", () => {
     const row = await findFollowBetween(env.DB, local.id, remote.id);
     expect(row?.state).toBe("accepted");
     expect(row?.uri).toBe(sentUri);
+  });
+
+  it("notifies the local follower once when the remote Accept arrives", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const local = await seedLocalActor(env.DB, alice);
+    const remote = await seedRemote("oumi", "misskey.io");
+    const followUri = `${TEST_ORIGIN}/users/alice/activities/follow-1`;
+    await upsertFollow(env.DB, {
+      id: ulid(),
+      follower_id: local.id,
+      followee_id: remote.id,
+      state: "pending",
+      uri: followUri,
+      created_at: new Date().toISOString(),
+    });
+
+    const accept = new Accept({
+      id: new URL("https://misskey.io/accepts/2"),
+      actor: new URL(remote.uri!),
+      object: new URL(followUri),
+    });
+    await handleAccept(inboxContext(), accept);
+    await handleAccept(inboxContext(), accept);
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 20,
+    });
+    const accepted = notifications.filter(
+      (item) => item.type === "followRequestAccepted",
+    );
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]?.actor_id).toBe(remote.id);
+  });
+});
+
+describe("inbound replies", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("links an inbound reply to its local parent note", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    await seedLocalActor(env.DB, alice);
+    const parent = await createLocalPost(env.DB, alice, TEST_ORIGIN, {
+      content: "parent note",
+    });
+    if (!parent.ok) throw new Error("failed to seed post");
+    const bob = await seedRemote("bob");
+    const replyUri = "https://remote.test/notes/reply-1";
+
+    await handleCreate(
+      inboxContext(),
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: replyUri,
+        content: "reply from remote",
+        inReplyTo: parent.post.uri,
+      }),
+    );
+
+    const stored = await findPostByUri(env.DB, replyUri);
+    expect(stored?.in_reply_to_id).toBe(parent.post.id);
+    expect(stored?.in_reply_to_uri).toBe(parent.post.uri);
+
+    const view = await loadPostView(env.DB, stored!, ANONYMOUS);
+    if (view == null) throw new Error("missing view");
+    expect(presentNote(view).replyId).toBe(parent.post.id);
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 20,
+    });
+    expect(notifications.map((item) => item.type)).toContain("reply");
+  });
+});
+
+describe("follow notifications", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("notifies the local user when a remote account follows them", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const local = await seedLocalActor(env.DB, alice);
+    const remote = await seedRemote("bob");
+
+    await handleFollow(
+      inboxContext(),
+      new Follow({
+        id: new URL("https://remote.test/follows/1"),
+        actor: new URL(remote.uri!),
+        object: new URL(local.uri!),
+      }),
+    );
+
+    const row = await findFollowBetween(env.DB, remote.id, local.id);
+    expect(row?.state).toBe("accepted");
+
+    const notifications = await listNotifications(env.DB, alice.id, {
+      limit: 20,
+    });
+    const follows = notifications.filter((item) => item.type === "follow");
+    expect(follows).toHaveLength(1);
+    expect(follows[0]?.actor_id).toBe(remote.id);
+  });
+});
+
+describe("federation delivery references", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("records direct audience recipients even without a Mention tag", async () => {
+    const alice = await seedUser(env.DB, { username: "alice" });
+    const aliceActor = await seedLocalActor(env.DB, alice);
+    const bob = await seedRemote("bob");
+    const uri = "https://remote.test/notes/direct-without-tag";
+    const note = new Note({
+      id: new URL(uri),
+      attribution: new URL(bob.uri!),
+      content: "addressed directly",
+      to: new URL(aliceActor.uri!),
+    });
+    const create = new Create({
+      id: new URL("https://remote.test/activities/direct-without-tag"),
+      actor: new URL(bob.uri!),
+      object: note,
+      to: new URL(aliceActor.uri!),
+    });
+
+    await handleCreate(inboxContext(), create);
+
+    const stored = await findPostByUri(env.DB, uri);
+    expect(stored?.visibility).toBe("direct");
+    expect(stored?.visible_actor_ids).toContain(aliceActor.id);
+  });
+
+  it("fetches and stores an uncached Announce target", async () => {
+    const bob = await seedRemote("bob");
+    const targetUri = "https://remote.test/users/bob/statuses/uncached-target";
+    const target = new Note({
+      id: new URL(targetUri),
+      attribution: new URL(bob.uri!),
+      content: "uncached target",
+      to: PUBLIC_COLLECTION,
+    });
+    const announce = new Announce({
+      id: new URL("https://remote.test/activities/announce-uncached"),
+      actor: new URL(bob.uri!),
+      object: new URL(targetUri),
+      to: PUBLIC_COLLECTION,
+    });
+    const ctx = {
+      ...inboxContext(),
+      lookupObject: async (identifier: string) =>
+        identifier === targetUri ? target : null,
+    } as unknown as InboxContext;
+
+    await handleAnnounce(ctx, announce);
+
+    const stored = await findPostByUri(env.DB, targetUri);
+    expect(stored?.content_html).toBe("uncached target");
+    if (stored == null) throw new Error("missing fetched target");
+    expect(await findAnnounce(env.DB, bob.id, stored.id)).not.toBeNull();
+  });
+
+  it("fetches and links an uncached quote target", async () => {
+    const bob = await seedRemote("bob");
+    const targetUri = "https://remote.test/users/bob/statuses/uncached-quote";
+    const target = new Note({
+      id: new URL(targetUri),
+      attribution: new URL(bob.uri!),
+      content: "uncached quote target",
+      to: PUBLIC_COLLECTION,
+    });
+    const quoteUri = "https://remote.test/notes/quote-uncached";
+    const ctx = {
+      ...inboxContext(),
+      lookupObject: async (identifier: string) =>
+        identifier === targetUri ? target : null,
+    } as unknown as InboxContext;
+
+    await handleCreate(
+      ctx,
+      createActivity({
+        actorUri: bob.uri!,
+        noteUri: quoteUri,
+        content: "<p>quoting uncached</p>",
+        quote: targetUri,
+      }),
+    );
+
+    const targetPost = await findPostByUri(env.DB, targetUri);
+    const quotePost = await findPostByUri(env.DB, quoteUri);
+    expect(targetPost).not.toBeNull();
+    expect(quotePost?.renote_id).toBe(targetPost?.id);
+  });
+
+  it("updates the cached remote profile and embedded images from Update(Person)", async () => {
+    const bob = await seedRemote("bob");
+    const actorUri = bob.uri!;
+    const person = new Person({
+      id: new URL(actorUri),
+      preferredUsername: "bob",
+      name: "Bob Renamed",
+      summary: "<p>new bio</p><script>alert(1)</script>",
+      inbox: new URL(`${actorUri}/inbox`),
+      followers: new URL(`${actorUri}/followers`),
+      icon: new Image({
+        url: new URL("https://cdn.remote.test/avatar.png"),
+      }),
+      image: new Image({
+        url: new URL("https://cdn.remote.test/banner.png"),
+      }),
+      attachments: [
+        new PropertyValue({
+          name: "Website",
+          value: "https://bob.remote.test",
+        }),
+      ],
+      manuallyApprovesFollowers: true,
+      discoverable: false,
+    });
+    const update = new Update({
+      id: new URL("https://remote.test/activities/update-bob"),
+      actor: new URL(actorUri),
+      object: person,
+      to: PUBLIC_COLLECTION,
+    });
+
+    await handleUpdate(inboxContext(), update);
+
+    const stored = await findActorByUri(env.DB, actorUri);
+    expect(stored?.id).toBe(bob.id);
+    expect(stored?.name).toBe("Bob Renamed");
+    expect(stored?.summary).toBe("<p>new bio</p>");
+    expect(stored?.icon_url).toBe("https://cdn.remote.test/avatar.png");
+    expect(stored?.image_url).toBe("https://cdn.remote.test/banner.png");
+    expect(stored?.fields).toEqual([
+      { name: "Website", value: "https://bob.remote.test" },
+    ]);
+    expect(stored?.is_locked).toBe(1);
   });
 });

@@ -3,6 +3,7 @@ import {
   loadNotificationViews,
   loadPostView,
 } from "../domain/views.ts";
+import { findLocalActorByUserId } from "../db/tables/actors.ts";
 import type { ActorRecord } from "../db/tables/actors.ts";
 import type { NotificationRecord } from "../db/tables/notifications.ts";
 import type { PostRecord } from "../db/tables/posts.ts";
@@ -10,7 +11,9 @@ import type { AnnounceRecord } from "../db/tables/announces.ts";
 import type { PostView } from "../domain/views.ts";
 import { canAnnounceToFollowers } from "../domain/visibility.ts";
 import type { Env } from "../env.ts";
+import { resolveOrigin } from "../lib/origin.ts";
 import { presentStatus } from "./mastodon/present.ts";
+import { presentNotification as presentMastodonNotification } from "./mastodon/present.ts";
 import {
   presentNote,
   presentNotification,
@@ -99,28 +102,30 @@ export async function publishRenote(
 }
 
 /**
- * Pushes one notification onto the recipient's `main` channel. Mention
- * notifications also produce the `mention` event the client's mentions
- * timeline listens for.
+ * Pushes one notification to the recipient's realtime streams: the Misskey
+ * `main` channel and Mastodon's `user` stream. Mention notifications also
+ * produce the Misskey `mention` event the mentions timeline listens for.
  */
 export async function publishNotification(
   env: Env,
   notification: NotificationRecord,
 ): Promise<void> {
   try {
-    const views = await loadNotificationViews(
+    const recipientActor = await findLocalActorByUserId(
       env.DB,
-      [notification],
-      // Local actor ids equal user ids; the recipient is the viewer.
-      {
-        userId: notification.user_id,
-        actorId: notification.user_id,
-      },
+      notification.user_id,
     );
+    if (recipientActor == null) return;
+    const origin = resolveOrigin(env);
+    const views = await loadNotificationViews(env.DB, [notification], {
+      userId: notification.user_id,
+      actorId: recipientActor.id,
+    });
     const view = views[0];
     if (view == null) return;
-    const body = presentNotification(view);
-    if (body == null) return;
+    const misskey = presentNotification(view);
+    const mastodon = presentMastodonNotification(view, origin);
+    if (misskey == null && mastodon == null) return;
     const stub = env.STREAMING.get(env.STREAMING.idFromName("hub"));
     await stub.fetch("https://streaming.internal/notify", {
       method: "POST",
@@ -128,8 +133,9 @@ export async function publishNotification(
       body: JSON.stringify({
         userId: notification.user_id,
         type: notification.type,
-        notification: body,
-        note: "note" in body ? body.note : null,
+        notification: misskey,
+        note: misskey != null && "note" in misskey ? misskey.note : null,
+        mastodon,
       }),
     });
   } catch (error) {

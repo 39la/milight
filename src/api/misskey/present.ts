@@ -75,7 +75,7 @@ export function presentAttachment(file: AttachmentView): MisskeyDriveFile {
     name: file.name,
     type: file.type,
     md5: "",
-    size: 0,
+    size: file.size,
     isSensitive: file.isSensitive,
     blurhash: null,
     properties:
@@ -84,7 +84,7 @@ export function presentAttachment(file: AttachmentView): MisskeyDriveFile {
         : { width: file.width, height: file.height },
     url: file.url,
     thumbnailUrl: file.url,
-    comment: null,
+    comment: file.comment,
     folderId: null,
     userId: file.userId ?? "",
   };
