@@ -78,13 +78,15 @@ export async function loadAccountStats(
 export async function loadAccountStatsForActors(
   db: D1Database,
   actorIds: string[],
-  options: { publicOnly?: boolean } = {},
+  options: { publicOnly?: boolean; includeLatest?: boolean } = {},
 ): Promise<Map<string, AccountStats>> {
+  const includeLatest = options.includeLatest ?? true;
   const out = new Map<string, AccountStats>();
   if (actorIds.length === 0) return out;
   const client = orm(db);
+  const parts = chunk(actorIds);
   const queries = [];
-  for (const part of chunk(actorIds)) {
+  for (const part of parts) {
     const statusCondition = and(
       inArray(posts.actor_id, part),
       isNull(posts.deleted_at),
@@ -118,22 +120,35 @@ export async function loadAccountStatsForActors(
         .from(posts)
         .where(statusCondition)
         .groupBy(posts.actor_id),
-      client
-        .select({
-          actorId: posts.actor_id,
-          publishedAt: max(posts.published_at),
-        })
-        .from(posts)
-        .where(statusCondition)
-        .groupBy(posts.actor_id),
     );
+    if (includeLatest) {
+      queries.push(
+        client
+          .select({
+            actorId: posts.actor_id,
+            publishedAt: max(posts.published_at),
+          })
+          .from(posts)
+          .where(statusCondition)
+          .groupBy(posts.actor_id),
+      );
+    }
   }
+  const stride = includeLatest ? 4 : 3;
   const rows = await batchRows<Record<string, unknown>>(db, queries);
-  for (let index = 0; index < rows.length; index += 4) {
-    const followers = rows[index] ?? [];
-    const following = rows[index + 1] ?? [];
-    const statuses = rows[index + 2] ?? [];
-    const latest = rows[index + 3] ?? [];
+  for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+    const part = parts[partIndex]!;
+    const base = partIndex * stride;
+    const followers = rows[base] ?? [];
+    const following = rows[base + 1] ?? [];
+    const statuses = rows[base + 2] ?? [];
+    const latest = includeLatest ? (rows[base + 3] ?? []) : [];
+    const followersByActor = new Map(
+      (followers as Array<{ actorId: string; total: number }>).map((row) => [
+        row.actorId,
+        row.total,
+      ]),
+    );
     const followingByActor = new Map(
       (following as Array<{ actorId: string; total: number }>).map((row) => [
         row.actorId,
@@ -151,23 +166,13 @@ export async function loadAccountStatsForActors(
         (row) => [row.actorId, row.publishedAt],
       ),
     );
-    for (const row of followers as Array<{ actorId: string; total: number }>) {
-      out.set(row.actorId, {
-        followers: row.total,
-        following: followingByActor.get(row.actorId) ?? 0,
-        statuses: statusesByActor.get(row.actorId) ?? 0,
-        lastStatusAt: latestByActor.get(row.actorId) ?? null,
+    for (const actorId of part) {
+      out.set(actorId, {
+        followers: followersByActor.get(actorId) ?? 0,
+        following: followingByActor.get(actorId) ?? 0,
+        statuses: statusesByActor.get(actorId) ?? 0,
+        lastStatusAt: latestByActor.get(actorId) ?? null,
       });
-    }
-    for (const row of following as Array<{ actorId: string; total: number }>) {
-      if (!out.has(row.actorId)) {
-        out.set(row.actorId, {
-          followers: 0,
-          following: row.total,
-          statuses: statusesByActor.get(row.actorId) ?? 0,
-          lastStatusAt: latestByActor.get(row.actorId) ?? null,
-        });
-      }
     }
   }
   return out;

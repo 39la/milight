@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNull } from "drizzle-orm";
 
 import { orm } from "../client.ts";
 import {
   achievements,
   follows,
   notifications,
+  posts,
   webauthn_credentials,
 } from "../schema.ts";
 import type { AchievementRecord } from "../tables/achievements.ts";
@@ -22,18 +23,57 @@ export interface MeExtras {
   hasPendingReceivedFollowRequest: boolean;
 }
 
+export interface MeSummary {
+  counts: { followers: number; following: number; notes: number };
+  extras: MeExtras;
+}
+
 /**
- * Loads achievements and passkeys for `/api/i` in one D1 batch.
+ * Loads `/api/i` counters, achievements, passkeys, and unread flags in one
+ * D1 batch.
  *
- * Login days are recorded by the sign-in endpoints, not by every `/api/i`.
+ * Counts and extras used to be two separate batches (plus an unused latest
+ * post lookup in the generic account stats loader). Both are independent
+ * reads on the authenticated user, so a single batch saves a D1 round trip
+ * on the endpoint clients call most often after startup.
  */
-export async function loadMeExtras(
+export async function loadMeSummary(
   db: D1Database,
   user: UserRecord,
-  actorId?: string | null,
-): Promise<MeExtras> {
+  actorId: string,
+): Promise<MeSummary> {
   const client = orm(db);
-  const selects = [
+  const [
+    followerRows,
+    followingRows,
+    noteRows,
+    achievementsRows,
+    credentialRows,
+    unreadRows,
+    pendingRows,
+  ] = await client.batch([
+    client
+      .select({ total: count() })
+      .from(follows)
+      .where(
+        and(eq(follows.followee_id, actorId), eq(follows.state, "accepted")),
+      ),
+    client
+      .select({ total: count() })
+      .from(follows)
+      .where(
+        and(eq(follows.follower_id, actorId), eq(follows.state, "accepted")),
+      ),
+    client
+      .select({ total: count() })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.actor_id, actorId),
+          isNull(posts.deleted_at),
+          inArray(posts.visibility, ["public", "unlisted"]),
+        ),
+      ),
     client
       .select({
         name: achievements.name,
@@ -51,29 +91,25 @@ export async function loadMeExtras(
       .where(
         and(eq(notifications.user_id, user.id), isNull(notifications.read_at)),
       ),
-  ] as const;
-
-  const pendingSelect =
-    actorId == null
-      ? null
-      : client
-          .select({ total: count() })
-          .from(follows)
-          .where(
-            and(eq(follows.followee_id, actorId), eq(follows.state, "pending")),
-          );
-  const results = await client.batch(
-    pendingSelect == null ? selects : [...selects, pendingSelect],
-  );
-  const achievementRows = results[0] as AchievementRecord[];
-  const credentialRows = results[1] as CredentialRecord[];
-  const unreadRows = results[2] as { total: number }[];
-  const pendingRows = results[3] as { total: number }[] | undefined;
+    client
+      .select({ total: count() })
+      .from(follows)
+      .where(
+        and(eq(follows.followee_id, actorId), eq(follows.state, "pending")),
+      ),
+  ]);
   return {
-    achievements: achievementRows,
-    credentials: credentialRows,
-    loggedInDays: user.logged_in_dates.length,
-    unreadNotificationsCount: unreadRows[0]?.total ?? 0,
-    hasPendingReceivedFollowRequest: (pendingRows?.[0]?.total ?? 0) > 0,
+    counts: {
+      followers: followerRows[0]?.total ?? 0,
+      following: followingRows[0]?.total ?? 0,
+      notes: noteRows[0]?.total ?? 0,
+    },
+    extras: {
+      achievements: achievementsRows as AchievementRecord[],
+      credentials: credentialRows as CredentialRecord[],
+      loggedInDays: user.logged_in_dates.length,
+      unreadNotificationsCount: unreadRows[0]?.total ?? 0,
+      hasPendingReceivedFollowRequest: (pendingRows[0]?.total ?? 0) > 0,
+    },
   };
 }

@@ -1,6 +1,9 @@
 import { ulid } from "ulid";
 
 import { orm } from "../../src/db/client.ts";
+import { clearActorKeyPairsCache } from "../../src/ap/keys.ts";
+import { clearFedifyReadCache } from "../../src/ap/kv-cache.ts";
+import { clearTrendingTagsCache } from "../../src/db/tables/tags.ts";
 import {
   upsertRemoteActor,
   type ActorRecord,
@@ -85,6 +88,9 @@ const TABLES = [
  */
 export async function resetDb(db: D1Database): Promise<void> {
   clearInstanceStatsCache();
+  clearActorKeyPairsCache();
+  clearFedifyReadCache();
+  clearTrendingTagsCache();
   const client = orm(db);
   const statements = TABLES.map((table) => client.delete(table));
   await client.batch(

@@ -1,6 +1,6 @@
 # ロードマップ（エンドポイント基準）
 
-最終更新: 2026-12-08
+最終更新: 2026-12-20
 
 要件定義は [requirements.md](./requirements.md)、API の棚卸しは
 [inventory/](./inventory/) にあります。
@@ -321,7 +321,7 @@ Bookmark 一覧を確認。カスタム絵文字と検索は未実装（スタ�
 
 ---
 
-### M4 ✅ Mastodon 書き込み
+### M4 ✅ Mastodon 書き込み（一部 △ あり）
 
 **目的**: クライアントから投稿・反応・フォローができる。
 
@@ -329,7 +329,7 @@ Bookmark 一覧を確認。カスタム絵文字と検索は未実装（スタ�
 
 | 状態 | Method | Path | 内容 |
 |---|---|---|---|
-| ✅ | POST | `/api/v1/statuses` | 投稿。`Idempotency-Key` |
+| △ | POST | `/api/v1/statuses` | 投稿。`media_ids` 無視、投票・カード未対応、`Idempotency-Key` 未対応 |
 | ✅ | PUT | `/api/v1/statuses/:id` | 編集 |
 | ✅ | DELETE | `/api/v1/statuses/:id` | 削除 |
 | ✅ | POST | `/api/v1/statuses/:id/favourite` | Like |
@@ -339,10 +339,10 @@ Bookmark 一覧を確認。カスタム絵文字と検索は未実装（スタ�
 | ✅ | POST | `/api/v1/statuses/:id/bookmark` | Bookmark |
 | ✅ | POST | `/api/v1/statuses/:id/unbookmark` | Bookmark 解除 |
 | ⬜ | POST | `/api/v1/statuses/:id/pin` | P1 |
-| ✅ | POST | `/api/v1/statuses/:id/unpin` | P1 |
+| ⬜ | POST | `/api/v1/statuses/:id/unpin` | P1。未登録 |
 | ✅ | POST | `/api/v1/accounts/:id/follow` | Follow |
 | ✅ | POST | `/api/v1/accounts/:id/unfollow` | Undo Follow |
-| ✅ | PATCH | `/api/v1/accounts/update_credentials` | プロフィール更新 |
+| △ | PATCH | `/api/v1/accounts/update_credentials` | 表示名と自己紹介のみ更新。avatar/header/bot/locked/fields は無視 |
 | ✅ | POST | `/api/v1/notifications/clear` | 通知全消し |
 | ✅ | POST | `/api/v1/notifications/:id/dismiss` | 通知個別消し |
 | ✅ | POST | `/api/v1/markers` | 既読位置の更新 |
@@ -355,14 +355,18 @@ Bookmark 一覧を確認。カスタム絵文字と検索は未実装（スタ�
 - 投稿削除で `Delete` が送られる。
 - 返信・メンション・ハッシュタグが最低限動く。
 
-2026-12-08 時点: 投稿・編集・削除、Favourite / Boost / Bookmark、Follow /
+2026-12-08 時点（履歴）: 投稿・編集・削除、Favourite / Boost / Bookmark、Follow /
 Unfollow、プロフィール更新、通知の消去、markers を実装。リモート配送は
 Queue に載るところまで（送信の永続化と再送は M6）。メンションは本文の
 保存のみで、通知と配送先の解決は M6。Pin は P1 のため未実装。
 
+追記（2026-12-20）: メンション・返信・引用の通知と配送先解決は実装済み。
+投稿は添付を除く本文・返信・可視性・CW・sensitive・言語に対応するが、`media_ids` は無視される。
+プロフィール更新は表示名と自己紹介のみで、添付メディアのアップロード API は未登録。
+
 ---
 
-### M5 ✅ Misskey P0
+### M5 ✅ Misskey P0（一部 △ あり）
 
 **目的**: Misskey クライアントで MiAuth ログイン、投稿、リアクション、
 タイムラインまで動かす。
@@ -371,21 +375,21 @@ Queue に載るところまで（送信の永続化と再送は M6）。メン�
 
 | 状態 | Method | Path | 内容 |
 |---|---|---|---|
-| ✅ | POST | `/api/meta` | インスタンス情報 |
-| ✅ | POST | `/api/stats` | 統計 |
-| ⬜ | POST | `/api/server-info` | サーバー情報 |
+| △ | POST | `/api/meta` | インスタンス情報。実値と固定設定が混在（言語等は固定） |
+| △ | POST | `/api/stats` | 統計。`notesCount` は public のみ |
+| △ | POST | `/api/server-info` | 固定プレースホルダーを返す（Workers では machine stats 取得不可） |
 | ✅ | POST | `/api/ping` | 疎通 |
-| ⬜ | POST | `/api/endpoints` | 対応エンドポイント一覧 |
+| ✅ | POST | `/api/endpoints` | 対応エンドポイント一覧 |
 | ✅ | POST | `/api/i` | 自分 |
-| △ | POST | `/api/i/update` | プロフィール更新 |
+| △ | POST | `/api/i/update` | プロフィール更新。avatarDecorations は非空で 403、movedTo は未対応 |
 | ✅ | POST | `/api/i/notifications` | 通知 |
 | ✅ | POST | `/api/i/notifications-grouped` | 公式クライアントの通知欄（反応/Renote をグループ化） |
 | ✅ | POST | `/api/i/registry/*` | アカウント単位の JSON ストア |
 | ✅ | POST | `/api/i/claim-achievement` | アチーブメント |
 | ✅ | POST | `/api/signin-with-passkey` | 公式クライアントのパスキーログイン |
 | ✅ | POST | `/api/i/favorites` | Favourite |
-| ✅ | POST | `/api/notes` | Note 一覧 |
-| △ | POST | `/api/notes/create` | 投稿（text + renoteId は引用、text なしは純リノート） |
+| △ | POST | `/api/notes` | Note 一覧。`poll: true` は未実装で空配列 |
+| △ | POST | `/api/notes/create` | 投稿。返信・引用・添付・可視性・投票（ローカル）・AP `Question` に対応。`Vote`・`channelId`・`noExtractEmojis` は未対応 |
 | ✅ | POST | `/api/notes/show` | Note 単体 |
 | ✅ | POST | `/api/notes/show-partial-bulk` | リアクション差分 |
 | △ | POST | `/api/notes/state` | Favourite 状態は実データ。スレッドミュートは常に false |
@@ -398,7 +402,7 @@ Queue に載るところまで（送信の永続化と再送は M6）。メン�
 | ✅ | POST | `/api/notes/replies` | 返信 |
 | ✅ | POST | `/api/notes/children` | 子 |
 | ✅ | POST | `/api/notes/conversation` | 会話 |
-| ✅ | POST | `/api/notes/reactions` | リアクション一覧 |
+| ✅ | POST | `/api/notes/reactions` | リアクション一覧。`type`/`limit`/`untilId`/`sinceId` に対応 |
 | ✅ | POST | `/api/notes/reactions/create` | リアクション（リモート作者へ EmojiReact） |
 | ✅ | POST | `/api/notes/reactions/delete` | リアクション解除（Undo EmojiReact） |
 | ✅ | POST | `/api/notes/favorites/create` | Favourite |
@@ -411,7 +415,7 @@ Queue に載るところまで（送信の永続化と再送は M6）。メン�
 | ✅ | POST | `/api/users/achievements` | アチーブメント一覧 |
 | ✅ | POST | `/api/users/followers` | フォロワー |
 | ✅ | POST | `/api/users/following` | フォロー中 |
-| ✅ | POST | `/api/users/relation` | 関係 |
+| △ | POST | `/api/users/relation` | 関係。`isRenoteMuted` は常に false |
 | ✅ | POST | `/api/users/reactions` | リアクションした Note |
 | ✅ | POST | `/api/following/create` | Follow |
 | ✅ | POST | `/api/following/delete` | Unfollow |
@@ -429,8 +433,8 @@ Queue に載るところまで（送信の永続化と再送は M6）。メン�
 | △ | POST | `/api/federation/instances` | 既知の Actor から集計（GET も受ける）。モデレーション状態は常に false / none、該当フィルタは常に空 |
 | △ | POST | `/api/charts/user/notes` | 日別ノート数は集計。`withFile` は常に 0、`span=hour` も同じ日別系列 |
 | △ | POST | `/api/charts/user/following` | 増加数は集計。`dec` は常に 0、`span=hour` も同じ日別系列 |
-| △ | POST | `/api/emojis` | 絵文字一覧（ローカル実装済み。連合は未対応） |
-| ⬜ | POST | `/api/emoji` | 絵文字単体 |
+| ✅ | POST | `/api/emojis` | 絵文字一覧。ローカルと受信したリモート絵文字を Note / User / Status に反映 |
+| ✅ | POST | `/api/emoji` | 絵文字単体 |
 | ⬜ | POST | `/api/announcements` | お知らせ |
 | ⬜ | POST | `/api/announcements/show` | お知らせ単体 |
 | ✅ | POST | `/api/ap/get` | AP オブジェクト取得（ローカル + リモート、要認証） |
@@ -462,11 +466,11 @@ local / host / reply / renote / withFiles で絞り込める。ローカル投�
 mention / reply / quote 通知も生成する。
 `scripts/misskey-client.mjs` が milight のフロントエンドを
 ビルドして同一オリジンで配信する。
-制限: カスタム絵文字（`emojis` は空）・お知らせ・server-info・Drive・
-`charts/user/pv|drive`・`i/signin-history`・webhooks は未実装。
-`pinned-users` はピン留め設定が無いためローカルユーザーを返す。引用の
-ActivityPub 表現は未対応。受信 Note の mention/reply/quote 通知、
-media/poll、streaming の通知イベントは M6。
+制限（当時）: カスタム絵文字・お知らせ・server-info の実測値・Drive の全機能・
+`charts/user/pv|drive`・`i/signin-history`・webhooks は未実装だった。現在の状態は
+[inventory/implementation-status.md](./inventory/implementation-status.md) を参照。
+`pinned-users` は現在も常に空配列のプレースホルダーで、引用の ActivityPub 表現・
+受信 Note 通知・poll 連合・streaming は後続で更新された。
 
 追記（2026-12-09）: `ap/get` / `ap/show` はローカル + リモート解決（要認証）、
 `users/show` は WebFinger で未取得の acct を解決し、その Actor をフォローできる。
@@ -474,6 +478,13 @@ media/poll、streaming の通知イベントは M6。
 `attachment` / 引用に対応。EmojiReact の送信、受信 Note の mention / reply / quote
 通知も実装した。残りは poll / visibleUserIds / direct、引用の認可、受信添付の解決。詳細は
 [inventory/federation.md](./inventory/federation.md)。
+
+追記（2026-12-20）: 上記の poll / visibleUserIds / direct・添付・引用・受信通知は実装済み。
+AP `Question` は送受信するが `Vote` は未対応で、Mastodon の Status では poll が null のまま。
+`emojis` と `emoji` は実装済み、Drive はアップロード・一覧・表示・削除が動くがファイル DTO の
+一部メタデータは固定値。`notes/featured`・`notes/state`・`pinned-users`・`users/relation` 等の
+プレースホルダー/部分実装は [inventory/implementation-status.md](./inventory/implementation-status.md) に明記した。
+検索・下書き・スレッドミュート・ユーザー検索・リスト・お知らせ等は引き続き未実装。
 
 ---
 
@@ -491,14 +502,14 @@ media/poll、streaming の通知イベントは M6。
 | ⬜ | GET | `/api/v1/media/:id` | メディア取得 |
 | ⬜ | PUT | `/api/v1/media/:id` | メディア更新 |
 | ⬜ | DELETE | `/api/v1/media/:id` | メディア削除 |
-| ⬜ | POST | `/api/drive/files/create` | Misskey Drive |
-| ⬜ | POST | `/api/drive/files/show` | Drive ファイル |
-| ⬜ | POST | `/api/drive/files/delete` | Drive 削除 |
-| ⬜ | POST | `/api/drive/files` | Drive 一覧 |
+| △ | POST | `/api/drive/files/create` | Misskey Drive。R2 保存は動作、DTO の md5/blurhash/thumbnailUrl 等は固定値 |
+| △ | POST | `/api/drive/files/show` | Drive ファイル。実データだが DTO に固定値あり |
+| △ | POST | `/api/drive/files/delete` | Drive 削除は動作、DTO に固定値あり |
+| △ | POST | `/api/drive/files` | Drive 一覧は実データ、DTO に固定値あり |
 | ⬜ | POST | `/api/drive` | Drive 情報 |
 | ⬜ | POST | `/api/drive/stream` | Drive ストリーム |
-| ✅ | GET | `/api/v1/streaming` | Mastodon WebSocket（DO） |
-| ✅ | GET | `/streaming` | Misskey WebSocket（DO） |
+| △ | GET | `/api/v1/streaming` | Mastodon WebSocket（DO）。update/user notification のみ、delete 等は未実装 |
+| △ | GET | `/streaming` | Misskey WebSocket（DO）。note/純リノート/notification/mention のみ |
 
 #### 内部タスク
 
@@ -517,7 +528,7 @@ EmojiReact / Update / Reject まで実装。Misskey は匿名で local/global �
 配送は Fedify の Queue（再試行込み）に委ねており、`deliveries` テーブルと
 Cron 回収は未実装。リモート Actor は初回参照時に取得するが TTL キャッシュは
 持たない。通知は favourite / reblog / follow / reaction に加え、ローカル投稿の
-mention / reply / quote を生成する（受信 Note 側は未対応）。検索は LIKE ベースで、
+mention / reply / quote を生成する（受信 Note 側は 12/20 に対応済み）。検索は LIKE ベースで、
 FTS5 とレート制限は未着手。
 
 追記（2026-12-09）: Announce / Undo Announce は booster のリモートフォロワーと
@@ -527,6 +538,15 @@ TTL キャッシュ、メディアプロキシ、QuoteRequest、Block / Flag / M
 ドメインブロックと Authorized Fetch は未実装。
 `deliveries` テーブルと Cron 回収も未着手のまま。詳細は
 [inventory/federation.md](./inventory/federation.md)。
+
+追記（2026-12-20）: direct の個別配送、受信 Like のリアクション統一、返信の
+スレッド接続、未知 Note のオンデマンド取得、受信 quote 通知、双方向の
+`Update(Person)`、添付の alt テキスト、リモートカスタム絵文字の表示と
+`federation/update-remote-user` を実装した。Lab E2E の結果と残課題は
+[inventory/federation.md](./inventory/federation.md) と
+[lab/FINDINGS.md](../lab/FINDINGS.md) を参照。`Vote` 連合・QuoteRequest・
+Block / Flag / Move・モデレーション・TTL キャッシュ・メディアプロキシキャッシュ・
+`deliveries` と Cron 回収は引き続き未着手。
 
 #### 完了条件
 
@@ -587,8 +607,30 @@ TTL キャッシュ、メディアプロキシ、QuoteRequest、Block / Flag / M
 - `users/update-memo`、鍵アカウントの保留Follow、`following/requests/*`
 - `/api/meta` の `mediaProxy` と `/proxy/*`、`/identicon/*`
 
-AP の `Question` / `Vote` と、未実装の P1 以降のエンドポイントは引き続き
+AP の `Question` は送受信に対応したが、`Vote` の送受信と `Question` の直接 URI 解決 /
+dispatcher は未対応。未実装・部分実装の P1 以降のエンドポイントは引き続き
 [inventory](./inventory/implementation-status.md) に記載している。
+
+## 2026-12-20 時点の更新
+
+ノート・プロフィール関連の現状は以下のとおり（詳細な表は
+[inventory/implementation-status.md](./inventory/implementation-status.md)）。
+
+- Misskey ノート: 投稿・取得・タイムライン・スレッド・リアクション・Favourite・Renote・
+  削除・ローカル投票・引用・添付・AP `Question` 送受信は動作。AP `Vote`、`channelId`、
+  `noExtractEmojis`、`poll` フィルタ、スレッドミュート、全文検索・下書き・ユーザーリスト等は未実装。
+  `notes/featured` は最新の公開ローカル Note を返す疑似実装。
+- Mastodon ステータス: 投稿・取得・編集・削除・リアクション・スレッドは動作。
+  `media_ids` は無視され、Status DTO の `mentions` は空配列・`poll` は null 固定。
+- Misskey プロフィール: `i/update` の主要項目（avatar/banner・fields・可視性・
+  alsoKnownAs 等）、フォロー管理、保留 Follow、メモ、可視性マスク、AP Actor 同期は動作。
+  avatarDecorations は非空で 403・DTO は空配列、movedTo・ピン留め・ユーザー検索等は未対応。
+  `pinned-users` は常に空配列のプレースホルダー。
+- Mastodon プロフィール: 閲覧・Follow は動作。更新は表示名と自己紹介のみで、
+  Account DTO の locked/discoverable/fields 等は固定値、フォロー一覧は可視性設定を検査しない。
+- 連合: `Question` 送受信・プロフィールの `Update(Person)` 双方向・添付 alt・
+  カスタム絵文字・direct 配送は 12/20 に実装。`Vote`・引用認可・Block / Flag / Move・
+  モデレーションは未実装で、Misskey 側の Undo Announce 後の `renoteCount` 残存は既知の差分。
 
 ## 2. 横断タスク
 
@@ -614,7 +656,7 @@ AP の `Question` / `Vote` と、未実装の P1 以降のエンドポイント�
   `cf deploy --secrets-file` で渡す。
 - `USER_KEK` を失うと既存 Actor の署名ができなくなる。バックアップ必須。
 
-## 3. 直近の作業（M3）
+## 3. 直近の作業（M3）— 2026-12-08 時点の履歴
 
 M2 は完了した。次は Mastodon / Misskey の読み取りを厚くする。
 

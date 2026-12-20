@@ -1,6 +1,6 @@
 # 実装状況と優先度（Misskey / Mastodon）
 
-最終更新: 2026-12-09
+最終更新: 2026-12-20
 
 `docs/inventory/` の 2 つの棚卸しは「上流の全エンドポイント」を P0/P1/P2 で
 分類したものです。この文書は**このサーバーが公開している面**を対象に、
@@ -26,25 +26,26 @@
 
 | 記号 | 意味 |
 |---|---|
-| ✅ | 実装済み。オプションの欠落は備考に記載 |
-| △ | 部分実装。既知の欠落を備考に記載 |
+| ✅ | 実装済み。主要な挙動が実データで動作する。補助フィールドの固定値などは備考に記載 |
+| △ | 部分実装。プレースホルダー・固定値・空配列のみの項目や、主要なオプションの欠落を含む。登録済みでも実装済みとして数えない |
 | ❌ | 主要な挙動が誤り（可視性・語彙・形状など） |
 | ⬜ | 未実装（未登録。404 になる） |
 
 ## サマリ
 
-数は**登録済みの REST エンドポイント**（WebSocket を除く）。
+数は各棚卸し（`misskey.md` / `mastodon.md`）に載る**登録済みのルート**です。
+Mastodon は OAuth / WebSocket / ActivityPub ルートを含み、Misskey は admin ルートと棚卸し外の `signin-with-passkey` を含みます。
 P0/P1 は敵対的監査済み。P2 以降は未監査のため、暫定値です。
 
-| ファサード | 登録済み | ✅ | △ | ❌ | ⬜（未登録） |
-|---|---:|---:|---:|---:|---:|
-| Mastodon (`/api/v1`, `/api/v2`) | 40 | 30 | 10 | 0 | 約20 |
-| Misskey (`/api/*`) | 89 | 87 | 2 | 0 | 約30 |
-| 合計 | 129 | 117 | 12 | 0 | 約50 |
+| ファサード | 登録済み | ✅ | △ | ❌ |
+|---|---:|---:|---:|---:|
+| Mastodon (`/api/v1`, `/api/v2` + OAuth/AP/WS) | 58 | 47 | 11 | 0 |
+| Misskey (`/api/*` + admin) | 90 | 70 | 20 | 0 |
+| 合計 | 148 | 117 | 31 | 0 |
 
 WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ で提供。
 
-※ 2026-12-20 追記: 固定値・常に空配列・未追跡値を返すだけの項目は △ に格下げした。上のサマリ件数は旧集計のままなので、下表の行の状態を優先すること。
+※ 登録済みルートでも、固定値・常に空配列・未追跡値を返すだけの項目や主要オプションが未処理のものは △ として集計する。
 
 ## Mastodon
 
@@ -54,7 +55,7 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 |---|---|---|---|
 | POST | `/api/v1/apps` | ✅ | 動的クライアント登録 |
 | GET | `/api/v1/apps/verify_credentials` | ✅ | Bearer / Basic |
-| GET | `/api/v1/accounts/verify_credentials` | ✅ | `source` を返す（既定値は公開固定） |
+| GET | `/api/v1/accounts/verify_credentials` | ✅ | `source` を返すが privacy/sensitive/language/fields は固定既定値（TODO） |
 | GET | `/api/v1/instance` | △ | 言語・連絡先が固定値（TODO） |
 | GET | `/api/v2/instance` | △ | 連絡先・ルールなどが固定値 |
 
@@ -69,8 +70,8 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | GET | `/api/v1/accounts/:id/statuses` | ✅ | フォロワー限定とブーストを含む |
 | GET | `/api/v1/statuses/:id` | ✅ | `in_reply_to_account_id` とブースト wrapper に対応 |
 | GET | `/api/v1/statuses/:id/context` | ✅ | 子孫を再帰的に取得 |
-| POST | `/api/v1/statuses` | △ | `private`・返信の可視性継承・親の可視性判定は実装済み。`media_ids` は無視 |
-| PUT | `/api/v1/statuses/:id` | ✅ | 省略フィールドは保持し、明示的な空文字でクリア |
+| POST | `/api/v1/statuses` | △ | `private`・返信の可視性継承・親の可視性判定は実装済み。`media_ids` は無視（TODO） |
+| PUT | `/api/v1/statuses/:id` | ✅ | 本文・CW・sensitive を編集し AP `Update` を送る。添付・投票の編集は未対応 |
 | DELETE | `/api/v1/statuses/:id` | ✅ | |
 | POST | `/api/v1/statuses/:id/favourite` / `unfavourite` | ✅ | 可視性チェックあり |
 | POST | `/api/v1/statuses/:id/reblog` / `unreblog` | ✅ | 可視性チェックあり |
@@ -86,16 +87,17 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | Method | Path | 状態 | 備考 |
 |---|---|---|---|
 | GET | `/api/v1/timelines/tag/:tag` | ✅ | 公開/未収載のみ（監査で修正） |
-| GET | `/api/v1/accounts/:id/followers` | ✅ | |
-| GET | `/api/v1/accounts/:id/following` | ✅ | |
-| GET | `/api/v1/accounts/relationships` | △ | `showing_reblogs` 等は固定 |
+| GET | `/api/v1/accounts/:id/followers` | △ | Misskey 側のフォロー一覧可視性設定を検査しない（TODO） |
+| GET | `/api/v1/accounts/:id/following` | △ | 同上 |
+| GET | `/api/v1/accounts/relationships` | △ | `showing_reblogs`/`notifying`/`languages`/`domain_blocking` 等は固定（TODO） |
 | GET | `/api/v1/statuses/:id/reblogged_by` | ✅ | 可視性チェックあり |
 | GET | `/api/v1/statuses/:id/favourited_by` | ✅ | 可視性チェックあり |
 | GET | `/api/v1/favourites` | ✅ | |
 | GET | `/api/v1/bookmarks` | ✅ | |
 | GET | `/api/v1/markers` | ✅ | |
 | POST | `/api/v1/markers` | ✅ | |
-| PATCH | `/api/v1/accounts/update_credentials` | △ | 名前と自己紹介のみ |
+| PATCH | `/api/v1/accounts/update_credentials` | △ | 名前と自己紹介のみ。avatar/header/bot/locked/fields は無視（TODO） |
+| - | 全 Account レスポンス | △ | `locked: false`・`discoverable: true`・`fields: []`・`noindex: false` が固定（TODO） |
 
 ### P3 — 補助（未監査）
 
@@ -113,7 +115,7 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | P3 | `GET /api/v1/preferences` | ⬜ |
 | P3 | `GET /api/v1/followed_tags` | ⬜ |
 | P3 | `GET /api/v1/trends`（`/tags` `/statuses` `/links`） | ⬜ |
-| P3 | `POST /api/v1/accounts/:id/block|unblock`, `mute|unmute` | ⬜ |
+| P3 | `POST /api/v1/accounts/:id/block` / `unblock` / `mute` / `unmute` | ⬜ |
 | P4 | `POST/GET/PUT/DELETE /api/v1/media*` | ⬜ |
 | P4 | `lists`, `filters`, `polls`, `scheduled_statuses` | ⬜ |
 | P4 | `announcements`, `featured_tags`, push 購読 | ⬜ |
@@ -126,16 +128,17 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 
 | Endpoint | 状態 | 備考 |
 |---|---|---|
-| `meta`（GET/POST） | ✅ | 実値のみ。任意キーは一部欠落 |
+| `meta`（GET/POST） | △ | 実値と固定設定が混在。`languages` 等一部は固定値（TODO） |
 | `stats` | △ | reaction/reply/renote は実値。`notesCount` は public のみ |
 | `ping` | ✅ | |
+| `server-info` | △ | Workers では machine stats を取得できず、上流の無効時と同じ固定プレースホルダを返す |
 | `i` | ✅ | |
 
 ### P1 — コアループ
 
 | Endpoint | 状態 | 備考 |
 |---|---|---|
-| `notes/create` | △ | 純リノート・引用に対応。`poll`/`visibleUserIds` は未対応 |
+| `notes/create` | △ | 純リノート・引用・添付・CW・可視性・`localOnly`・`visibleUserIds`・`reactionAcceptance`・投票（ローカル）に対応。AP `Question` は送受信するが `Vote` は未対応。`channelId` と `noExtractEmojis` は未処理 |
 | `notes/delete` | ✅ | AP の Delete を送信 |
 | `notes/show` | ✅ | リノート ID を wrapper Note として解決 |
 | `notes/timeline` | ✅ | 自分の specified を含む。純リノートも合成して返す |
@@ -144,9 +147,10 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | `notes/hybrid-timeline` | ✅ | `home` は除外済み。自分の specified を含む。純リノートも合成 |
 | `notes/children` | △ | `limit`/`untilId`・新しい順に対応。引用は子に含まない |
 | `notes/conversation` | ✅ | 祖先のみ・近い順 |
-| `notes/reactions` | △ | `type` を返す。`type`/`untilId`/`offset` パラメータは未対応 |
+| `notes/reactions` | ✅ | `type`/`limit`/`untilId`/`sinceId` に対応。`offset` は未対応 |
 | `notes/reactions/create` | ✅ | 形式を検証し、同一リアクションの再送は 400 |
 | `notes/reactions/delete` | ✅ | |
+| `notes/polls/vote` | △ | ローカル投票は集計するが、ActivityPub `Vote` の送信・受信は無い |
 | `notes/favorites/create` | ✅ | 通知を生成しない |
 | `notes/favorites/delete` | ✅ | |
 | `notes/renotes` | ✅ | 完全な Note 形状で返す |
@@ -164,23 +168,23 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 
 | Endpoint | 状態 | 備考 |
 |---|---|---|
-| `notes` | ✅ | `local`/`host`/`reply`/`renote`/`withFiles` に対応。`withFiles: true` は空（メディア未実装） |
+| `notes` | △ | `local`/`host`/`reply`/`renote`/`withFiles` は実データで動作。`poll: true` は未実装で常に `[]`（TODO） |
 | `notes/mentions` | ✅ | |
 | `notes/replies` | ✅ | |
-| `i/update` | ✅ | 名前・自己紹介・場所・誕生日・lang・fields・フラグ・memo |
+| `i/update` | △ | 名前・自己紹介・場所・誕生日・lang・fields・各種フラグ・可視性・`alsoKnownAs`・`followedMessage`・`notificationRecieveConfig`・avatar/banner に対応。`avatarDecorations` は非空で 403・DTO は常に `[]`、`movedTo` は未対応、onlineStatus は常に unknown |
 | `i/notifications` | ✅ | |
 | `i/notifications-grouped` | ✅ | 反応とRenoteを連続分でグループ化 |
 | `i/favorites` | ✅ | |
 | `users` | ✅ | |
 | `users/followers` | ✅ | |
 | `users/following` | ✅ | |
-| `users/relation` | △ | `isRenoteMuted` 等は固定 |
+| `users/relation` | △ | 関係フラグは実データだが `isRenoteMuted` は常に false（ミュート未実装） |
 | `following/list` | ✅ | |
 | `hashtags/trend` | ✅ | 10日分の日別系列と usersCount。GET も受ける |
 | `hashtags/search` | ✅ | |
 | `hashtags/show` | ✅ | mentionedUsersCount も実値 |
 | `hashtags/list` | ✅ | |
-| `notes/search-by-tag` | △ | タグタイムライン。GET も受ける。`poll: true` は常に `[]`（未対応） |
+| `notes/search-by-tag` | △ | タグタイムライン。GET も受ける。`poll: true` は常に `[]`（TODO） |
 | `notes/featured` | △ | featured / ピン留めではなく最新の公開ローカル Note を返す。`channelId` 指定は常に `[]` |
 | `notes/show-partial-bulk` | ✅ | Note のリアクション差分（不明な ID は落とす） |
 | `notes/state` | △ | Favourite 状態は実データ。スレッドミュートは未実装で常に false |
@@ -208,14 +212,23 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | `ap/get` | ✅ | ローカル + リモート解決。要認証 |
 | `ap/show` | ✅ | ローカル + リモート解決。要認証、ローカル Note は可視性検査 |
 
+### P4 — メディア（未監査）
+
+| Endpoint | 状態 | 備考 |
+|---|---|---|
+| `drive/files/create` | △ | R2 に実体、D1 にメタデータを保存する。ファイル DTO の一部フィールドは固定値（`md5: ""`、`blurhash: null` 等） |
+| `drive/files` | △ | 一覧は実データ。ファイル DTO の `md5`/`blurhash`/`thumbnailUrl` 等に固定値あり |
+| `drive/files/show` | △ | 同上 |
+| `drive/files/delete` | △ | 削除は動作するが DTO は同上 |
+
 ### 未実装（404）
 
 | 優先度 | グループ | 状態 |
 |---|---|---|
-| P2 | `emoji`（`emojis` は空配列を返す） | ⬜ |
+| P1/P2 | `notes/search`、`notes/drafts/*`、`notes/thread-muting/*`、`notes/translate`、`notes/user-list-timeline`、`notes/clips`、`notes/polls/recommendation` | ⬜ |
+| P1/P2 | `users/search`、`users/search-by-username-and-host`、`users/featured-notes`、`users/lists/*`、`following/requests/sent`、`following/invalidate`、`following/update-all`、`i/pin`、`i/unpin` | ⬜ |
 | P3 | `announcements`, `announcements/show` | ⬜ |
-| P4 | `notes/polls/recommendation`（投票の作成・投票は実装済み） | ⬜ |
-| P4 | `drive`, `drive/files*`, `drive/stream` | ⬜ |
+| P4 | `drive`（情報・残量）、`drive/files/update`・`find` 等、`drive/folders/*`、`drive/stream` | ⬜ |
 | P4 | `messaging`, `pages`, `user-groups`, `antennas` | ⬜ |
 | P4 | `clips`, `channels`, `gallery`, `flash` | ⬜ |
 | P4 | `charts/user/pv`, `charts/user/drive` | ⬜ |
@@ -235,12 +248,15 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 REST ファサードとは別に S2S の面を持つ。詳細な実装状況・欠落・テストは
 [federation.md](./federation.md) に分離した。
 
-- 受信は Note / Follow / Like / Announce / EmojiReact など主要アクティビティに対応。
-- 送信は Create / Update / Delete / Follow / Like に対応。Announce は宛先が誤っている。
-- リモート解決は `users/show`（`username@host`）と `ap/show` / `ap/get` で実装済み
-  （未取得のリモートは認証必須）。`following/create` は解決済み Actor の `userId` を取る。
-- Object dispatcher に可視性チェックが無く、followers / direct の Note を URI で取得できる。
-- モデレーション（ドメインブロック・停止・通報）は未実装。
+- 受信は Note / Question / Follow / Like / Announce / EmojiReact / Update(Person) など主要アクティビティに対応。
+  `Like` / `EmojiReact` はリアクションとして保存し、カスタム絵文字も解決する。`Vote` は未対応。
+- 送信は Create / Update / Delete / Follow / Like / Announce / EmojiReact / Accept / Reject / Update(Person) に対応。
+  Create / Update / Delete はフォロワーに加え返信先・引用先・メンション先・direct の宛先へ配送する。
+- リモート解決は `users/show`（`username@host`）と `ap/show` / `ap/get`、受信アクティビティからの
+  オンデマンド解決に対応（未取得のリモート照会は認証必須）。`following/create` は解決済み Actor の `userId` を取る。
+  `Question` の URI 解決と Object dispatcher は依然として `Note` 中心で、`Vote` は無い。
+- Object dispatcher は `.authorize()` を持ち、followers / direct の Note は署名付き GET の署名者を照合する。
+- モデレーション（ドメインブロック・停止・通報・Block/Flag/Move）は未実装。
 
 ## 2026-12-13 の互換修正
 
@@ -259,19 +275,35 @@ REST ファサードとは別に S2S の面を持つ。詳細な実装状況・�
 - `/api/meta` の `mediaProxy` と `/proxy/*`（octet-stream の APNG 等も magic bytes で画像判定）、`/emoji/:name@host.webp` のリモート絵文字プロキシ、`/identicon/*`
 - AP `Question` の送受信、`i/update` の `alsoKnownAs`、`federation/instances` のNodeInfoキャッシュ
 
+## 2026-12-20 の連合・プロフィール修正
+
+- direct 投稿を `visible_actor_ids` の各 Inbox へ個別配送し、返信・引用・メンション先への明示配送も追加。
+- 受信 `Like` を Misskey と同じリアクション扱いに統一し、カスタム絵文字リアクションの正規化と Undo に対応。
+- 受信返信の `in_reply_to_id` 保存、未知 Note の Announce / 引用 / 返信 / リアクション対象のオンデマンド取得、
+  受信 quote 通知の生成。
+- `Update(Person)` の送受信、リモートプロフィール再取得（`federation/update-remote-user`）、埋め込み `Image.url`
+  からのアバター取得、添付の alt テキスト・サイズ・sensitive の送受信。
+- `/proxy/*` の magic bytes による画像判定と `/emoji/:name@host.webp` のリモート絵文字プロキシ。
+
+残る主な差分は、`Vote` 連合、`Question` の直接 URI 解決 / dispatcher、引用認可（QuoteRequest）、
+Block / Flag / Move、モデレーション、メディアプロキシのキャッシュ。Lab では milight → Misskey の
+リノート解除後に相手側の `renoteCount` が減らない事象も残っている。
+
 ## コード上の TODO 一覧
 
 | 場所 | 内容 |
 |---|---|
-| `src/domain/notes.ts` | 引用の ActivityPub 表現（`_misskey_quote` など）を送らない |
-| `src/routes/misskey/notes.ts` | ActivityPub `Question` / `Vote` を送受信しない（ローカル投票は実装済み） |
-| `src/routes/misskey/users.ts` | `i/update` の avatarDecorations / alsoKnownAs / movedTo は未対応 |
-| `src/domain/interactions.ts` | 受信 Note の quote 通知は未生成（mention/reply は対応） |
+| `src/routes/misskey/notes.ts` | ActivityPub `Vote` は未送受信（`Question` は送受信済み）。`channelId`・`noExtractEmojis`・`poll` フィルタ・スレッドミュートは未対応 |
+| `src/routes/misskey/users.ts` | `i/update` の `avatarDecorations` は非空で 403・DTO は空配列、`movedTo` 未対応。`pinned-users` は常に `[]` のプレースホルダー |
+| `src/api/misskey/serializers.ts` | User DTO の blurhash・isSilenced/isSuspended・onlineStatus・badgeRoles・verifiedLinks・movedTo・pinnedNotes・roles・chat 系が固定値 |
+| `src/domain/notifications.ts` | `notificationRecieveConfig` の `list` 型は user lists 未実装のため常に通知を抑制する |
+| `src/api/misskey/meta.ts` | 言語など一部設定が固定 |
+| `src/routes/misskey/federation.ts` | モデレーション状態をモデル化しておらず、isSuspended/isSilenced/isBlocked 等は常に false、該当フィルタは常に空 |
+| `src/ap/resolve.ts` | `resolveRemote` が `Question` を直接解決しない |
 | `src/routes/mastodon/statuses.ts` | `media_ids` 未対応 |
-| `src/routes/mastodon/accounts.ts` | プロフィール更新の対象フィールドが限定的 |
-| `src/api/mastodon/serializers.ts` | relationships の固定フィールド |
-| `src/api/mastodon/instance.ts` | 言語・連絡先などの固定値 |
-| `src/api/misskey/meta.ts` | 言語が固定 |
+| `src/routes/mastodon/accounts.ts` | プロフィール更新は名前と自己紹介のみ。フォロー一覧の可視性設定を検査しない |
+| `src/api/mastodon/serializers.ts` | Account の locked/discoverable/fields 等、Status の mentions/poll、relationships が固定値 |
+| `src/api/mastodon/instance.ts` | 言語・連絡先・一部 stats が固定値 |
 | `src/streaming.ts` | note / notification / mention のみ。delete、noteUpdated、direct/list/tag は未実装 |
 
 ## 更新ルール

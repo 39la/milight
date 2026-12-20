@@ -600,8 +600,8 @@ describe("ActivityPub object visibility", () => {
   // Warming the federation outside the per-test timeout keeps the first
   // request from paying for the vocabulary import and D1/Queue wiring.
   beforeAll(async () => {
-    const { buildFederation } = await import("../../src/ap/federation.ts");
-    await buildFederation(env);
+    const { buildFullFederation } = await import("../../src/ap/federation.ts");
+    await buildFullFederation(env);
   }, 120_000);
 
   beforeEach(async () => {
@@ -1712,5 +1712,17 @@ describe("federation delivery references", () => {
       { name: "Website", value: "https://bob.remote.test" },
     ]);
     expect(stored?.is_locked).toBe(1);
+  });
+});
+
+describe("outbound federation builder", () => {
+  it("builds independently and reuses the instance per D1 binding", async () => {
+    const { buildOutboundFederation } = await import(
+      "../../src/ap/federation-outbound.ts"
+    );
+    const first = await buildOutboundFederation(env);
+    const second = await buildOutboundFederation(env);
+    expect(second).toBe(first);
+    expect(typeof first.processQueuedTask).toBe("function");
   });
 });

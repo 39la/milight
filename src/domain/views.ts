@@ -1,3 +1,5 @@
+import { and, eq, inArray, or } from "drizzle-orm";
+
 import type { ActorRecord } from "../db/tables/actors.ts";
 import { findActorsByIds } from "../db/tables/actors.ts";
 import {
@@ -6,7 +8,7 @@ import {
   type ReactionSummary,
 } from "../db/tables/emoji-reactions.ts";
 import type { NotificationRecord } from "../db/tables/notifications.ts";
-import { findPostsByIds, type PostRecord } from "../db/tables/posts.ts";
+import type { PostRecord } from "../db/tables/posts.ts";
 import type { FileRecord } from "../db/tables/files.ts";
 import {
   listPostAttachments,
@@ -18,8 +20,14 @@ import { listCustomEmojis } from "../db/tables/emojis.ts";
 import { htmlToText } from "../lib/html.ts";
 import { parseCustomEmojiReaction } from "./reactions.ts";
 import { loadPostViewRelations } from "../db/read-models/post-page.ts";
-import { findFollowBetween } from "../db/tables/follows.ts";
-import { hasRelation } from "../db/tables/relations.ts";
+import { batch, batchRows, chunk, orm, type Query } from "../db/client.ts";
+import {
+  actors as actorsTable,
+  blocks,
+  follows,
+  mutes,
+  posts as postsTable,
+} from "../db/schema.ts";
 import {
   EMPTY_ACCOUNT_COUNTS,
   EMPTY_MISSKEY_COUNTS,
@@ -570,14 +578,31 @@ export async function loadNotificationViews(
   viewer: ViewerRef,
 ): Promise<NotificationView[]> {
   const actorIds = [...new Set(rows.map((row) => row.actor_id))];
-  const actors = await findActorsByIds(db, actorIds);
+  const postIds = [
+    ...new Set(
+      rows.flatMap((row) => (row.post_id == null ? [] : [row.post_id])),
+    ),
+  ];
+  const client = orm(db);
+  const queries: Query[] = [
+    ...chunk(actorIds).map((part) =>
+      client.select().from(actorsTable).where(inArray(actorsTable.id, part)),
+    ),
+    ...chunk(postIds).map((part) =>
+      client.select().from(postsTable).where(inArray(postsTable.id, part)),
+    ),
+  ];
+  const results = await batchRows<ActorRecord | PostRecord>(db, queries);
+  const actorPartCount = chunk(actorIds).length;
+  const actors = results
+    .slice(0, actorPartCount)
+    .flat() as unknown as ActorRecord[];
+  const postRows = results
+    .slice(actorPartCount)
+    .flat() as unknown as PostRecord[];
   const actorsById = new Map(actors.map((actor) => [actor.id, actor]));
-
-  const postIds = rows.flatMap((row) =>
-    row.post_id == null ? [] : [row.post_id],
-  );
-  const postsById = await findPostsByIds(db, [...new Set(postIds)]);
-  const posts = [...new Set(postIds)].flatMap((id) => {
+  const postsById = new Map(postRows.map((post) => [post.id, post]));
+  const posts = postIds.flatMap((id) => {
     const post = postsById.get(id);
     return post == null || post.deleted_at != null ? [] : [post];
   });
@@ -638,6 +663,7 @@ export async function loadMisskeyUserViews(
   const profileByUserId = new Map(profiles.map((user) => [user.id, user]));
   const stats = await loadAccountStatsForActors(db, actorIds, {
     publicOnly: true,
+    includeLatest: false,
   });
   const views: MisskeyUserView[] = [];
   for (const id of actorIds) {
@@ -676,39 +702,168 @@ export interface RelationshipView {
   muting: boolean;
 }
 
+/**
+ * Viewer ↔ target relation flags for several actors in one batch.
+ *
+ * Follows and blocks each cover both directions with one query per chunk;
+ * mutes share the same batch. The result contains an entry for every target
+ * (with false flags when no relation exists).
+ */
+export async function loadRelationshipsForActors(
+  db: D1Database,
+  userId: string,
+  viewerActorId: string,
+  targets: ActorRecord[],
+): Promise<Map<string, RelationshipView>> {
+  const out = new Map<string, RelationshipView>();
+  if (targets.length === 0) return out;
+
+  const targetById = new Map(targets.map((target) => [target.id, target]));
+  const targetByUserId = new Map(
+    targets.flatMap((target) =>
+      target.user_id == null ? [] : [[target.user_id, target] as const],
+    ),
+  );
+  const parts = chunk([...targetById.keys()]);
+  const client = orm(db);
+  const queries: Query[] = [];
+  for (const part of parts) {
+    const localUserIds = part.flatMap((id) => {
+      const userIdValue = targetById.get(id)?.user_id;
+      return userIdValue == null ? [] : [userIdValue];
+    });
+    const followCondition = or(
+      and(
+        eq(follows.follower_id, viewerActorId),
+        inArray(follows.followee_id, part),
+      ),
+      and(
+        eq(follows.followee_id, viewerActorId),
+        inArray(follows.follower_id, part),
+      ),
+    );
+    const blockForward = and(
+      eq(blocks.user_id, userId),
+      inArray(blocks.actor_id, part),
+    );
+    const blockCondition =
+      localUserIds.length === 0
+        ? blockForward
+        : or(
+            blockForward,
+            and(
+              eq(blocks.actor_id, viewerActorId),
+              inArray(blocks.user_id, localUserIds),
+            ),
+          );
+    queries.push(
+      client
+        .select({
+          followerId: follows.follower_id,
+          followeeId: follows.followee_id,
+          state: follows.state,
+          notify: follows.notify,
+          withReplies: follows.with_replies,
+        })
+        .from(follows)
+        .where(followCondition),
+      client
+        .select({ userId: blocks.user_id, actorId: blocks.actor_id })
+        .from(blocks)
+        .where(blockCondition),
+      client
+        .select({ actorId: mutes.actor_id })
+        .from(mutes)
+        .where(and(eq(mutes.user_id, userId), inArray(mutes.actor_id, part))),
+    );
+  }
+
+  const results = (await batch(db, queries as [Query, ...Query[]])) as Array<
+    Array<Record<string, unknown>>
+  >;
+  const followingByTarget = new Map<
+    string,
+    { state: string; notify: string | null; withReplies: number }
+  >();
+  const followedByTarget = new Map<
+    string,
+    { state: string; notify: string | null; withReplies: number }
+  >();
+  const blocking = new Set<string>();
+  const blockedBy = new Set<string>();
+  const muting = new Set<string>();
+
+  for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+    const part = parts[partIndex]!;
+    const followRows = (results[partIndex * 3] ?? []) as Array<{
+      followerId: string;
+      followeeId: string;
+      state: string;
+      notify: string | null;
+      withReplies: number;
+    }>;
+    for (const row of followRows) {
+      if (row.followerId === viewerActorId) {
+        followingByTarget.set(row.followeeId, row);
+      } else if (row.followeeId === viewerActorId) {
+        followedByTarget.set(row.followerId, row);
+      }
+    }
+    const blockRows = (results[partIndex * 3 + 1] ?? []) as Array<{
+      userId: string;
+      actorId: string;
+    }>;
+    for (const row of blockRows) {
+      if (row.userId === userId) {
+        blocking.add(row.actorId);
+      } else if (row.actorId === viewerActorId) {
+        const target = targetByUserId.get(row.userId);
+        if (target != null) blockedBy.add(target.id);
+      }
+    }
+    const muteRows = (results[partIndex * 3 + 2] ?? []) as Array<{
+      actorId: string;
+    }>;
+    for (const row of muteRows) muting.add(row.actorId);
+
+    for (const targetId of part) {
+      const following = followingByTarget.get(targetId) ?? null;
+      const followedBy = followedByTarget.get(targetId) ?? null;
+      out.set(targetId, {
+        id: targetId,
+        following: following?.state === "accepted",
+        followedBy: followedBy?.state === "accepted",
+        requested: following?.state === "pending",
+        requestedBy: followedBy?.state === "pending",
+        notify: following?.notify ?? null,
+        withReplies: following?.withReplies === 1,
+        blocking: blocking.has(targetId),
+        blockedBy: blockedBy.has(targetId),
+        muting: muting.has(targetId),
+      });
+    }
+  }
+  return out;
+}
+
 /** Viewer ↔ target relation flags, or null when the target actor is gone. */
 export async function loadRelationship(
   db: D1Database,
   userId: string,
   viewerActorId: string,
   targetId: string,
+  knownTarget?: ActorRecord | null,
 ): Promise<RelationshipView | null> {
-  const target = await findActorsByIds(db, [targetId]).then((rows) => rows[0]);
+  const target =
+    knownTarget === undefined
+      ? await findActorsByIds(db, [targetId]).then((rows) => rows[0])
+      : knownTarget;
   if (target == null) return null;
-
-  const [following, followedBy, blocking, blockedBy, muting] =
-    await Promise.all([
-      findFollowBetween(db, viewerActorId, target.id),
-      findFollowBetween(db, target.id, viewerActorId),
-      hasRelation(db, "block", userId, target.id),
-      target.user_id == null
-        ? Promise.resolve(false)
-        : hasRelation(db, "block", target.user_id, viewerActorId),
-      hasRelation(db, "mute", userId, target.id),
-    ]);
-
-  return {
-    id: target.id,
-    following: following?.state === "accepted",
-    followedBy: followedBy?.state === "accepted",
-    requested: following?.state === "pending",
-    requestedBy: followedBy?.state === "pending",
-    notify: following?.notify ?? null,
-    withReplies: following?.with_replies === 1,
-    blocking,
-    blockedBy,
-    muting,
-  };
+  return (
+    (await loadRelationshipsForActors(db, userId, viewerActorId, [target])).get(
+      target.id,
+    ) ?? null
+  );
 }
 
 export interface NoteReactionView {

@@ -20,8 +20,9 @@ export async function handleQueue(
   }
   // Lazy so the HTTP bundle does not need to initialize Fedify until a queued
   // task actually arrives.
-  const { buildFederation } = await import("./ap/federation.ts");
-  const fedi = await buildFederation(env);
+  const { buildOutboundFederation } =
+    await import("./ap/federation-outbound.ts");
+  const fedi = await buildOutboundFederation(env);
   const queue = new WorkersMessageQueue(env.QUEUE);
 
   for (const message of batch.messages) {

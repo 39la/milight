@@ -37,7 +37,7 @@ import {
 import {
   countTag,
   countTagUsers,
-  listTrendingTags,
+  listTrendingTagsCached,
   searchTags,
 } from "../../db/tables/tags.ts";
 import { authenticateMisskey } from "../../lib/token-auth.ts";
@@ -370,7 +370,9 @@ socialRoutes.post("/notifications/flush", async (c) => {
 async function hashtagsTrend(c: import("hono").Context<AppEnv>) {
   const params = await readParams(c);
   const { limit } = parsePagination(params, 10, 100);
-  return c.json(presentHashtagTrend(await listTrendingTags(c.env.DB, limit)));
+  return c.json(
+    presentHashtagTrend(await listTrendingTagsCached(c.env.DB, limit)),
+  );
 }
 
 socialRoutes.post("/hashtags/trend", hashtagsTrend);
@@ -414,7 +416,7 @@ socialRoutes.post("/hashtags/list", async (c) => {
   const params = await readParams(c);
   const { limit } = parsePagination(params, 10, 100);
   const offset = Math.max(Number(params.offset ?? 0), 0);
-  const tags = await listTrendingTags(c.env.DB, limit + offset);
+  const tags = await listTrendingTagsCached(c.env.DB, limit + offset);
   return c.json(
     tags
       .slice(offset, offset + limit)

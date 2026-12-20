@@ -23,8 +23,10 @@ import {
 } from "../../api/misskey/params.ts";
 import {
   findActorById,
+  findActorsByIds,
   listDirectoryActors,
   updateActorProfile,
+  type ActorRecord,
 } from "../../db/tables/actors.ts";
 import { loadMisskeyCounts } from "../../domain/accounts.ts";
 import {
@@ -39,7 +41,7 @@ import {
 } from "../../db/tables/follows.ts";
 import {
   listNotifications,
-  markAllNotificationsRead,
+  listNotificationsAndMarkRead,
 } from "../../db/tables/notifications.ts";
 import { listPostsByActor } from "../../db/tables/posts.ts";
 import { filterVisiblePosts } from "../../domain/visibility.ts";
@@ -51,6 +53,8 @@ import {
   findUserById,
   findUserByUsername,
   findUserMemo,
+  findUserMemos,
+  findUsersByIds,
   removeUserMemo,
   setUserMemo,
   updateUserProfile,
@@ -69,7 +73,13 @@ import {
   presentRelation,
   presentRenoteNote,
 } from "../../api/misskey/present.ts";
-import { loadActorEmojis, loadRelationship } from "../../domain/views.ts";
+import {
+  loadActorEmojiMaps,
+  loadActorEmojis,
+  loadRelationship,
+  loadRelationshipsForActors,
+} from "../../domain/views.ts";
+import { loadAccountStatsForActors } from "../../db/read-models/account-page.ts";
 import {
   credentialError,
   optionalActor,
@@ -82,6 +92,7 @@ import {
   requireWriteScope,
   resolveActorById,
   resolveUser,
+  resolveUserWithActor,
   mePayload,
 } from "./shared.ts";
 
@@ -128,38 +139,88 @@ userRoutes.post("/users/show", async (c) => {
   const params = await readParams(c);
 
   // Misskey's bulk form: `userIds` returns UserDetailed[] in request order.
+  // Resolve actors first, then load stats, profiles, emojis, relations, and
+  // memos in bulk instead of issuing the whole set per requested user.
   if (Array.isArray(params.userIds)) {
     const viewer = await optionalActor(c, params);
+    const requestedIds: string[] = [];
     const seen = new Set<string>();
-    const result: unknown[] = [];
     for (const id of params.userIds) {
       if (typeof id !== "string" || seen.has(id)) continue;
       seen.add(id);
-      const actor = await resolveActorById(c.env.DB, origin, id);
-      if (actor == null) continue;
-      const counts = await loadMisskeyCounts(c.env.DB, actor.id);
+      requestedIds.push(id);
+    }
+    if (requestedIds.length === 0) return c.json([]);
+
+    const existingActors = new Map(
+      (await findActorsByIds(c.env.DB, requestedIds)).map((actor) => [
+        actor.id,
+        actor,
+      ]),
+    );
+    const resolvedActors: ActorRecord[] = [];
+    for (const id of requestedIds) {
+      const actor =
+        existingActors.get(id) ??
+        (await resolveActorById(c.env.DB, origin, id));
+      if (actor != null) resolvedActors.push(actor);
+    }
+    if (resolvedActors.length === 0) return c.json([]);
+
+    const actorIds = [...new Set(resolvedActors.map((actor) => actor.id))];
+    const userIds = [
+      ...new Set(
+        resolvedActors.flatMap((actor) =>
+          actor.user_id == null ? [] : [actor.user_id],
+        ),
+      ),
+    ];
+    const [stats, profiles, emojiMaps, relations, memos] = await Promise.all([
+      loadAccountStatsForActors(c.env.DB, actorIds, {
+        publicOnly: true,
+        includeLatest: false,
+      }),
+      findUsersByIds(c.env.DB, userIds),
+      loadActorEmojiMaps(c.env.DB, resolvedActors),
+      viewer == null
+        ? Promise.resolve(new Map())
+        : loadRelationshipsForActors(
+            c.env.DB,
+            viewer.actor.user_id ?? "",
+            viewer.actor.id,
+            resolvedActors,
+          ),
+      viewer == null
+        ? Promise.resolve(new Map<string, string>())
+        : findUserMemos(c.env.DB, viewer.actor.user_id ?? "", actorIds),
+    ]);
+    const profileByUserId = new Map(
+      profiles
+        .filter((profile) => profile.is_suspended === 0)
+        .map((profile) => [profile.id, profile]),
+    );
+    const result: unknown[] = [];
+    for (const actor of resolvedActors) {
       const profile =
         actor.user_id == null
           ? null
-          : await findUserById(c.env.DB, actor.user_id);
+          : (profileByUserId.get(actor.user_id) ?? null);
       if (profile?.is_suspended === 1 && viewer?.actor.user_id !== profile.id) {
         continue;
       }
+      const account = stats.get(actor.id);
       const user = serializeUser(
         actor,
-        counts,
+        {
+          followers: account?.followers ?? 0,
+          following: account?.following ?? 0,
+          notes: account?.statuses ?? 0,
+        },
         profile,
-        await loadActorEmojis(c.env.DB, actor),
+        emojiMaps.get(actor.id) ?? {},
       );
       const relation =
-        viewer == null
-          ? null
-          : await loadRelationship(
-              c.env.DB,
-              viewer.actor.user_id ?? "",
-              viewer.actor.id,
-              actor.id,
-            );
+        viewer == null ? null : (relations.get(actor.id) ?? null);
       if (profile != null) {
         maskProfileCounts(
           user,
@@ -172,11 +233,7 @@ userRoutes.post("/users/show", async (c) => {
         result.push(user);
         continue;
       }
-      const memo = await findUserMemo(
-        c.env.DB,
-        viewer.actor.user_id ?? "",
-        actor.id,
-      );
+      const memo = memos.get(actor.id) ?? null;
       if (memo != null) user.memo = memo;
       if (relation != null) {
         (user as { notify?: string | null; withReplies?: boolean }).notify =
@@ -203,7 +260,10 @@ userRoutes.post("/users/show", async (c) => {
   }
 
   const viewer = await optionalActor(c, params);
-  let user = await resolveUser(c.env.DB, origin, params);
+  const resolved = await resolveUserWithActor(c.env.DB, origin, params);
+  let user = resolved?.user ?? null;
+  let actor = resolved?.actor ?? null;
+  let targetProfile = resolved?.profile ?? null;
 
   // Remote account lookup is a federation fetch, so require a signed-in
   // viewer; unauthenticated callers can still read actors already stored.
@@ -216,18 +276,20 @@ userRoutes.post("/users/show", async (c) => {
     ref.host != null
   ) {
     const { resolveRemoteActorByAcct } = await import("../../ap/resolve.ts");
-    const actor = await resolveRemoteActorByAcct(
+    const remoteActor = await resolveRemoteActorByAcct(
       c.env,
       origin,
       ref.username,
       ref.host,
     );
-    if (actor != null) {
+    if (remoteActor != null) {
+      actor = remoteActor;
+      targetProfile = null;
       user = serializeUser(
-        actor,
-        await loadMisskeyCounts(c.env.DB, actor.id),
+        remoteActor,
+        await loadMisskeyCounts(c.env.DB, remoteActor.id),
         null,
-        await loadActorEmojis(c.env.DB, actor),
+        await loadActorEmojis(c.env.DB, remoteActor),
       );
     }
   }
@@ -235,7 +297,6 @@ userRoutes.post("/users/show", async (c) => {
   if (user == null)
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
 
-  const targetProfile = await findUserById(c.env.DB, String(user.id));
   if (
     targetProfile?.is_suspended === 1 &&
     viewer?.actor.user_id !== targetProfile.id
@@ -243,13 +304,14 @@ userRoutes.post("/users/show", async (c) => {
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
   }
   const relation =
-    viewer == null
+    viewer == null || actor == null
       ? null
       : await loadRelationship(
           c.env.DB,
           viewer.actor.user_id ?? "",
           viewer.actor.id,
           user.id,
+          actor,
         );
   if (targetProfile != null) {
     maskProfileCounts(
@@ -341,7 +403,6 @@ userRoutes.post("/users/notes", misskeyJson(userNotesSchema), async (c) => {
       ? Promise.resolve([])
       : listAnnouncesByActors(c.env.DB, [actor.id], pagination),
   ]);
-  const notes = await renderNotes(c, posts, viewer);
   const targetIds = [...new Set(announces.map((announce) => announce.post_id))];
   const targetById = await findPostsByIds(c.env.DB, targetIds);
   const targets = targetIds.flatMap((id) => {
@@ -349,14 +410,25 @@ userRoutes.post("/users/notes", misskeyJson(userNotesSchema), async (c) => {
     return target == null ? [] : [target];
   });
   const visible = await filterVisiblePosts(c.env.DB, targets, viewer);
-  const originalById = new Map(
-    (await renderNotes(c, visible, viewer)).map((note) => [
+  // Render the page's posts and the visible renote targets in one
+  // loadPostViews batch instead of two separate relations round trips.
+  const combined = [
+    ...new Map(
+      [...posts, ...visible].map((post) => [post.id, post] as const),
+    ).values(),
+  ];
+  const renderedById = new Map(
+    (await renderNotes(c, combined, viewer)).map((note) => [
       String(note.id),
       note,
     ]),
   );
+  const notes = posts.flatMap((post) => {
+    const note = renderedById.get(post.id);
+    return note == null ? [] : [note];
+  });
   const renotes = announces.flatMap((announce) => {
-    const original = originalById.get(announce.post_id);
+    const original = renderedById.get(announce.post_id);
     return original == null
       ? []
       : [presentRenoteNote(announce, original, actor)];
@@ -467,6 +539,8 @@ userRoutes.post("/i/update", misskeyJson(iUpdateSchema), async (c) => {
     input.avatarDecorations !== undefined &&
     input.avatarDecorations.length > 0
   ) {
+    // TODO: avatar decorations are not modelled; only the role-gate error is
+    // implemented and the DTO always returns [].
     return misskeyError(
       c,
       "RESTRICTED_BY_ROLE",
@@ -604,7 +678,7 @@ async function notificationRows(
       viewerActorId: viewerActor.id,
     };
   }
-  const rows = await listNotifications(c.env.DB, session.user.id, {
+  const options = {
     limit: pagination.limit,
     maxId: pagination.maxId,
     sinceId: pagination.sinceId,
@@ -612,15 +686,16 @@ async function notificationRows(
     untilDate: pagination.untilDate,
     ...(includeProvided ? { types: includeTypes } : {}),
     excludeTypes: notificationTypesForClient(input.excludeTypes),
-  });
-
-  if (input.markAsRead !== false) {
-    await markAllNotificationsRead(
-      c.env.DB,
-      session.user.id,
-      new Date().toISOString(),
-    );
-  }
+  };
+  const rows =
+    input.markAsRead === false
+      ? await listNotifications(c.env.DB, session.user.id, options)
+      : await listNotificationsAndMarkRead(
+          c.env.DB,
+          session.user.id,
+          options,
+          new Date().toISOString(),
+        );
   return {
     ok: true,
     rows,
@@ -659,6 +734,7 @@ userRoutes.post(
 async function pinnedUsers(c: Context<AppEnv>) {
   // Instance-level pinned users require an admin setting. Upstream returns an
   // empty list until one exists; returning arbitrary accounts is misleading.
+  // TODO: this is a placeholder endpoint; remove it or implement pinning.
   return c.json([]);
 }
 
@@ -908,23 +984,20 @@ userRoutes.post(
 userRoutes.post("/users/reactions", async (c) => {
   const params = await readParams(c);
   const origin = resolveOrigin(c.env, c.req.raw);
-  const user = await resolveUser(c.env.DB, origin, params);
-  if (user == null)
+  const resolved = await resolveUserWithActor(c.env.DB, origin, params);
+  if (resolved == null)
     return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+  const { user, actor: targetActor, profile } = resolved;
 
   const pagination = parsePagination(params);
   const viewer = await optionalActorId(c, params);
-  const targetActor = await findActorById(c.env.DB, user.id);
-  if (targetActor?.user_id != null) {
-    const profile = await findUserById(c.env.DB, targetActor.user_id);
-    if (profile?.public_reactions === 0 && viewer !== targetActor.id) {
-      return misskeyError(
-        c,
-        "REACTIONS_NOT_PUBLIC",
-        "Reactions of the user is not public.",
-        403,
-      );
-    }
+  if (profile?.public_reactions === 0 && viewer !== targetActor.id) {
+    return misskeyError(
+      c,
+      "REACTIONS_NOT_PUBLIC",
+      "Reactions of the user is not public.",
+      403,
+    );
   }
   const rows = await listReactionsByActor(c.env.DB, user.id, pagination);
   const posts = await findPostsByIds(

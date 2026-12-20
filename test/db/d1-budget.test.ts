@@ -392,10 +392,10 @@ describe("D1 round-trip budgets", () => {
 
     const { response, metrics } = await postJson("/api/i", {}, token);
     expect(response.status).toBe(200);
-    // /api/i now also includes unread and pending-follow counts.
-    expect(metrics.requests).toBeLessThanOrEqual(4);
-    expect(metrics.statements).toBeLessThanOrEqual(10);
-    expect(metrics.rowsRead).toBeLessThanOrEqual(12);
+    // Counts, achievements, passkeys, and unread flags share one batch.
+    expect(metrics.requests).toBeLessThanOrEqual(3);
+    expect(metrics.statements).toBeLessThanOrEqual(9);
+    expect(metrics.rowsRead).toBeLessThanOrEqual(10);
   });
 
   it("keeps /api/users/show within a small budget", async () => {
@@ -410,6 +410,94 @@ describe("D1 round-trip budgets", () => {
     expect(metrics.requests).toBeLessThanOrEqual(5);
     expect(metrics.statements).toBeLessThanOrEqual(8);
     expect(metrics.rowsRead).toBeLessThanOrEqual(12);
+  });
+
+  it("keeps authenticated /api/users/show within a small budget", async () => {
+    const viewer = await seedBudgetActor(`budget_show_viewer_${ulid()}`);
+    const target = await seedBudgetActor(`budget_show_target_${ulid()}`);
+    await seedBudgetFollow(viewer.actor.id, target.actor.id);
+
+    const { response, metrics } = await postJson(
+      "/api/users/show",
+      { userId: target.user.id },
+      viewer.token,
+    );
+    expect(response.status).toBe(200);
+    expect(metrics.requests).toBeLessThanOrEqual(7);
+    expect(metrics.statements).toBeLessThanOrEqual(12);
+  });
+
+  it("keeps notifications grouped within a small budget", async () => {
+    const viewer = await seedBudgetActor(`budget_notif_grouped_${ulid()}`);
+    const source = await seedBudgetPost(`budget_notif_grouped_src_${ulid()}`);
+    const now = new Date().toISOString();
+    for (let index = 0; index < 3; index++) {
+      await insertNotification(env.DB, {
+        id: ulid(),
+        userId: viewer.user.id,
+        actorId: source.actorId,
+        type: "reaction",
+        postId: source.postId,
+        reaction: "👍",
+        createdAt: now,
+      });
+    }
+    const { response, metrics } = await postJson(
+      "/api/i/notifications-grouped",
+      { limit: 20 },
+      viewer.token,
+    );
+    expect(response.status).toBe(200);
+    expect(metrics.requests).toBeLessThanOrEqual(5);
+    expect(metrics.statements).toBeLessThanOrEqual(12);
+  });
+
+  it("keeps bulk /api/users/show constant for several users", async () => {
+    const viewer = await seedBudgetActor(`budget_show_bulk_viewer_${ulid()}`);
+    const targets = [];
+    for (let index = 0; index < 4; index++) {
+      targets.push(
+        await seedBudgetActor(`budget_show_bulk_${index}_${ulid()}`),
+      );
+    }
+    await seedBudgetFollow(viewer.actor.id, targets[0]!.actor.id);
+    const { response, metrics } = await postJson(
+      "/api/users/show",
+      { userIds: targets.map((target) => target.user.id) },
+      viewer.token,
+    );
+    expect(response.status).toBe(200);
+    expect(metrics.requests).toBeLessThanOrEqual(7);
+    expect(metrics.statements).toBeLessThanOrEqual(12);
+  });
+
+  it("caches hashtags/trend for a short TTL", async () => {
+    const instrumented = instrumentDb(env.DB);
+    instrumented.metrics.reset();
+    const first = await app.request(
+      `${TEST_ORIGIN}/api/hashtags/trend`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ limit: 10 }),
+      },
+      { ...env, DB: instrumented.db } as Env,
+    );
+    expect(first.status).toBe(200);
+    expect(instrumented.metrics.requests).toBeGreaterThan(0);
+
+    instrumented.metrics.reset();
+    const second = await app.request(
+      `${TEST_ORIGIN}/api/hashtags/trend`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ limit: 10 }),
+      },
+      { ...env, DB: instrumented.db } as Env,
+    );
+    expect(second.status).toBe(200);
+    expect(instrumented.metrics.requests).toBe(0);
   });
 
   it("keeps /api/notes/create within a small budget", async () => {

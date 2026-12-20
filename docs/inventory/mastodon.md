@@ -7,7 +7,7 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 - **P0 / P1 / P2**: 実装優先度。P0 は MVP、P1 は初期運用で追加、P2 は余力対応。
 - **対象外**: 実装しない、または 404/501 を返す。
-- **実装**: `✅` = このリポジトリにルートが登録済み（部分実装を含む）、`—` = 未登録。コードの登録状況を正とし、品質・欠落は [implementation-status.md](./implementation-status.md) を参照。
+- **実装**: `✅` = 実装済み（主要な挙動が実データで動作）、`△` = ルートは登録済みだが部分実装・固定値や空配列のプレースホルダーを含む、`—` = 未登録。品質・欠落の詳細は [implementation-status.md](./implementation-status.md) を参照。
 - **必要層**: `W` = Workers (FaaS)、`D` = D1、`Q` = Queues、`O` = Durable Objects、`R` = R2、`S` = 静的配信。
 - Mastodon API は `Authorization: Bearer <token>`、エラーは `{"error":"..."}`、ページネーションは `max_id` / `since_id` / `min_id` / `limit` を基本とする。
 - ID はクライアントにとって不透明なので、内部の ULID をそのまま文字列で返してよい。
@@ -33,7 +33,7 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 > 件数はグループ単位の概算。実際の実装可否は本文の表を正とする。
 
-実装列は 2026-12-09 時点のルート登録状況です。215 行中 58 行が `✅`。Mastodon の API ルートに加え、Fedify が処理する WebFinger / NodeInfo / ActivityPub ルートも含みます。
+実装列は 2026-12-20 時点の状況です。213 行中 58 行が登録済みで、`✅` 47 件・`△` 11 件です。Mastodon の API ルートに加え、Fedify が処理する WebFinger / NodeInfo / ActivityPub ルートも含みます。
 
 ---
 
@@ -51,8 +51,8 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 | GET/POST | `/oauth/authorize` | ✅ | P0 | W D | ログイン画面は WebUI 側 |
 | POST | `/oauth/revoke` | ✅ | P0 | W D | トークン失効 |
 | GET/POST | `/oauth/userinfo` | ✅ | P0 | W D | OIDC UserInfo |
-| GET | `/api/v1/instance` | ✅ | P0 | W D | 旧クライアント向け。`version` は互換値を返す |
-| GET | `/api/v2/instance` | ✅ | P0 | W D | 新クライアント向け。`configuration` を返す |
+| GET | `/api/v1/instance` | △ | P0 | W D | 旧クライアント向け。`version` は互換値。連絡先・説明・サムネイル・言語などは固定値（TODO） |
+| GET | `/api/v2/instance` | △ | P0 | W D | 新クライアント向け。`configuration` を返すが連絡先・ルール・一部 stats は固定値・未追跡値 |
 | GET | `/api/v1/instance/peers` | — | P1 | W D | 連合先一覧 |
 | GET | `/api/v1/instance/rules` | — | P1 | W D | 運営ルール |
 | GET | `/api/v1/instance/domain_blocks` | — | P1 | W D | 公開ブロック一覧 |
@@ -77,7 +77,7 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 | メソッド | パス | 実装 | P | 層 | 備考 |
 |---|---|---|---|---:|---|
-| POST | `/api/v1/statuses` | ✅ | P0 | W D Q R | 投稿。`Idempotency-Key` 対応 |
+| POST | `/api/v1/statuses` | △ | P0 | W D Q | 投稿。`media_ids` は無視（TODO）。投票・カードは未対応 |
 | GET | `/api/v1/statuses/:id` | ✅ | P0 | W D | |
 | PUT | `/api/v1/statuses/:id` | ✅ | P0 | W D Q | 編集。`Update` 連合 |
 | DELETE | `/api/v1/statuses/:id` | ✅ | P0 | W D Q | `Delete` + Tombstone |
@@ -105,10 +105,11 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 **実装メモ**
 
 - `visibility` は `public` / `unlisted` / `private` / `direct` を受け、内部では `public` / `unlisted` / `followers` / `direct` に正規化する。
-- `spoiler_text` は `summary`、`sensitive` は `sensitive`、`media_ids` は `attachment` に対応。
-- `in_reply_to_id` は内部 ULID。リモート投稿の場合は AP の `inReplyTo` URI を解決して ID に変換する。
-- 引用は Mastodon 4.5 の `quote` / `quote_approval` と、Misskey/FEP-044f の `quote` / `quoteUrl` の両方を扱う。
-- `favourites_count` / `reblogs_count` / `replies_count` は非正規化カウンタを持たず、必要なら D1 の集計またはキャッシュで返す。
+- `spoiler_text` は `summary`、`sensitive` は `sensitive` に対応する。`media_ids` は現状無視される（TODO）。投稿本文が空でメディアのみの投稿は未対応。
+- `in_reply_to_id` は内部 ULID。返信先の可視性を検査し、返信の可視性を親に合わせてクランプする。
+- AP 側では引用の `quote` / `quoteUrl` を解釈して保存・通知するが、Mastodon Status DTO は `quote` フィールドを返さず、Mastodon 4.5 の引用認可（QuoteRequest / quote_approval）は未対応。
+- `favourites_count` / `reblogs_count` / `replies_count` は非正規化カウンタを持たず D1 から集計する。
+- `serializeStatus` の `mentions` は常に空配列、`poll` は常に `null`（TODO）。添付は `note_files` / 受信添付から生成する。
 
 ---
 
@@ -117,11 +118,11 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 | メソッド | パス | 実装 | P | 層 | 備考 |
 |---|---|---|---|---:|---|
 | GET | `/api/v1/timelines/home` | ✅ | P0 | W D | fanout-on-read |
-| GET | `/api/v1/timelines/public` | ✅ | P0 | W D | `local=true` でローカル |
+| GET | `/api/v1/timelines/public` | △ | P0 | W D | `local=true` は動作。`remote` / `only_media` は無視 |
 | GET | `/api/v1/timelines/tag/:tag` | ✅ | P0 | W D | ハッシュタグ |
 | GET | `/api/v1/timelines/list/:list_id` | — | P1 | W D | リスト |
 | GET | `/api/v1/timelines/link` | — | P2 | W D | リンクカード |
-| GET | `/api/v1/streaming` | ✅ | P1 | W O | WebSocket。SSE は P2 |
+| GET | `/api/v1/streaming` | △ | P1 | W O | WebSocket。`update` と `user` の `notification` のみで delete 等は未実装。SSE は未実装 |
 | GET | `/api/v1/streaming/*` | — | P1 | W O | `user` / `public` / `hashtag` など |
 | GET | `/api/v1/streaming/health` | — | P1 | W | ヘルスチェック |
 
@@ -129,8 +130,8 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 - ホームタイムラインは **fanout-on-write をしない**。`follows` と `posts` の JOIN + keyset pagination で読む。無料枠の D1 書き込みを守るための重要な判断。
 - `max_id` / `since_id` / `min_id` は ULID の辞書順で比較できるため、そのままカーソルに使える。
-- ストリーミングは Durable Object + WebSocket Hibernation API。SSE は同じ DO から `text/event-stream` を返すが、接続時間課金に注意。
-- Mastodon のストリーム名: `user`, `user:notification`, `public`, `public:local`, `public:remote`, `hashtag`, `hashtag:local`, `list`, `direct`。P1 では `user`, `public`, `public:local`, `hashtag` を実装。
+- ストリーミングは Durable Object + WebSocket Hibernation API。2026-12-20 時点では WebSocket のみで、SSE は未実装。
+- Mastodon のストリーム名: `user`, `user:notification`, `public`, `public:local`, `public:remote`, `hashtag`, `hashtag:local`, `list`, `direct`。現状は `update` と `user` の `notification` が中心で、`public`/`local` は匿名接続可。未知のストリームや delete 等のイベントは未対応。
 
 ---
 
@@ -138,15 +139,15 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 | メソッド | パス | 実装 | P | 層 | 備考 |
 |---|---|---|---|---:|---|
-| GET | `/api/v1/accounts/verify_credentials` | ✅ | P0 | W D | |
-| PATCH | `/api/v1/accounts/update_credentials` | ✅ | P0 | W D | プロフィール更新 |
+| GET | `/api/v1/accounts/verify_credentials` | ✅ | P0 | W D | `source` の privacy/sensitive/language/fields は固定既定値（TODO） |
+| PATCH | `/api/v1/accounts/update_credentials` | △ | P0 | W D | 更新できるのは表示名と自己紹介のみ。avatar/header/bot/locked/fields は無視（TODO） |
 | GET | `/api/v1/accounts/:id` | ✅ | P0 | W D | |
 | GET | `/api/v1/accounts/lookup` | ✅ | P0 | W D | `acct` 解決 |
 | GET | `/api/v1/accounts/:id/statuses` | ✅ | P0 | W D | |
-| GET | `/api/v1/accounts/:id/followers` | ✅ | P0 | W D | |
-| GET | `/api/v1/accounts/:id/following` | ✅ | P0 | W D | |
-| GET | `/api/v1/accounts/relationships` | ✅ | P0 | W D | `id[]` |
-| POST | `/api/v1/accounts/:id/follow` | ✅ | P0 | W D Q | Follow |
+| GET | `/api/v1/accounts/:id/followers` | △ | P0 | W D | Misskey 側のフォロー一覧可視性設定を検査しない（TODO） |
+| GET | `/api/v1/accounts/:id/following` | △ | P0 | W D | 同上 |
+| GET | `/api/v1/accounts/relationships` | △ | P0 | W D | `id[]`。`showing_reblogs`/`notifying`/`languages`/`domain_blocking` 等は固定値（TODO） |
+| POST | `/api/v1/accounts/:id/follow` | △ | P0 | W D Q | Follow。再フォロー時に通知が重複する既知の問題あり |
 | POST | `/api/v1/accounts/:id/unfollow` | ✅ | P0 | W D Q | Undo Follow |
 | POST | `/api/v1/accounts/:id/block` | — | P1 | W D Q | Block |
 | POST | `/api/v1/accounts/:id/unblock` | — | P1 | W D Q | Undo Block |
@@ -172,10 +173,11 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 **実装メモ**
 
-- `acct` は `username@domain`（ローカルは `username`）。WebFinger と `accounts/lookup` で同じ解決ロジックを使う。
-- `locked` は `manuallyApprovesFollowers`、`bot` は Actor type `Service`/`Application`、`discoverable`/`indexable` は Actor の同名プロパティに対応。
-- `follow` は `locked` の場合 `requested=true` を返し、相手の `Accept` で `following=true` に遷移する。
-- `Relationship` の `muting_notifications`、`domain_blocking`、`showing_reblogs` などは P1 以降。P0 では `following` / `followed_by` / `requested` / `blocking` / `muting` を返す。
+- `acct` は `username@domain`（ローカルは `username`）。既知リモートは WebFinger で解決し、未取得のリモート照会は要認証。
+- `serializeAccount` は `locked: false`、`discoverable: true`、`noindex: false`、`fields: []` を固定値で返す（TODO）。内部の Follow 判定は `users.is_locked` を使い、リモートユーザーも `actors.is_locked` を保持しているが、Mastodon Account DTO には反映されていない。
+- `update_credentials` は表示名と自己紹介のみ更新できる（TODO）。`serializeCredentialSource` の privacy/sensitive/language/fields は固定既定値。
+- `Relationship` は `following` / `followed_by` / `requested` / `blocking` / `muting` を返すが、`showing_reblogs` は true、`notifying` は false、`languages` は null、`domain_blocking` は false、`muting_notifications` は false 固定（TODO）。
+- `accounts/:id/followers` / `following` は現状プロフィールのフォロー一覧可視性設定を検査しない（TODO）で、取得件数にも上限がある。
 
 ---
 
@@ -186,7 +188,7 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 | GET | `/api/v1/notifications` | ✅ | P0 | W D | `types[]`, `exclude_types[]` |
 | GET | `/api/v1/notifications/unread_count` | ✅ | P0 | W D | |
 | POST | `/api/v1/notifications/clear` | ✅ | P0 | W D | |
-| POST | `/api/v1/notifications/:id/dismiss` | ✅ | P0 | W D | |
+| POST | `/api/v1/notifications/:id/dismiss` | △ | P0 | W D | 未知 ID でも 200 を返す |
 | GET | `/api/v1/notifications/:id` | — | P1 | W D | |
 | GET | `/api/v1/notifications/requests` | — | P1 | W D | 未承認通知 |
 | POST | `/api/v1/notifications/requests/:id/accept` | — | P1 | W D | |
@@ -202,9 +204,8 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 **実装メモ**
 
-- 通知種別: `mention`, `status`, `reblog`, `follow`, `follow_request`, `favourite`, `poll`, `update`, `reaction`（独自）, `quote`（独自）。
-- `group_key` は `type:target_id` のような決定的文字列。D1 の `notifications` に保存する。
-- 通知生成は同期処理で行い、WebSocket への push だけを DO に投げる。Queue は使わなくてもよい。
+- 実際に返す通知種別は `follow`, `favourite`, `reblog`, `mention`, `follow_request`。内部の reaction は favourite、reply/quote は mention に写像する。`followRequestAccepted` は Mastodon に対応型が無いため非表示。`poll` / `update` 等は未対応。
+- `/api/v2/notifications` とグループ化（`group_key`）は未登録。通知生成は同期で行い、WebSocket への push のみ DO に投げる。
 
 ---
 
@@ -220,10 +221,8 @@ Mastodon 本家の `config/routes.rb` と `config/routes/api.rb`（main, 2026-12
 
 **実装メモ**
 
-- R2 に原本を置き、`/media/:id` は Worker 経由でストリーミング返却する。公開投稿のメディアは R2 カスタムドメインで直接配信してもよい。
-- 画像リサイズ・動画トランスコードは無料枠では行わない。アップロード前にクライアント側で縮小する。
-- `meta.original` / `meta.small` は同一 URL を返すか、クライアント側で生成した派生ファイルがあればそれを返す。
-- MIME、拡張子、マジックバイト、最大サイズを検証する。SVG は許可しない（XSS 対策）。
+**未実装のため設計メモ**: R2 に原本を置き、`/media/:id` は Worker 経由でストリーミング返却する想定。
+画像リサイズ・動画トランスコードは行わない方針。ファイルアップロード自体は Misskey の Drive API（実装済み・メタデータ一部固定）で可能だが、Mastodon `/api/v1/media` は未登録で、`POST /api/v1/statuses` の `media_ids` も無視される。
 
 ---
 

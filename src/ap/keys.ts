@@ -1,5 +1,9 @@
 import { base64UrlDecode } from "../lib/crypto.ts";
-import type { ActorKeyRecord, NewActorKey } from "../db/tables/keys.ts";
+import {
+  findActorKeys,
+  type ActorKeyRecord,
+  type NewActorKey,
+} from "../db/tables/keys.ts";
 
 /**
  * Imports a JWK without pulling Fedify's JSON-LD/RDF bundle into startup.
@@ -232,4 +236,57 @@ export async function loadActorKeyPairs(
     });
   }
   return pairs;
+}
+
+const ACTOR_KEY_PAIRS_TTL_MS = 5 * 60 * 1000;
+
+interface CachedActorKeyPairs {
+  expiresAt: number;
+  pairs: Promise<CryptoKeyPair[]>;
+}
+
+let actorKeyPairsCache = new WeakMap<
+  D1Database,
+  Map<string, CachedActorKeyPairs>
+>();
+
+/** Drops cached actor key pairs (tests reset the database between cases). */
+export function clearActorKeyPairsCache(): void {
+  actorKeyPairsCache = new WeakMap();
+}
+
+/**
+ * Per-isolate cache for decrypted actor key pairs.
+ *
+ * Actor keys are written once at registration and never rotated in place, so
+ * repeated key dispatcher calls (inbox verification, outbound signing, and
+ * queue delivery) can reuse the parsed Web Crypto keys instead of re-reading
+ * D1 and re-running AES-GCM decryption + JWK import on every request. The TTL
+ * bounds staleness if key storage ever changes outside this process.
+ */
+export async function loadActorKeyPairsCached(
+  db: D1Database,
+  userId: string,
+  kekBase64: string,
+): Promise<CryptoKeyPair[]> {
+  const now = Date.now();
+  let byUser = actorKeyPairsCache.get(db);
+  if (byUser == null) {
+    byUser = new Map();
+    actorKeyPairsCache.set(db, byUser);
+  }
+  const cached = byUser.get(userId);
+  if (cached != null && cached.expiresAt > now) return await cached.pairs;
+
+  const pairs = (async () => {
+    const rows = await findActorKeys(db, userId);
+    return await loadActorKeyPairs(rows, kekBase64);
+  })();
+  byUser.set(userId, { expiresAt: now + ACTOR_KEY_PAIRS_TTL_MS, pairs });
+  try {
+    return await pairs;
+  } catch (error) {
+    byUser.delete(userId);
+    throw error;
+  }
 }

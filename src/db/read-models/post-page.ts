@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { ActorRecord } from "../tables/actors.ts";
 import { batch, chunk, orm } from "../client.ts";
@@ -75,6 +75,19 @@ function emptyRelations(): PostViewRelations {
   };
 }
 
+/** Chains Drizzle select builders (same result shape) with UNION ALL. */
+function unionAll(queries: unknown[]): unknown {
+  const [first, ...rest] = queries;
+  if (first == null) throw new Error("unionAll requires at least one query");
+  let merged: unknown = first;
+  for (const query of rest) {
+    merged = (merged as { unionAll: (other: unknown) => unknown }).unionAll(
+      query,
+    );
+  }
+  return merged;
+}
+
 export async function loadPostViewRelations(
   db: D1Database,
   input: PostViewRelationsInput,
@@ -123,107 +136,114 @@ export async function loadPostViewRelations(
     });
   }
 
-  addPostChunks(
-    (part) =>
-      client
-        .select({ postId: favourites.post_id, total: count() })
-        .from(favourites)
-        .where(inArray(favourites.post_id, part))
-        .groupBy(favourites.post_id),
-    (rows) => {
-      for (const row of rows as Array<{ postId: string; total: number }>) {
-        out.engagement.favourites.set(row.postId, row.total);
-      }
-    },
-  );
-  addPostChunks(
-    (part) =>
-      client
-        .select({ postId: announces.post_id, total: count() })
-        .from(announces)
-        .where(inArray(announces.post_id, part))
-        .groupBy(announces.post_id),
-    (rows) => {
-      for (const row of rows as Array<{ postId: string; total: number }>) {
-        out.engagement.announces.set(row.postId, row.total);
-      }
-    },
-  );
-  addPostChunks(
-    (part) =>
-      client
-        .select({ parentId: posts.in_reply_to_id, total: count() })
-        .from(posts)
-        .where(
-          and(inArray(posts.in_reply_to_id, part), isNull(posts.deleted_at)),
-        )
-        .groupBy(posts.in_reply_to_id),
-    (rows) => {
+  // Counts for favourites, announces, and replies share one UNION ALL query
+  // per chunk instead of building and issuing three separate Drizzle queries.
+  for (const part of chunk(postIds)) {
+    const favouriteCounts = client
+      .select({
+        kind: sql<string>`'favourites'`.as("kind"),
+        postId: sql<string | null>`${favourites.post_id}`.as("postId"),
+        total: sql<number>`count(*)`.as("total"),
+      })
+      .from(favourites)
+      .where(inArray(favourites.post_id, part))
+      .groupBy(favourites.post_id);
+    const announceCounts = client
+      .select({
+        kind: sql<string>`'announces'`.as("kind"),
+        postId: sql<string | null>`${announces.post_id}`.as("postId"),
+        total: sql<number>`count(*)`.as("total"),
+      })
+      .from(announces)
+      .where(inArray(announces.post_id, part))
+      .groupBy(announces.post_id);
+    const replyCounts = client
+      .select({
+        kind: sql<string>`'replies'`.as("kind"),
+        postId: sql<string | null>`${posts.in_reply_to_id}`.as("postId"),
+        total: sql<number>`count(*)`.as("total"),
+      })
+      .from(posts)
+      .where(and(inArray(posts.in_reply_to_id, part), isNull(posts.deleted_at)))
+      .groupBy(posts.in_reply_to_id);
+    add(unionAll([favouriteCounts, announceCounts, replyCounts]), (rows) => {
       for (const row of rows as Array<{
-        parentId: string | null;
+        kind: string;
+        postId: string | null;
         total: number;
       }>) {
-        if (row.parentId != null) {
-          out.engagement.replies.set(row.parentId, row.total);
+        if (row.postId == null) continue;
+        if (row.kind === "favourites") {
+          out.engagement.favourites.set(row.postId, row.total);
+        } else if (row.kind === "announces") {
+          out.engagement.announces.set(row.postId, row.total);
+        } else if (row.kind === "replies") {
+          out.engagement.replies.set(row.postId, row.total);
         }
       }
-    },
-  );
+    });
+  }
 
-  if (input.viewerActorId != null) {
-    addPostChunks(
-      (part) =>
+  // Viewer flags likewise go through one UNION ALL query per chunk.
+  for (const part of chunk(postIds)) {
+    const stateQueries: unknown[] = [];
+    if (input.viewerActorId != null) {
+      stateQueries.push(
         client
-          .select({ postId: favourites.post_id })
+          .select({
+            kind: sql<string>`'favourited'`.as("kind"),
+            postId: sql<string>`${favourites.post_id}`.as("postId"),
+          })
           .from(favourites)
           .where(
             and(
-              eq(favourites.actor_id, input.viewerActorId!),
+              eq(favourites.actor_id, input.viewerActorId),
               inArray(favourites.post_id, part),
             ),
           ),
-      (rows) => {
-        for (const row of rows as Array<{ postId: string }>) {
-          out.viewerState.favourited.add(row.postId);
-        }
-      },
-    );
-    addPostChunks(
-      (part) =>
         client
-          .select({ postId: announces.post_id })
+          .select({
+            kind: sql<string>`'reblogged'`.as("kind"),
+            postId: sql<string>`${announces.post_id}`.as("postId"),
+          })
           .from(announces)
           .where(
             and(
-              eq(announces.actor_id, input.viewerActorId!),
+              eq(announces.actor_id, input.viewerActorId),
               inArray(announces.post_id, part),
             ),
           ),
-      (rows) => {
-        for (const row of rows as Array<{ postId: string }>) {
-          out.viewerState.reblogged.add(row.postId);
-        }
-      },
-    );
-  }
-  if (input.viewerUserId != null) {
-    addPostChunks(
-      (part) =>
+      );
+    }
+    if (input.viewerUserId != null) {
+      stateQueries.push(
         client
-          .select({ postId: bookmarks.post_id })
+          .select({
+            kind: sql<string>`'bookmarked'`.as("kind"),
+            postId: sql<string>`${bookmarks.post_id}`.as("postId"),
+          })
           .from(bookmarks)
           .where(
             and(
-              eq(bookmarks.user_id, input.viewerUserId!),
+              eq(bookmarks.user_id, input.viewerUserId),
               inArray(bookmarks.post_id, part),
             ),
           ),
-      (rows) => {
-        for (const row of rows as Array<{ postId: string }>) {
-          out.viewerState.bookmarked.add(row.postId);
+      );
+    }
+    if (stateQueries.length > 0) {
+      add(unionAll(stateQueries), (rows) => {
+        for (const row of rows as Array<{ kind: string; postId: string }>) {
+          if (row.kind === "favourited") {
+            out.viewerState.favourited.add(row.postId);
+          } else if (row.kind === "reblogged") {
+            out.viewerState.reblogged.add(row.postId);
+          } else if (row.kind === "bookmarked") {
+            out.viewerState.bookmarked.add(row.postId);
+          }
         }
-      },
-    );
+      });
+    }
   }
 
   addPostChunks(

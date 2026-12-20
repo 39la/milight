@@ -12,7 +12,7 @@ Misskey の HTTP API は基本的に `POST /api/{endpoint}` に JSON を送り�
 - **未定**: 実装するか未決定（レガシーな `app` / `auth`）。
 - **別軸**: セキュリティ・プライバシー・情報の別マイルストーン（export）。可能なら優先する。
 - **対象外**: 実装しない（`admin` は必要になった場合のみ個別対応）。
-- **実装**: `✅` = このリポジトリにルートが登録済み、`△` = 登録済みだが連合動作に既知の欠落がある、`—` = 未登録。品質・欠落の詳細は [implementation-status.md](./implementation-status.md)、連合（S2S）は [federation.md](./federation.md) を参照。
+- **実装**: `✅` = 実装済み（主要な挙動が実データで動作）、`△` = ルートは登録済みだが部分実装・固定値や空配列のプレースホルダーを含む、`—` = 未登録。品質・欠落の詳細は [implementation-status.md](./implementation-status.md)、連合（S2S）は [federation.md](./federation.md) を参照。
 - **必要層**: `W` = Workers (FaaS)、`D` = D1、`Q` = Queues、`O` = Durable Objects、`R` = R2。
   - ストリーミング (`/streaming`) はエンドポイント一覧に含まれないため別途 `O` 必須。
   - すべての API は `W` を必須とする。`D` は永続データの読み書きがあることを示す。
@@ -37,12 +37,14 @@ Misskey の HTTP API は基本的に `POST /api/{endpoint}` に JSON を送り�
 | 対象外 | 162 |
 | 合計 | 438 |
 
-実装列は 2026-12-13 時点のルート登録状況です。上流 438 件のうち 87 件が `✅`、2 件が `△`、ストリーミングは 3 件中 2 件が `✅` です。
+実装列は 2026-12-20 時点の状況です。棚卸し表では登録済み 89 件のうち `✅` 69 件、`△` 20 件です。棚卸し外の `signin-with-passkey` が `✅` 1 件、ストリーミングは 3 件中 2 件が登録済み（`△`）です。
 
-追記（2026-12-13）: `△` はルートはあるが連合動作に欠落があるものです。
-残りは `notes/create` の AP `Vote`（`Question` の送受信は実装済み）と `channelId`、
-`i/update` の avatarDecorations / movedTo です。P1.5 の `invite/*` は実装済みです。
-Block / Flag / Move、メディアプロキシのキャッシュは引き続き未実装です。
+追記（2026-12-20）: `△` は固定値・空配列のみのプレースホルダーや主要オプションの欠落を含みます。
+主なものは `notes/create` の AP `Vote`・`channelId`・`noExtractEmojis`、`notes/featured` の疑似実装、
+`notes/state` のスレッドミュート常時 false、`pinned-users` の常時空配列、`i/update` の
+avatarDecorations / movedTo、Drive / charts / `users/relation` の一部固定フィールドです。
+`Question` の送受信とプロフィールの基本更新は実装済みです。Block / Flag / Move、検索・下書き・
+ユーザーリスト等は引き続き未実装です。
 詳細は [federation.md](./federation.md)。
 
 ## 実装バッチ
@@ -257,8 +259,8 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | `charts/instance` | — | B5 | W D | 集計。Cronでmaterialize |
 | `charts/notes` | — | B5 | W D | 集計。Cronでmaterialize |
 | `charts/user/drive` | — | B5 | W D | 集計。Cronでmaterialize |
-| `charts/user/following` | ✅ | B5 | W D | 集計。Cronでmaterialize |
-| `charts/user/notes` | ✅ | B5 | W D | 集計。Cronでmaterialize |
+| `charts/user/following` | △ | B5 | W D | 日別の増加数は実データだが `dec` は常に 0、`span=hour` も同じ日別系列 |
+| `charts/user/notes` | △ | B5 | W D | 日別集計は実データだが `withFile` は常に 0、`span=hour` も同じ日別系列 |
 | `charts/user/pv` | — | B5 | W D | 集計。Cronでmaterialize |
 | `charts/user/reactions` | — | B5 | W D | 集計。Cronでmaterialize |
 | `charts/users` | — | B5 | W D | 集計。Cronでmaterialize |
@@ -284,15 +286,15 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
 | `drive` | — | B7 | W D |  |
-| `drive/files` | ✅ | B7 | W D R | R2に実体、D1にメタデータ |
+| `drive/files` | △ | B7 | W D R | R2に実体、D1にメタデータ。`md5: ""`、`blurhash: null`、`thumbnailUrl` 等は固定値 |
 | `drive/files/attached-notes` | — | B7 | W D R | R2に実体、D1にメタデータ |
 | `drive/files/attached-chat-messages` | — | B7 | W D R | R2に実体、D1にメタデータ |
 | `drive/files/check-existence` | — | B7 | W D R | R2に実体、D1にメタデータ |
-| `drive/files/create` | ✅ | B7 | W D R | R2に実体、D1にメタデータ |
-| `drive/files/delete` | ✅ | B7 | W D R | R2に実体、D1にメタデータ |
+| `drive/files/create` | △ | B7 | W D R | アップロードは動作。ファイル DTO の一部フィールドは固定値 |
+| `drive/files/delete` | △ | B7 | W D R | 削除は動作。ファイル DTO の一部フィールドは固定値 |
 | `drive/files/find` | — | B7 | W D R | R2に実体、D1にメタデータ |
 | `drive/files/find-by-hash` | — | B7 | W D R | R2に実体、D1にメタデータ |
-| `drive/files/show` | ✅ | B7 | W D R | R2に実体、D1にメタデータ |
+| `drive/files/show` | △ | B7 | W D R | 実体・メタデータは読めるがファイル DTO の一部フィールドは固定値 |
 | `drive/files/update` | — | B7 | W D R | R2に実体、D1にメタデータ |
 | `drive/files/move-bulk` | — | B7 | W D R | R2に実体、D1にメタデータ |
 | `drive/files/upload-from-url` | — | B7 | W D R | R2に実体、D1にメタデータ |
@@ -346,7 +348,7 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 |---|---|---|---|---|
 | `federation/followers` | — | P1 | W D | 連合先一覧・統計 |
 | `federation/following` | — | P1 | W D | 連合先一覧・統計 |
-| `federation/instances` | ✅ | P1 | W D | NodeInfoのソフトウェア名/バージョン・名称・説明・アイコン・テーマ色、following/followers数、`federating`/`subscribing`/`publishing`フィルタを実装。モデレーション状態は常にfalse |
+| `federation/instances` | △ | P1 | W D | NodeInfoのソフトウェア名/バージョン・名称・説明・アイコン・テーマ色、following/followers数、`federating`/`subscribing`/`publishing`フィルタは実データ。モデレーション状態は常にfalse、blocked/suspended/silencedフィルタは常に空 |
 | `federation/show-instance` | — | P1 | W D | 連合先一覧・統計 |
 | `federation/stats` | — | P1 | W D | 連合先一覧・統計 |
 | `federation/update-remote-user` | ✅ | P2 | W D Q | 認証付きで既知のリモート Actor を再取得し `actors` を更新（204）。Fedify の remoteDocument キャッシュを無効化して最新プロフィールを取得 |
@@ -481,12 +483,12 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | `i/registry/keys` | ✅ | P2 | W D | KVストア |
 | `i/registry/keys-with-type` | — | P2 | W D | KVストア |
 | `i/registry/remove` | ✅ | P2 | W D | KVストア |
-| `i/registry/scopes-with-domain` | ✅ | P2 | W D | KVストア |
+| `i/registry/scopes-with-domain` | △ | P2 | W D | 保存済みスコープは返すが `domain` は常に null |
 | `i/registry/set` | ✅ | P2 | W D | KVストア |
 | `i/revoke-token` | — | 対象外 | W D |  |
 | `i/signin-history` | — | 対象外 | W D |  |
 | `i/unpin` | — | B1 | W D |  |
-| `i/update` | △ | P0 | W D Q | AP Actorの`icon`/`image`/`attachment`/`manuallyApprovesFollowers`/`alsoKnownAs`へ反映。avatarDecorationsはrole制限で拒否、movedToは`i/move`未実装 |
+| `i/update` | △ | P0 | W D Q | 名前・bio・場所・誕生日・lang・fields・各種フラグ・可視性・`alsoKnownAs`・avatar/banner 等に対応し AP Actor へ反映。`avatarDecorations` は非空で403・DTOは常に空、`movedTo` 未対応、onlineStatus は `unknown` 固定 |
 | `i/update-email` | — | 対象外 | W D |  |
 | `i/webhooks/create` | — | P2 | W D | Webhook |
 | `i/webhooks/delete` | — | P2 | W D | Webhook |
@@ -508,7 +510,7 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `meta` | ✅ | P0 | W D | クライアントの機能判定に使用 |
+| `meta` | △ | P0 | W D | クライアントの機能判定に使用。実値と固定設定が混在し、言語等は固定値（TODO） |
 
 ## miauth (1) — MiAuth
 
@@ -534,11 +536,11 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `notes` | ✅ | P0 | W D |  |
+| `notes` | △ | P0 | W D | `local`/`host`/`reply`/`renote`/`withFiles` は動作。`poll: true` は未実装で常に空 |
 | `notes/children` | ✅ | P0 | W D |  |
 | `notes/clips` | — | P1 | W D |  |
 | `notes/conversation` | ✅ | P0 | W D |  |
-| `notes/create` | △ | P0 | W D Q | 返信・引用・添付・Mention/Hashtag/絵文字タグ・投票（ローカル）・`localOnly`・`visibleUserIds`・`direct`・`reactionAcceptance`に対応し、AP `Question` も送受信する。`Vote`送信と`channelId`は未対応 |
+| `notes/create` | △ | P0 | W D Q | 返信・引用・添付・Mention/Hashtag/絵文字タグ・投票（ローカル）・`localOnly`・`visibleUserIds`・`direct`・`reactionAcceptance`に対応し、AP `Question` も送受信する。AP `Vote` 送受信、`channelId`、`noExtractEmojis` は未対応 |
 | `notes/delete` | ✅ | P0 | W D Q |  |
 | `notes/drafts/list` | — | B2 | W D | 下書き。P1 |
 | `notes/drafts/create` | — | B2 | W D | 下書き。P1 |
@@ -547,23 +549,23 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | `notes/drafts/count` | — | B2 | W D | 下書き。P1 |
 | `notes/favorites/create` | ✅ | P0 | W D Q |  |
 | `notes/favorites/delete` | ✅ | P0 | W D Q |  |
-| `notes/featured` | ✅ | P1 | W D |  |
+| `notes/featured` | △ | P1 | W D | 実装済みの featured ではなく最新の公開ローカル Note を返す。`channelId` は常に空 |
 | `notes/global-timeline` | ✅ | P0 | W D |  |
 | `notes/hybrid-timeline` | ✅ | P0 | W D |  |
 | `notes/local-timeline` | ✅ | P0 | W D |  |
 | `notes/mentions` | ✅ | P0 | W D |  |
 | `notes/polls/recommendation` | — | P1 | W D |  |
-| `notes/polls/vote` | ✅ | P1 | W D Q |  |
-| `notes/reactions` | ✅ | P0 | W D |  |
+| `notes/polls/vote` | △ | P1 | W D Q | ローカル投票は検証・集計するが、ActivityPub `Vote` は送信しない |
+| `notes/reactions` | ✅ | P0 | W D | `type`/`limit`/`untilId`/`sinceId` に対応。`offset` は未対応 |
 | `notes/reactions/create` | ✅ | P0 | W D Q | リアクションを保存し、リモート作者へ EmojiReact を送信 |
 | `notes/reactions/delete` | ✅ | P0 | W D Q | Undo(EmojiReact) を送信 |
 | `notes/renotes` | ✅ | P0 | W D Q | Announceをboosterのリモートフォロワーと投稿者へ送る |
 | `notes/replies` | ✅ | P0 | W D |  |
 | `notes/search` | — | P1 | W D |  |
-| `notes/search-by-tag` | ✅ | P1 | W D |  |
+| `notes/search-by-tag` | △ | P1 | W D | タグタイムラインは動作。`poll: true` は未実装で常に空 |
 | `notes/show` | ✅ | P0 | W D |  |
 | `notes/show-partial-bulk` | ✅ | P1 | W D |  |
-| `notes/state` | ✅ | P1 | W D |  |
+| `notes/state` | △ | P1 | W D | Favourite 状態は実データだが `isMutedThread` は常に false |
 | `notes/thread-muting/create` | — | P1 | W D |  |
 | `notes/thread-muting/delete` | — | P1 | W D |  |
 | `notes/timeline` | ✅ | P0 | W D |  |
@@ -608,7 +610,7 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `pinned-users` | ✅ | P1 | W D |  |
+| `pinned-users` | △ | P1 | W D | 登録済みだが常に空配列。ピン留め設定・保存が無いプレースホルダー |
 
 ## promo (1) — プロモ
 
@@ -673,13 +675,13 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `server-info` | ✅ | P0 | W D | Workersでは上流のmachine stats無効時と同じプレースホルダを返す |
+| `server-info` | △ | P0 | W D | Workersでは上流のmachine stats無効時と同じ固定プレースホルダを返す |
 
 ## stats (1) — 統計
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `stats` | ✅ | P0 | W D | 集計値。D1から都度計算またはキャッシュ |
+| `stats` | △ | P0 | W D | 集計値。D1から都度計算。`notesCount` は public のみ |
 
 ## sw (4) — Service Worker
 
@@ -732,7 +734,7 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | `users/pages` | — | P1 | W D |  |
 | `users/reactions` | ✅ | P0 | W D |  |
 | `users/recommendation` | — | P1 | W D |  |
-| `users/relation` | ✅ | P0 | W D | 配列で返し、pending系・isBlocked・isRenoteMutedを含む |
+| `users/relation` | △ | P0 | W D | 配列で返し関係フラグは実データだが、`isRenoteMuted` は常に false |
 | `users/report-abuse` | — | P1 | W D Q |  |
 | `users/search` | — | P1 | W D |  |
 | `users/search-by-username-and-host` | — | P1 | W D |  |
@@ -785,8 +787,8 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 | エンドポイント | 実装 | 優先度 | 必要層 | 備考 |
 |---|---|---|---|---|
-| `GET /streaming` (WebSocket) | ✅ | P0 | W O | Misskeyクライアント向け。Durable Object + WebSocket Hibernation |
-| `GET /api/v1/streaming` (WebSocket) | ✅ | P1 | W O | Mastodon互換。SSEはP2 |
+| `GET /streaming` (WebSocket) | △ | P0 | W O | Misskeyクライアント向け。Durable Object + WebSocket Hibernation。note / 純リノート / notification / mention のみで delete 等は未実装 |
+| `GET /api/v1/streaming` (WebSocket) | △ | P1 | W O | Mastodon互換。`update` と `user` の `notification` のみ。SSEはP2 |
 | `GET /api/v1/streaming/health` | — | P1 | W | ヘルスチェック |
 
 ## 棚卸し外の実装
@@ -806,6 +808,8 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 
 - すべての `notes/*` は内部の `posts` テーブルに対する操作として実装し、Mastodon の `Status` と同一データを参照する。
 - `notes/reactions/*` は ActivityPub の `EmojiReact` として連合する。Mastodon 側には status reaction が存在しないため、Mastodon API では独自拡張または非公開とする。
+- Misskey の User / Note DTO には固定値のプレースホルダーが残る（例: `avatarBlurhash`/`bannerBlurhash: null`、`onlineStatus: "unknown"`、`badgeRoles: []`、`verifiedLinks: []`、`movedTo: null`、`pinnedNotes: []`、`roles: []`、Note の `md5: ""` 等）。`isSilenced`/`isSuspended` は連合プロフィールでは常に false。
+- `pinned-users` は常に空配列のプレースホルダーであり、実装済みとして扱わない。
 - `drive/*` の実体は R2、メタデータは D1。サムネイル生成は行わない（クライアント側で縮小）。
 - `admin/*` は 102 件すべて対象外。必要になった場合のみ個別に実装する。既存の `admin/emoji/*` の一部（`add` / `copy` / `delete` / `delete-bulk` / `update`）と `v2/admin/emoji/list` は登録済みだが、今後の実装対象には含めない。
 - `chart/*` はリクエスト毎集計ではなく、Cron で `chart_daily` 等に materialize する。

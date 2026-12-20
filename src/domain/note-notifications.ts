@@ -13,8 +13,8 @@ import { canViewPost } from "./visibility.ts";
  *
  * `reply` and `quote` point at the new note so the client can render it. A
  * mentioned user gets `mention` unless they already received a stronger
- * notification for the same note. Remote recipients are not notified here;
- * the inbox side is still a TODO.
+ * notification for the same note. Federated notes notify local recipients
+ * from the inbox handler instead.
  */
 
 export interface NoteNotificationTargets {

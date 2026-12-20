@@ -63,20 +63,22 @@ export async function insertNotification(
   return row;
 }
 
-export async function listNotifications(
-  db: D1Database,
+export interface NotificationListOptions {
+  limit: number;
+  maxId?: string;
+  sinceId?: string;
+  types?: NotificationType[];
+  excludeTypes?: NotificationType[];
+  sinceDate?: string;
+  untilDate?: string;
+}
+
+function notificationListQuery(
+  client: ReturnType<typeof orm>,
   userId: string,
-  options: {
-    limit: number;
-    maxId?: string;
-    sinceId?: string;
-    types?: NotificationType[];
-    excludeTypes?: NotificationType[];
-    sinceDate?: string;
-    untilDate?: string;
-  },
-): Promise<NotificationRecord[]> {
-  return await orm(db)
+  options: NotificationListOptions,
+) {
+  return client
     .select()
     .from(notifications)
     .where(
@@ -102,6 +104,38 @@ export async function listNotifications(
     )
     .orderBy(desc(notifications.id))
     .limit(options.limit);
+}
+
+export async function listNotifications(
+  db: D1Database,
+  userId: string,
+  options: NotificationListOptions,
+): Promise<NotificationRecord[]> {
+  return await notificationListQuery(orm(db), userId, options);
+}
+
+/**
+ * Lists notifications and marks the user's unread notifications as read in
+ * one D1 batch. The select runs before the update in the same transaction, so
+ * the returned rows still carry their pre-read timestamps.
+ */
+export async function listNotificationsAndMarkRead(
+  db: D1Database,
+  userId: string,
+  options: NotificationListOptions,
+  now: string,
+): Promise<NotificationRecord[]> {
+  const client = orm(db);
+  const [rows] = await client.batch([
+    notificationListQuery(client, userId, options),
+    client
+      .update(notifications)
+      .set({ read_at: now })
+      .where(
+        and(eq(notifications.user_id, userId), isNull(notifications.read_at)),
+      ),
+  ]);
+  return rows as NotificationRecord[];
 }
 
 /**

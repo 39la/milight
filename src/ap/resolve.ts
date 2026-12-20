@@ -22,6 +22,7 @@ import {
   parseRemoteNote,
 } from "./parse.ts";
 import { upsertRemoteEmojis } from "../db/tables/remote-emojis.ts";
+import { invalidateFedifyReadCache } from "./kv-cache.ts";
 
 /**
  * Remote object resolution and persistence.
@@ -97,8 +98,8 @@ export function isResolvableIdentifier(identifier: string): boolean {
 }
 
 async function defaultLookup(env: Env, origin: string): Promise<RemoteLookup> {
-  const { buildFederation } = await import("./federation.ts");
-  const federation = await buildFederation(env);
+  const { buildOutboundFederation } = await import("./federation-outbound.ts");
+  const federation = await buildOutboundFederation(env);
   const ctx = federation.createContext(new URL(origin), env);
   return async (identifier) => {
     try {
@@ -265,6 +266,8 @@ export async function refreshRemoteActor(
 ): Promise<RemoteResolution | null> {
   const { WorkersD1KvStore } = await import("@fedify/cfworkers");
   const kv = new WorkersD1KvStore(env.DB, { initialized: true });
-  await kv.delete(["_fedify", "remoteDocument", uri]);
+  const key = ["_fedify", "remoteDocument", uri] as const;
+  await kv.delete(key);
+  invalidateFedifyReadCache(env.DB, key);
   return await resolveRemote(env, origin, uri);
 }

@@ -191,6 +191,36 @@ export async function findUserMemo(
   return row?.memo ?? null;
 }
 
+/** Bulk variant for `/api/users/show` with `userIds`. */
+export async function findUserMemos(
+  db: D1Database,
+  userId: string,
+  targetActorIds: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (targetActorIds.length === 0) return out;
+  const client = orm(db);
+  const rows = await batchRows<{ target_actor_id: string; memo: string }>(
+    db,
+    chunk(targetActorIds).map((part) =>
+      client
+        .select({
+          target_actor_id: user_memos.target_actor_id,
+          memo: user_memos.memo,
+        })
+        .from(user_memos)
+        .where(
+          and(
+            eq(user_memos.user_id, userId),
+            inArray(user_memos.target_actor_id, part),
+          ),
+        ),
+    ),
+  );
+  for (const row of rows.flat()) out.set(row.target_actor_id, row.memo);
+  return out;
+}
+
 export async function setUserMemo(
   db: D1Database,
   userId: string,

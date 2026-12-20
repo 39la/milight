@@ -20,7 +20,7 @@ import {
 } from "../../db/tables/actors.ts";
 import type { PostRecord } from "../../db/tables/posts.ts";
 import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts";
-import { loadMeExtras } from "../../db/read-models/me.ts";
+import { loadMeSummary } from "../../db/read-models/me.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
@@ -51,18 +51,17 @@ export async function mePayload(
 ): Promise<MisskeyMe> {
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = knownActor ?? (await ensureLocalActor(c.env.DB, user, origin));
-  const counts = options.fresh
-    ? EMPTY_MISSKEY_COUNTS
-    : await loadMisskeyCounts(c.env.DB, actor.id);
-  const extras = options.fresh
-    ? {
-        achievements: [],
-        credentials: [],
-        loggedInDays: Math.max(1, user.logged_in_dates.length),
-        unreadNotificationsCount: 0,
-        hasPendingReceivedFollowRequest: false,
-      }
-    : await loadMeExtras(c.env.DB, user, actor.id);
+  const summary = options.fresh
+    ? null
+    : await loadMeSummary(c.env.DB, user, actor.id);
+  const counts = summary?.counts ?? EMPTY_MISSKEY_COUNTS;
+  const extras = summary?.extras ?? {
+    achievements: [],
+    credentials: [],
+    loggedInDays: Math.max(1, user.logged_in_dates.length),
+    unreadNotificationsCount: 0,
+    hasPendingReceivedFollowRequest: false,
+  };
   const { achievements, credentials } = extras;
   const loggedInDays = Math.max(1, extras.loggedInDays);
   const actorEmojis = await loadActorEmojis(c.env.DB, actor);
@@ -117,11 +116,24 @@ export async function resolveActorByUsername(
   return ensureLocalActor(db, user, origin);
 }
 
-export async function resolveUser(
+export interface ResolvedUser {
+  user: MisskeyUser;
+  actor: ActorRecord;
+  profile: UserRecord | null;
+}
+
+/**
+ * Resolves a user reference and keeps the actor/profile rows around.
+ *
+ * Routes that need the raw `UserRecord` (visibility masking, followed-message,
+ * relationship loading) should use this instead of calling `resolveUser` and
+ * querying the same user or actor again.
+ */
+export async function resolveUserWithActor(
   db: D1Database,
   origin: string,
   params: Params,
-): Promise<MisskeyUser | null> {
+): Promise<ResolvedUser | null> {
   const ref = parseUserRef(params);
   if (ref == null) return null;
 
@@ -135,12 +147,24 @@ export async function resolveUser(
   const counts = await loadMisskeyCounts(db, actor.id);
   const profile =
     actor.user_id == null ? null : await findUserById(db, actor.user_id);
-  return serializeUser(
+  return {
+    user: serializeUser(
+      actor,
+      counts,
+      profile,
+      await loadActorEmojis(db, actor),
+    ),
     actor,
-    counts,
     profile,
-    await loadActorEmojis(db, actor),
-  );
+  };
+}
+
+export async function resolveUser(
+  db: D1Database,
+  origin: string,
+  params: Params,
+): Promise<MisskeyUser | null> {
+  return (await resolveUserWithActor(db, origin, params))?.user ?? null;
 }
 
 export async function loadStats(db: D1Database) {

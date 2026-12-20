@@ -42,6 +42,9 @@ export function serializeUser(
   profile?: UserRecord | null,
   emojis: Record<string, string> = {},
 ): MisskeyUser {
+  // TODO: avatarBlurhash/bannerBlurhash, isSilenced/isSuspended, onlineStatus,
+  // badgeRoles, verifiedLinks, movedTo, pinnedNotes, roles, and chat fields are
+  // fixed placeholders; avatarDecorations is always [].
   const avatarUrl =
     actor.icon_url ??
     (actor.uri == null

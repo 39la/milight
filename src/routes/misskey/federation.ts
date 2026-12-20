@@ -21,11 +21,11 @@ import type { AppEnv } from "../../types.ts";
 import { requireAuth } from "./shared.ts";
 
 /**
- * Federation discovery from the actors we have already seen.
+ * Federation discovery from the actors we have already seen, enriched with
+ * cached NodeInfo/instance metadata.
  *
- * Software name/version, icon, and moderation flags are not known yet, so they
- * are null/false. TODO: populate them when remote NodeInfo and instance
- * metadata are fetched and cached.
+ * TODO: moderation state is not modelled yet, so isSuspended/isSilenced/
+ * isBlocked/isMediaSilenced stay false and the matching filters return [].
  */
 export const federationRoutes = new Hono<AppEnv>();
 

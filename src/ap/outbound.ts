@@ -40,8 +40,9 @@ async function send(
   activity: Activity,
 ): Promise<void> {
   try {
-    const { buildFederation } = await import("./federation.ts");
-    const federation = await buildFederation(env);
+    const { buildOutboundFederation } =
+      await import("./federation-outbound.ts");
+    const federation = await buildOutboundFederation(env);
     const ctx = federation.createContext(new URL(origin), env);
     if (recipients === "followers") {
       await ctx.sendActivity({ identifier: username }, "followers", activity);

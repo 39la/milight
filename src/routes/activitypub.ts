@@ -18,7 +18,7 @@ activityPubRoutes.use("*", async (c, next) => {
   // Load Fedify lazily. Besides keeping non-federation requests cheap, this
   // keeps the route tree importable in the Cloudflare Vitest environment,
   // where importing `@fedify/fedify` at module scope exits the worker.
-  const { buildFederation } = await import("../ap/federation.ts");
-  const fedi = await buildFederation(c.env, c.req.raw);
+  const { buildFullFederation } = await import("../ap/federation.ts");
+  const fedi = await buildFullFederation(c.env, c.req.raw);
   return await fedifyMiddleware<Env, typeof c>(fedi, (ctx) => ctx.env)(c, next);
 });

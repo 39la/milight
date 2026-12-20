@@ -229,6 +229,7 @@ accountsRoutes.patch("/update_credentials", async (c) => {
 });
 
 accountsRoutes.get("/:id/followers", async (c) => {
+  // TODO: follow-list visibility settings are not enforced on this facade.
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = await resolveActor(c, c.req.param("id") ?? "");
   if (actor == null)
@@ -241,6 +242,7 @@ accountsRoutes.get("/:id/followers", async (c) => {
 });
 
 accountsRoutes.get("/:id/following", async (c) => {
+  // TODO: follow-list visibility settings are not enforced on this facade.
   const origin = resolveOrigin(c.env, c.req.raw);
   const actor = await resolveActor(c, c.req.param("id") ?? "");
   if (actor == null)

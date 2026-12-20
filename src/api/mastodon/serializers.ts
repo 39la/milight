@@ -42,6 +42,8 @@ export function serializeAccount(
   counts: AccountCounts,
   emojis: Record<string, string> = {},
 ): MastodonAccount {
+  // TODO: locked/discoverable/noindex and fields are fixed placeholders here;
+  // some source fields are also fixed (see serializeCredentialSource).
   const local = actor.domain == null;
   const username = actor.preferred_username;
   const acct = local ? username : `${username}@${actor.domain}`;
@@ -167,6 +169,7 @@ export function serializeStatus(
   account: MastodonAccount,
   options: SerializeStatusOptions = {},
 ): Record<string, unknown> {
+  // TODO: mentions are always empty and poll is always null.
   const counts = options.counts ?? EMPTY_COUNTS;
   const viewer = options.viewer ?? NO_VIEWER;
   return {

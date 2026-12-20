@@ -181,6 +181,49 @@ export async function listTrendingTags(
   }));
 }
 
+const TRENDING_TAGS_TTL_MS = 20_000;
+
+interface TrendingCacheEntry {
+  expiresAt: number;
+  value: TagTrend[];
+}
+
+let trendingCache = new WeakMap<D1Database, Map<number, TrendingCacheEntry>>();
+
+/** Drops cached hashtag trends (tests reset the database between cases). */
+export function clearTrendingTagsCache(): void {
+  trendingCache = new WeakMap();
+}
+
+/**
+ * Short-lived isolate cache for the public hashtag trend read model.
+ *
+ * Clients poll `hashtags/trend` and `hashtags/list` frequently; the top-tag,
+ * daily-series, and distinct-author aggregates scan `post_tags` and `posts`.
+ * A 20-second TTL bounds staleness while avoiding repeated scans.
+ */
+export async function listTrendingTagsCached(
+  db: D1Database,
+  limit: number,
+): Promise<TagTrend[]> {
+  const now = Date.now();
+  let byLimit = trendingCache.get(db);
+  if (byLimit == null) {
+    byLimit = new Map();
+    trendingCache.set(db, byLimit);
+  }
+  const cached = byLimit.get(limit);
+  if (cached != null && cached.expiresAt > now) return cached.value;
+
+  const value = await listTrendingTags(db, limit);
+  if (byLimit.size >= 16) {
+    const oldest = byLimit.keys().next().value;
+    if (oldest != null) byLimit.delete(oldest);
+  }
+  byLimit.set(limit, { value, expiresAt: now + TRENDING_TAGS_TTL_MS });
+  return value;
+}
+
 export async function searchTags(
   db: D1Database,
   query: string,

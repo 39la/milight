@@ -108,7 +108,7 @@ export const noteRoutes = new Hono<AppEnv>();
 
 // ---------------------------------------------------------------- creation
 
-// TODO: polls are local-only; ActivityPub `Question`/`Vote` is not sent yet.
+// Polls are emitted as ActivityPub `Question`; `Vote` federation is TODO.
 noteRoutes.post("/notes/create", misskeyJson(noteCreateSchema), async (c) => {
   const params = await readParams(c);
   const auth = await requireWriteAuth(c, params);
@@ -334,7 +334,7 @@ noteRoutes.post("/notes/state", misskeyJson(noteStateSchema), async (c) => {
   }
 
   const favourite = await findFavourite(c.env.DB, auth.actor.id, note.id);
-  // TODO: thread muting is not modelled yet; the client only needs the flag.
+  // TODO: thread muting is not modelled yet; always false.
   return c.json({
     isFavorited: favourite != null,
     isMutedThread: false,
@@ -347,7 +347,7 @@ noteRoutes.post("/notes", misskeyJson(notesSearchSchema), async (c) => {
   const input = c.req.valid("json");
   const localOnly = input.localOnly === true || input.local === true;
 
-  // Polls are not modelled; `poll: true` has no rows to return.
+  // TODO: the `poll` filter is not implemented; `poll: true` returns no rows.
   if (input.poll === true) return c.json([]);
 
   const posts = await listPublicNotes(c.env.DB, {
