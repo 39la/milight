@@ -25,6 +25,64 @@ function datesSince(days: number): string[] {
   );
 }
 
+const USER_CHART_TTL_MS = 20_000;
+
+interface ChartCacheEntry {
+  expiresAt: number;
+  value: unknown;
+}
+
+let userChartCache = new WeakMap<D1Database, Map<string, ChartCacheEntry>>();
+
+/** Drops cached profile charts (tests reset the database between cases). */
+export function clearUserChartsCache(): void {
+  userChartCache = new WeakMap();
+}
+
+async function cachedChart<T>(
+  db: D1Database,
+  key: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  let byKey = userChartCache.get(db);
+  if (byKey == null) {
+    byKey = new Map();
+    userChartCache.set(db, byKey);
+  }
+  const cached = byKey.get(key);
+  if (cached != null && cached.expiresAt > now) return cached.value as T;
+  const value = await load();
+  if (byKey.size >= 32) {
+    const oldest = byKey.keys().next().value;
+    if (oldest != null) byKey.delete(oldest);
+  }
+  byKey.set(key, { value, expiresAt: now + USER_CHART_TTL_MS });
+  return value;
+}
+
+/** Cached wrapper for the profile note-activity chart. */
+export async function loadUserNoteChartCached(
+  db: D1Database,
+  actorId: string,
+  days: number,
+): Promise<NoteChart> {
+  return await cachedChart(db, `notes:${actorId}:${days}`, () =>
+    loadUserNoteChart(db, actorId, days),
+  );
+}
+
+/** Cached wrapper for the profile follow-activity chart. */
+export async function loadUserFollowingChartCached(
+  db: D1Database,
+  actorId: string,
+  days: number,
+): Promise<FollowingChart> {
+  return await cachedChart(db, `following:${actorId}:${days}`, () =>
+    loadUserFollowingChart(db, actorId, days),
+  );
+}
+
 export async function loadUserNoteChart(
   db: D1Database,
   actorId: string,

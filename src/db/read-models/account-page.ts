@@ -1,7 +1,8 @@
 import { and, count, desc, eq, inArray, isNull, max } from "drizzle-orm";
 
-import { batch, batchRows, chunk, orm } from "../client.ts";
-import { follows, posts } from "../schema.ts";
+import { batch, batchRows, chunk, orm, type Query } from "../client.ts";
+import { follows, posts, users } from "../schema.ts";
+import type { UserRecord } from "../tables/users.ts";
 
 /**
  * Account counters for a profile.
@@ -20,8 +21,9 @@ export interface AccountStats {
 export async function loadAccountStats(
   db: D1Database,
   actorId: string,
-  options: { publicOnly?: boolean } = {},
+  options: { publicOnly?: boolean; includeLatest?: boolean } = {},
 ): Promise<AccountStats> {
+  const includeLatest = options.includeLatest ?? true;
   const client = orm(db);
   const statusCondition = and(
     eq(posts.actor_id, actorId),
@@ -30,7 +32,7 @@ export async function loadAccountStats(
       ? [inArray(posts.visibility, ["public", "unlisted"])]
       : []),
   );
-  const statements = [
+  const statements: Query[] = [
     client
       .select({ total: count() })
       .from(follows)
@@ -44,30 +46,97 @@ export async function loadAccountStats(
         and(eq(follows.follower_id, actorId), eq(follows.state, "accepted")),
       ),
     client.select({ total: count() }).from(posts).where(statusCondition),
-    client
-      .select({ publishedAt: posts.published_at })
-      .from(posts)
-      .where(statusCondition)
-      .orderBy(desc(posts.published_at), desc(posts.id))
-      .limit(1),
   ];
-  const [followers, following, statuses, latest] = (await batch(
+  if (includeLatest) {
+    statements.push(
+      client
+        .select({ publishedAt: posts.published_at })
+        .from(posts)
+        .where(statusCondition)
+        .orderBy(desc(posts.published_at), desc(posts.id))
+        .limit(1),
+    );
+  }
+  const results = (await batch(
     db,
-    statements as [
-      (typeof statements)[number],
-      ...(typeof statements)[number][],
-    ],
-  )) as [
-    Array<{ total: number }>,
-    Array<{ total: number }>,
-    Array<{ total: number }>,
-    Array<{ publishedAt: string }>,
-  ];
+    statements as [Query, ...Query[]],
+  )) as unknown as Array<Array<Record<string, unknown>>>;
+  const followers = results[0] ?? [];
+  const following = results[1] ?? [];
+  const statuses = results[2] ?? [];
+  const latest = includeLatest ? (results[3] ?? []) : [];
   return {
-    followers: followers[0]?.total ?? 0,
-    following: following[0]?.total ?? 0,
-    statuses: statuses[0]?.total ?? 0,
-    lastStatusAt: latest[0]?.publishedAt ?? null,
+    followers: (followers[0] as { total?: number } | undefined)?.total ?? 0,
+    following: (following[0] as { total?: number } | undefined)?.total ?? 0,
+    statuses: (statuses[0] as { total?: number } | undefined)?.total ?? 0,
+    lastStatusAt:
+      (latest[0] as { publishedAt?: string | null } | undefined)?.publishedAt ??
+      null,
+  };
+}
+
+/**
+ * Misskey profile counters and profile row in one D1 batch.
+ *
+ * `/api/users/show` and `/api/users/reactions` need followers / following /
+ * notes and the local profile (for visibility masking and followed-message)
+ * together. Loading them separately cost an extra round trip and an unused
+ * latest-post lookup; this variant batches the three counters with the
+ * suspended-filtered profile select.
+ */
+export async function loadPublicAccountStatsAndProfile(
+  db: D1Database,
+  actorId: string,
+  userId: string | null,
+): Promise<{
+  followers: number;
+  following: number;
+  statuses: number;
+  profile: UserRecord | null;
+}> {
+  const client = orm(db);
+  const statusCondition = and(
+    eq(posts.actor_id, actorId),
+    isNull(posts.deleted_at),
+    inArray(posts.visibility, ["public", "unlisted"]),
+  );
+  const statements: Query[] = [
+    client
+      .select({ total: count() })
+      .from(follows)
+      .where(
+        and(eq(follows.followee_id, actorId), eq(follows.state, "accepted")),
+      ),
+    client
+      .select({ total: count() })
+      .from(follows)
+      .where(
+        and(eq(follows.follower_id, actorId), eq(follows.state, "accepted")),
+      ),
+    client.select({ total: count() }).from(posts).where(statusCondition),
+  ];
+  if (userId != null) {
+    statements.push(
+      client
+        .select()
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.is_suspended, 0)))
+        .limit(1),
+    );
+  }
+  const results = (await batch(
+    db,
+    statements as [Query, ...Query[]],
+  )) as unknown as Array<Array<Record<string, unknown>>>;
+  const followers = results[0]?.[0] as { total?: number } | undefined;
+  const following = results[1]?.[0] as { total?: number } | undefined;
+  const statuses = results[2]?.[0] as { total?: number } | undefined;
+  const profileRows = userId == null ? [] : (results[3] ?? []);
+  return {
+    followers: followers?.total ?? 0,
+    following: following?.total ?? 0,
+    statuses: statuses?.total ?? 0,
+    profile: (profileRows[0] as unknown as UserRecord | undefined) ?? null,
   };
 }
 

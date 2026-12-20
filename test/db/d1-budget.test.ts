@@ -471,6 +471,29 @@ describe("D1 round-trip budgets", () => {
     expect(metrics.statements).toBeLessThanOrEqual(12);
   });
 
+  it("caches profile charts for a short TTL", async () => {
+    const actor = await seedBudgetActor(`budget_chart_${ulid()}`);
+    const instrumented = instrumentDb(env.DB);
+    const requestChart = () =>
+      app.request(
+        `${TEST_ORIGIN}/api/charts/user/notes`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ userId: actor.actor.id, limit: 7 }),
+        },
+        { ...env, DB: instrumented.db } as Env,
+      );
+    instrumented.metrics.reset();
+    const first = await requestChart();
+    expect(first.status).toBe(200);
+    expect(instrumented.metrics.requests).toBeGreaterThan(0);
+    instrumented.metrics.reset();
+    const second = await requestChart();
+    expect(second.status).toBe(200);
+    expect(instrumented.metrics.requests).toBe(0);
+  });
+
   it("caches hashtags/trend for a short TTL", async () => {
     const instrumented = instrumentDb(env.DB);
     instrumented.metrics.reset();

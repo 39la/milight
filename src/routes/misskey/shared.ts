@@ -21,6 +21,7 @@ import {
 import type { PostRecord } from "../../db/tables/posts.ts";
 import { loadInstanceStatsCached } from "../../db/read-models/instance-stats.ts";
 import { loadMeSummary } from "../../db/read-models/me.ts";
+import { loadPublicAccountStatsAndProfile } from "../../db/read-models/account-page.ts";
 import type { ActorRecord } from "../../db/tables/actors.ts";
 import type { UserRecord } from "../../db/tables/users.ts";
 import { misskeyError } from "../../api/misskey/errors.ts";
@@ -144,18 +145,24 @@ export async function resolveUserWithActor(
 
   if (actor == null) return null;
 
-  const counts = await loadMisskeyCounts(db, actor.id);
-  const profile =
-    actor.user_id == null ? null : await findUserById(db, actor.user_id);
+  const snapshot = await loadPublicAccountStatsAndProfile(
+    db,
+    actor.id,
+    actor.user_id,
+  );
   return {
     user: serializeUser(
       actor,
-      counts,
-      profile,
+      {
+        followers: snapshot.followers,
+        following: snapshot.following,
+        notes: snapshot.statuses,
+      },
+      snapshot.profile,
       await loadActorEmojis(db, actor),
     ),
     actor,
-    profile,
+    profile: snapshot.profile,
   };
 }
 

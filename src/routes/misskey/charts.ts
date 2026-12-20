@@ -3,8 +3,8 @@ import { Hono } from "hono";
 import { userChartSchema } from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
 import {
-  loadUserFollowingChart,
-  loadUserNoteChart,
+  loadUserFollowingChartCached,
+  loadUserNoteChartCached,
 } from "../../db/read-models/charts.ts";
 import type { AppEnv } from "../../types.ts";
 
@@ -23,7 +23,11 @@ async function userNotes(
   input: UserChartInput,
 ) {
   return c.json({
-    diffs: await loadUserNoteChart(c.env.DB, input.userId, input.limit ?? 50),
+    diffs: await loadUserNoteChartCached(
+      c.env.DB,
+      input.userId,
+      input.limit ?? 50,
+    ),
   });
 }
 
@@ -32,7 +36,11 @@ async function userFollowing(
   input: UserChartInput,
 ) {
   return c.json(
-    await loadUserFollowingChart(c.env.DB, input.userId, input.limit ?? 50),
+    await loadUserFollowingChartCached(
+      c.env.DB,
+      input.userId,
+      input.limit ?? 50,
+    ),
   );
 }
 

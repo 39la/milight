@@ -51,7 +51,10 @@ export async function loadMisskeyCounts(
   db: D1Database,
   actorId: string,
 ): Promise<MisskeyCounts> {
-  const stats = await loadAccountStats(db, actorId, { publicOnly: true });
+  const stats = await loadAccountStats(db, actorId, {
+    publicOnly: true,
+    includeLatest: false,
+  });
   return {
     followers: stats.followers,
     following: stats.following,
