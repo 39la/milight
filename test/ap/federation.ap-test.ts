@@ -1134,14 +1134,14 @@ describe("emoji reactions", () => {
 
     expect(
       (await findReaction(env.DB, created.post.id, bob.id))?.reaction,
-    ).toBe(":party:");
+    ).toBe(":party@remote.test:");
     const emojis = await listRemoteEmojiUrls(env.DB, ["remote.test"]);
     expect(emojis.get("remote.test")?.get("party")).toBe(
       "https://cdn.remote.test/party.png",
     );
     const view = await loadPostView(env.DB, created.post, ANONYMOUS);
     if (view == null) throw new Error("missing view");
-    expect(view.reactionEmojis?.["party"]).toBe(
+    expect(view.reactionEmojis?.["party@remote.test"]).toBe(
       "https://cdn.remote.test/party.png",
     );
   });
@@ -1373,7 +1373,7 @@ describe("inbound attachments and emoji", () => {
 
     const view = await loadPostView(env.DB, post.post, ANONYMOUS);
     if (view == null) throw new Error("missing view");
-    expect(view.reactionEmojis?.["party"]).toBe(
+    expect(view.reactionEmojis?.["party@remote.test"]).toBe(
       "https://cdn.remote.test/party.png",
     );
   });

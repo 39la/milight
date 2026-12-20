@@ -232,9 +232,9 @@ bun run test:lab
 - `notes.test.ts` — 双方向の Note 配送と Delete の伝播
 - `replies.test.ts` — Misskey からの返信のスレッド反映・通知
 - `notifications.test.ts` — 実 Misskey の Follow / リアクション / 返信 / 引用 / リノート / メンションから milight の通知を作り、Mastodon API の型マッピング・フィルタ・未読数を確認
-- `reactions.test.ts` — Misskey からの Unicode / カスタム絵文字リアクションの保存・通知・解除
+- `reactions.test.ts` — Misskey からの Unicode / カスタム絵文字リアクションの保存・通知・解除、リモート絵文字 URL の canonical key と media proxy 経由の画像取得
 - `delivery.test.ts` — 非フォロワーへの返信・メンション・direct 配送と、未取得 Note を参照する Announce / 引用の取得・取り込み
-- `profiles-media.test.ts` — 双方向のプロフィール / アバター更新（`Update(Person)`）と添付メディアの alt テキスト・メタデータ
+- `profiles-media.test.ts` — 双方向のプロフィール / アバター更新（`Update(Person)`）、`federation/update-remote-user` によるキャッシュ更新、添付メディアの alt テキスト・メタデータ
 - `sink.test.ts` — sink の記録・ルール応答、署名付き Follow の捕捉
 
 テストごとに `e2e*` の使い捨てアカウントを Misskey（admin API）と milight（実パスキー登録）に作るので、`alice` / `bob` の状態には依存しません。実行には `lab:up`・`dev:lab`・`lab:bootstrap` 済みのラボが必要です（全体で 40 秒前後）。`reactions.test.ts` のために Misskey 側で一時的なカスタム絵文字をアップロードするので、`lab:bootstrap` 済みの Misskey admin トークンを使います。

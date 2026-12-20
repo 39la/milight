@@ -187,6 +187,7 @@ WebSocket は 2 プロトコル（`/api/v1/streaming`, `/streaming`）を △ �
 | `users/achievements` | ✅ | クレーム済みアチーブメント |
 | `pinned-users` | △ | ピン留め設定・保存が無く常に `[]`（実質未実装） |
 | `federation/instances` | △ | NodeInfo・アイコン・following/followers数・pub/subフィルタに対応。`isSuspended` / `isSilenced` / `isBlocked` / `isMediaSilenced` は常に false、`suspensionState` は常に `none`、blocked/suspended/silenced フィルタは常に `[]` |
+| `federation/update-remote-user` | ✅ | 認証済みユーザーが既知のリモート Actor を明示的に再取得する（204）。リモートプロフィール・アバター・絵文字を更新し、Fedify の文書キャッシュも無効化する。 |
 | `i/registry/get` | ✅ | アカウント単位の JSON ストア |
 | `i/registry/get-all` | ✅ | スコープ内を key → value で返す |
 | `i/registry/get-detail` | ✅ | `value` と `updatedAt` |
@@ -255,7 +256,7 @@ REST ファサードとは別に S2S の面を持つ。詳細な実装状況・�
 - 返信・Renoteの可視性クランプ、削除済みNoteのブースト除外
 - タイムラインの返信/メディア/Renoteフィルタ、`sinceId` 昇順、日付カーソル
 - `i/update` の null クリア、可視性設定、アバター画像検証、AP Actorのicon/image/fields/locked
-- `/api/meta` の `mediaProxy` と `/proxy/*`、`/identicon/*`
+- `/api/meta` の `mediaProxy` と `/proxy/*`（octet-stream の APNG 等も magic bytes で画像判定）、`/emoji/:name@host.webp` のリモート絵文字プロキシ、`/identicon/*`
 - AP `Question` の送受信、`i/update` の `alsoKnownAs`、`federation/instances` のNodeInfoキャッシュ
 
 ## コード上の TODO 一覧

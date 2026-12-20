@@ -302,4 +302,74 @@ describe("L4 lab profile updates, avatars, and media metadata", () => {
       "alt text from misskey",
     );
   }, 90_000);
+
+  test("refreshes a cached remote user through federation/update-remote-user", async () => {
+    const pair = await createFederationPair();
+    const remoteOnMilight = await resolveMisskeyUserOnMilight(
+      pair.milight.token,
+      pair.misskey.username,
+    );
+    expect(remoteOnMilight.name).toBe(pair.misskey.username);
+
+    // No follow relationship: Misskey has no remote follower, so this update
+    // does not deliver Update(Person); Milight's cached copy stays stale.
+    const updated = await rawApi(
+      MISSKEY,
+      "i/update",
+      { name: "Refreshed Remote Name", description: "refreshed remote bio" },
+      pair.misskey.token,
+    );
+    expect(updated.status).toBe(200);
+    const before = await milightApi(
+      "users/show",
+      { userId: remoteOnMilight.id },
+      pair.milight.token,
+    );
+    expect(before.name).toBe(pair.misskey.username);
+
+    const refresh = await rawApi(
+      MILIGHT,
+      "federation/update-remote-user",
+      { userId: remoteOnMilight.id },
+      pair.milight.token,
+    );
+    expect(refresh.status).toBe(204);
+    const refreshed = await waitFor(
+      "Milight refreshes remote user from its Actor document",
+      async () => {
+        const view = await milightApi(
+          "users/show",
+          { userId: remoteOnMilight.id },
+          pair.milight.token,
+        );
+        return view.name === "Refreshed Remote Name" &&
+          view.description === "refreshed remote bio"
+          ? view
+          : null;
+      },
+    );
+    expect(refreshed.name).toBe("Refreshed Remote Name");
+    expect(refreshed.description).toBe("refreshed remote bio");
+
+    const local = await rawApi(
+      MILIGHT,
+      "federation/update-remote-user",
+      { userId: pair.milight.id },
+      pair.milight.token,
+    );
+    expect(local.status).toBe(400);
+    expect((local.body as { error?: { code?: string } }).error?.code).toBe(
+      "INVALID_PARAM",
+    );
+    const missing = await rawApi(
+      MILIGHT,
+      "federation/update-remote-user",
+      { userId: "01MA0000000000000000000000" },
+      pair.milight.token,
+    );
+    expect(missing.status).toBe(404);
+    expect((missing.body as { error?: { code?: string } }).error?.code).toBe(
+      "NO_SUCH_USER",
+    );
+  }, 60_000);
 });

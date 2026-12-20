@@ -163,7 +163,7 @@
 | 機能 | 状態 | 備考 |
 |---|---|---|
 | 受信 Activity からの Actor 取得 | ✅ | inbox ハンドラが `ctx.lookupObject()` で取得し `ensureRemoteActor` |
-| Actor の再取得・更新 | △ | `Update(Person)` は反映するが、TTL による定期再取得は無い |
+| Actor の再取得・更新 | △ | `Update(Person)` と `federation/update-remote-user` は反映するが、TTL による定期再取得は無い |
 | WebFinger（acct → actor） | ✅ | `resolveRemote()` が Fedify の `lookupObject("acct:…")` を使う。未取得の acct は認証必須 |
 | `users/show`（`username@host`） | ✅ | 未取得なら WebFinger で解決して保存（要認証。`src/routes/misskey/users.ts`） |
 | Mastodon `accounts/lookup`（`user@host`） | ✅ | 同じ解決器。未知のリモートは要認証 |

@@ -37,6 +37,7 @@ import {
 } from "../domain/notifications.ts";
 import { htmlToText } from "../lib/html.ts";
 import { isLocalMention, parseMentions } from "../domain/mentions.ts";
+import { canonicalInboundReaction } from "../domain/reactions.ts";
 import {
   addAnnounce,
   findAnnounceByUri,
@@ -662,11 +663,12 @@ async function applyInboundReaction(
 ): Promise<void> {
   const existing = await findReaction(ctx.data.DB, post.id, actor.id);
   const now = new Date().toISOString();
+  const canonical = canonicalInboundReaction(reaction, actor.domain);
   await setReaction(ctx.data.DB, {
     id: ulid(),
     postId: post.id,
     actorId: actor.id,
-    reaction,
+    reaction: canonical,
     uri,
     createdAt: now,
   });
@@ -678,8 +680,8 @@ async function applyInboundReaction(
       now,
     );
   }
-  if (existing?.reaction !== reaction) {
-    await notifyPostAuthor(ctx, post, actor, "reaction", reaction);
+  if (existing?.reaction !== canonical) {
+    await notifyPostAuthor(ctx, post, actor, "reaction", canonical);
   }
 }
 

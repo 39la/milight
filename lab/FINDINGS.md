@@ -217,3 +217,9 @@ Misskey から milight の Note に返信すると、milight に Note は保存�
 - **受信 direct の宛先**: `to` / `cc` の Actor URI を `visible_actor_ids` に反映し、Mention タグが無い direct でも受信者に見えるようにした。
 - **プロフィール更新**: 受信 `Update(Person)` を `actors` に反映（name / summary / icon / image / fields / locked）。Milight の `i/update` / Mastodon プロフィール更新からリモートフォロワーへ `Update(Person)` を送信。Misskey の `icon: { type: "Image", url }` からアバター URL を抽出できるようにした（`getIcons`/`getImages` の `url` を参照）。双方向で name / description / avatar が反映されることをラボ E2E で確認。
 - **添付メディア**: 送信時は AP `Image.name` にアップロード filename ではなく alt テキスト（`files.caption`）を入れ、添付ごとの `sensitive` も出力。受信時は `Image.name` を alt として保存し、Misskey API では `files[].name` に URL 由来のファイル名、`files[].comment` に alt、local 添付は実サイズ、remote 添付は `size: 0` を返すようにした。Mastodon の `description` にも alt を出し、`files[].size`/`comment` と alt の双方向伝播をラボで確認。
+
+## 追記（2026-12-20）: リモートカスタム絵文字の表示とプロフィール再取得
+
+- **リモートカスタム絵文字リアクション**: 受信時は `:name:` のまま保存していたため、Misskey クライアントの `reactionEmojis[name@host]` 解決と一致しなかった。`canonicalInboundReaction()` で `:name@actor-host:` に正規化し、`reactionEmojis` を `name@host` キーで返すよう修正（旧形式の保存行もビュー側で解決）。
+- **画像が見えない原因**: Misskey.io の絵文字配信 URL は `Content-Type: application/octet-stream` の APNG を返すため、`/proxy/:variant` が `IMAGE_TYPES` 不一致で 404 にしていた。プロキシ側で本文を 10MB 上限付きで読み、`detectImageType` の magic bytes 判定で PNG/JPEG/GIF/WebP/AVIF のみを `image/*` として返すよう修正。加えて `/emoji/name@host.webp` がリモート絵文字を同じプロキシへリダイレクトするようにした（通知アイコン等の `/emoji/` 参照用）。
+- **`federation/update-remote-user`**: 既知のリモート Actor を認証付きで再取得するエンドポイントを実装。Fedify の `remoteDocument` KV キャッシュを対象 Actor について無効化してから `resolveRemote` するため、キャッシュ中の古いプロフィールでも更新される。ラボ E2E で再取得・400（ローカルユーザー）・404（未知 ID）を確認。

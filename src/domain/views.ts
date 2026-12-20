@@ -16,6 +16,7 @@ import { listRemoteEmojiUrls } from "../db/tables/remote-emojis.ts";
 import { loadPollVotes } from "../db/tables/polls.ts";
 import { listCustomEmojis } from "../db/tables/emojis.ts";
 import { htmlToText } from "../lib/html.ts";
+import { parseCustomEmojiReaction } from "./reactions.ts";
 import { loadPostViewRelations } from "../db/read-models/post-page.ts";
 import { findFollowBetween } from "../db/tables/follows.ts";
 import { hasRelation } from "../db/tables/relations.ts";
@@ -275,16 +276,23 @@ function reactionEmojiMap(
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const reaction of Object.keys(reactions.byEmoji)) {
-    if (!reaction.startsWith(":") || !reaction.endsWith(":")) continue;
-    const name = reaction.slice(1, -1);
-    let url = local.get(name);
-    if (url == null) {
-      for (const map of remote.values()) {
-        url = map.get(name);
-        if (url != null) break;
+    const parsed = parseCustomEmojiReaction(reaction);
+    if (parsed == null) continue;
+    let url: string | undefined;
+    if (parsed.host != null) {
+      url = remote.get(parsed.host)?.get(parsed.name);
+    } else {
+      url = local.get(parsed.name);
+      if (url == null) {
+        // Legacy rows may contain a remote emoji without its host; resolve it
+        // from the reacting actors' cached emoji maps.
+        for (const map of remote.values()) {
+          url = map.get(parsed.name);
+          if (url != null) break;
+        }
       }
     }
-    if (url != null) result[name] = url;
+    if (url != null) result[parsed.key] = url;
   }
   return result;
 }

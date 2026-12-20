@@ -79,6 +79,10 @@ export const federationInstancesSchema = v.object({
   publishing: v.optional(booleanParamSchema),
 });
 
+export const federationUpdateRemoteUserSchema = v.object({
+  userId: misskeyIdSchema,
+});
+
 export const emojiNameSchema = v.pipe(
   v.string(),
   v.trim(),

@@ -29,6 +29,7 @@ export const MISSKEY_ENDPOINTS = [
   "emojis",
   "endpoints",
   "federation/instances",
+  "federation/update-remote-user",
   "following/create",
   "following/delete",
   "following/list",

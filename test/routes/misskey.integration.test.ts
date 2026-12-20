@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
+import { upsertRemoteActor } from "../../src/db/tables/actors.ts";
 import { upsertInstanceMetadata } from "../../src/db/tables/instances.ts";
 import { upsertFollow } from "../../src/db/tables/follows.ts";
 import { createNotification } from "../../src/domain/notifications.ts";
@@ -1790,5 +1791,48 @@ describe("mention notification visibility", () => {
         (item) => item.type === "mention" && item.note?.id === note.id,
       ),
     ).toBe(false);
+  });
+});
+
+describe("remote user refresh", () => {
+  it("requires a credential", async () => {
+    const response = await call<{ error?: { code?: string } }>(
+      "federation/update-remote-user",
+      { userId: bob.id },
+    );
+    expect(response.status).toBe(401);
+    expect(response.body.error?.code).toBe("CREDENTIAL_REQUIRED");
+  });
+
+  it("returns NO_SUCH_USER for an unknown remote ID", async () => {
+    const response = await call<{ error?: { code?: string } }>(
+      "federation/update-remote-user",
+      { userId: "01MA0000000000000000000000" },
+      aliceToken,
+    );
+    expect(response.status).toBe(404);
+    expect(response.body.error?.code).toBe("NO_SUCH_USER");
+  });
+
+  it("rejects local users because only remote users can be refreshed", async () => {
+    const now = new Date().toISOString();
+    const remote = await upsertRemoteActor(env.DB, {
+      id: "remote-refresh-user",
+      preferred_username: "remote_refresh",
+      domain: "remote.test",
+      uri: "https://remote.test/users/remote_refresh",
+      inbox_url: "https://remote.test/users/remote_refresh/inbox",
+      created_at: now,
+      updated_at: now,
+    });
+    expect(remote.domain).toBe("remote.test");
+
+    const local = await call<{ error?: { code?: string } }>(
+      "federation/update-remote-user",
+      { userId: alice.id },
+      aliceToken,
+    );
+    expect(local.status).toBe(400);
+    expect(local.body.error?.code).toBe("INVALID_PARAM");
   });
 });

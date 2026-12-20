@@ -252,3 +252,19 @@ export async function resolveRemoteActorByAcct(
   );
   return result?.type === "actor" ? result.actor : null;
 }
+
+/**
+ * Force-refreshes a remote actor for the explicit profile refresh endpoint.
+ * Fedify caches remote JSON-LD documents in its KV store for a few minutes;
+ * remove just this actor's cached document before resolving it again.
+ */
+export async function refreshRemoteActor(
+  env: Env,
+  origin: string,
+  uri: string,
+): Promise<RemoteResolution | null> {
+  const { WorkersD1KvStore } = await import("@fedify/cfworkers");
+  const kv = new WorkersD1KvStore(env.DB, { initialized: true });
+  await kv.delete(["_fedify", "remoteDocument", uri]);
+  return await resolveRemote(env, origin, uri);
+}

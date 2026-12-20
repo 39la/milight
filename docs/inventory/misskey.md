@@ -349,7 +349,7 @@ Block / Flag / Move、メディアプロキシのキャッシュは引き続き�
 | `federation/instances` | ✅ | P1 | W D | NodeInfoのソフトウェア名/バージョン・名称・説明・アイコン・テーマ色、following/followers数、`federating`/`subscribing`/`publishing`フィルタを実装。モデレーション状態は常にfalse |
 | `federation/show-instance` | — | P1 | W D | 連合先一覧・統計 |
 | `federation/stats` | — | P1 | W D | 連合先一覧・統計 |
-| `federation/update-remote-user` | — | P2 | W D Q | 連合先一覧・統計 |
+| `federation/update-remote-user` | ✅ | P2 | W D Q | 認証付きで既知のリモート Actor を再取得し `actors` を更新（204）。Fedify の remoteDocument キャッシュを無効化して最新プロフィールを取得 |
 | `federation/users` | — | P1 | W D | 連合先一覧・統計 |
 
 ## fetch-external-resources (1) — 外部リソース取得

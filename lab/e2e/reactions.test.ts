@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 
 import {
   MISSKEY,
+  MILIGHT,
   type FederationPair,
   type Json,
   createFederationPair,
@@ -220,18 +221,26 @@ describe("L4 lab reactions from Misskey", () => {
           { noteId: noteOnMilight.id },
           pair.milight.token,
         );
-        return note.reactionCount === 1 && note.reactions?.[`:${name}:`] === 1
+        return note.reactionCount === 1 &&
+          note.reactions?.[`:${name}@misskey.test:`] === 1
           ? note
           : null;
       },
     );
-    expect(shown.reactionEmojis?.[name]).toBe(emoji.url);
+    expect(shown.reactionEmojis?.[`${name}@misskey.test`]).toBe(emoji.url);
+
+    const proxied = await fetch(
+      `${MILIGHT}/proxy/image.webp?url=${encodeURIComponent(String(emoji.url))}&emoji=1`,
+    );
+    expect(proxied.status).toBe(200);
+    expect(proxied.headers.get("content-type")).toBe("image/png");
+    expect((await proxied.arrayBuffer()).byteLength).toBeGreaterThan(0);
 
     const notification = await waitForMilightNotification(
       pair.milight,
       (item) =>
         item.type === "reaction" &&
-        item.reaction === `:${name}:` &&
+        item.reaction === `:${name}@misskey.test:` &&
         item.user?.username === pair.misskey.username,
       "milight custom emoji reaction notification",
     );

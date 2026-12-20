@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { orm } from "../client.ts";
 import { remote_emojis } from "../schema.ts";
@@ -55,4 +55,23 @@ export async function listRemoteEmojiUrls(
     byDomain.set(row.domain, map);
   }
   return byDomain;
+}
+
+/** Resolves one cached remote emoji URL by origin domain and shortcode. */
+export async function findRemoteEmojiUrl(
+  db: D1Database,
+  domain: string,
+  name: string,
+): Promise<string | null> {
+  const row = await orm(db)
+    .select({ url: remote_emojis.url })
+    .from(remote_emojis)
+    .where(
+      and(
+        eq(remote_emojis.domain, domain.toLowerCase()),
+        eq(remote_emojis.name, name),
+      ),
+    )
+    .get();
+  return row?.url ?? null;
 }

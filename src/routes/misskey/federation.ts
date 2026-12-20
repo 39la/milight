@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 
-import { federationInstancesSchema } from "../../api/misskey/schemas.ts";
+import { misskeyError } from "../../api/misskey/errors.ts";
+import { readParams } from "../../api/misskey/params.ts";
+import {
+  federationInstancesSchema,
+  federationUpdateRemoteUserSchema,
+} from "../../api/misskey/schemas.ts";
 import { misskeyJson, misskeyQuery } from "../../api/misskey/validator.ts";
+import { findActorById } from "../../db/tables/actors.ts";
 import {
   listInstanceMetadata,
   listKnownInstances,
@@ -10,7 +16,9 @@ import {
   applyInstanceMetadata,
   refreshStaleInstances,
 } from "../../ap/instance-info.ts";
+import { resolveOrigin } from "../../lib/origin.ts";
 import type { AppEnv } from "../../types.ts";
+import { requireAuth } from "./shared.ts";
 
 /**
  * Federation discovery from the actors we have already seen.
@@ -95,4 +103,59 @@ federationRoutes.get(
   "/federation/instances",
   misskeyQuery(federationInstancesSchema),
   (c) => federationInstances(c, c.req.valid("query")),
+);
+
+/**
+ * Refreshes a known remote actor's profile from its Actor document.
+ * Mirrors `POST /api/federation/update-remote-user` (requires a credential).
+ */
+federationRoutes.post(
+  "/federation/update-remote-user",
+  misskeyJson(federationUpdateRemoteUserSchema),
+  async (c) => {
+    const params = await readParams(c);
+    const session = await requireAuth(c, params);
+    if (session instanceof Response) return session;
+    const { userId } = c.req.valid("json");
+    const actor = await findActorById(c.env.DB, userId);
+    if (actor == null) {
+      return misskeyError(c, "NO_SUCH_USER", "No such user.", 404);
+    }
+    if (actor.domain == null || actor.uri == null) {
+      return misskeyError(
+        c,
+        "INVALID_PARAM",
+        "Specified user is not a remote user.",
+        400,
+      );
+    }
+    const origin = resolveOrigin(c.env, c.req.raw);
+    try {
+      // Load @fedify/vocab lazily; loading it at route-module scope breaks
+      // the Cloudflare Vitest worker pool.
+      const { refreshRemoteActor } = await import("../../ap/resolve.ts");
+      const resolved = await refreshRemoteActor(c.env, origin, actor.uri);
+      if (resolved?.type !== "actor") {
+        return misskeyError(
+          c,
+          "INTERNAL_ERROR",
+          "Failed to refresh remote user.",
+          500,
+        );
+      }
+    } catch (error) {
+      console.error("failed to refresh remote user", {
+        userId: actor.id,
+        uri: actor.uri,
+        error,
+      });
+      return misskeyError(
+        c,
+        "INTERNAL_ERROR",
+        "Failed to refresh remote user.",
+        500,
+      );
+    }
+    return c.body(null, 204);
+  },
 );

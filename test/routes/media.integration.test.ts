@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import { app } from "../../src/app.ts";
 import { insertFile } from "../../src/db/tables/files.ts";
+import { upsertRemoteEmojis } from "../../src/db/tables/remote-emojis.ts";
 import {
   resetDb,
   seedAccessToken,
@@ -134,5 +142,104 @@ describe("drive media validation and delivery", () => {
     };
     expect(body.policies.uploadableFileTypes).not.toContain("image/svg+xml");
     expect(body.policies.uploadableFileTypes).toContain("image/png");
+  });
+});
+
+describe("remote media proxy", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sniffs raster bytes when the upstream sends application/octet-stream", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const requestedUrl =
+          input instanceof Request
+            ? input.url
+            : input instanceof URL
+              ? input.href
+              : input;
+        if (requestedUrl === "https://media.remote.test/emoji.apng") {
+          return new Response(PNG_1X1, {
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${requestedUrl}`);
+      });
+
+    const response = await app.request(
+      `${TEST_ORIGIN}/proxy/image.webp?url=${encodeURIComponent("https://media.remote.test/emoji.apng")}&emoji=1`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG_1X1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects non-image bytes even when the upstream calls them an image", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("<script>alert(1)</script>", {
+        headers: { "content-type": "image/png" },
+      }),
+    );
+    const response = await app.request(
+      `${TEST_ORIGIN}/proxy/image.webp?url=${encodeURIComponent("https://media.remote.test/not-an-image")}`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("rejects private targets without fetching them", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const response = await app.request(
+      `${TEST_ORIGIN}/proxy/image.webp?url=${encodeURIComponent("http://127.0.0.1/secret.png")}`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("remote emoji webp route", () => {
+  beforeEach(async () => {
+    await resetDb(env.DB);
+  });
+
+  it("redirects remote emoji requests to the same-origin media proxy", async () => {
+    await upsertRemoteEmojis(
+      env.DB,
+      "remote.test",
+      [{ name: "party", url: "https://cdn.remote.test/party.png" }],
+      new Date().toISOString(),
+    );
+    const response = await app.request(
+      `${TEST_ORIGIN}/emoji/party@remote.test.webp`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("cache-control")).toContain("max-age=86400");
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.origin).toBe(TEST_ORIGIN);
+    expect(location.pathname).toBe("/proxy/image.webp");
+    expect(location.searchParams.get("url")).toBe(
+      "https://cdn.remote.test/party.png",
+    );
+    expect(location.searchParams.get("emoji")).toBe("1");
+  });
+
+  it("returns 404 for an unknown remote emoji", async () => {
+    const response = await app.request(
+      `${TEST_ORIGIN}/emoji/missing@remote.test.webp`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(404);
   });
 });
